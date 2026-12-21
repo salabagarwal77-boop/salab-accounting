@@ -390,7 +390,11 @@ const DB = {
 
   async exportPdf(elementId = 'printArea', customName = '') {
     if (window.SalabNative && typeof window.SalabNative.printPage === 'function') {
+      const isReport = (elementId === 'utilBody');
+      if (isReport) document.body.classList.add('printing-report');
+      else document.body.classList.remove('printing-report');
       window.SalabNative.printPage(customName || 'Salab_Accounting_PDF');
+      setTimeout(() => document.body.classList.remove('printing-report'), 2000);
       return;
     }
     const el = document.getElementById(elementId);
