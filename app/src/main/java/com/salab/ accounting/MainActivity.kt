@@ -109,24 +109,20 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                val js = "(function(){var m=Array.from(document.querySelectorAll('.modal.open'));if(m.length>0){m[m.length-1].classList.remove('open');return 'CLOSED_MODAL';}if(typeof handleAppBack==='function'){return handleAppBack()?'HANDLED':'HOME';}return 'HOME';})();"
+                val js = "(function(){var d=document.getElementById('drawer');if(d&&d.classList.contains('open')){if(typeof UI!=='undefined'&&UI.closeAll)UI.closeAll();else d.classList.remove('open');return 'CLOSED_DRAWER';}var m=Array.from(document.querySelectorAll('.modal.open'));if(m.length>0){m[m.length-1].classList.remove('open');if(document.querySelectorAll('.modal.open').length===0){var ov=document.getElementById('overlay');if(ov)ov.style.display='none';}return 'CLOSED_MODAL';}if(typeof UI!=='undefined'&&UI.curTab&&UI.curTab!=='parties'){UI.goTab('parties');return 'WENT_HOME';}return 'HOME';})();"
                 webView.evaluateJavascript(js) { result ->
                     val res = result?.replace("\"", "") ?: "HOME"
                     if (res == "HOME") {
-                        if (webView.canGoBack()) {
-                            webView.goBack()
+                        val now = System.currentTimeMillis()
+                        if (now - lastBackPressTime < 2000) {
+                            finish()
                         } else {
-                            val now = System.currentTimeMillis()
-                            if (now - lastBackPressTime < 2000) {
-                                finish()
-                            } else {
-                                lastBackPressTime = now
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "Press back again to exit",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            lastBackPressTime = now
+                            Toast.makeText(
+                                this@MainActivity,
+                                "App band karne ke liye dobara Back dabayein",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     }
                 }
