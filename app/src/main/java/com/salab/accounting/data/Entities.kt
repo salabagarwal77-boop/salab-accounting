@@ -1,0 +1,111 @@
+package com.salab.accounting.data
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "firms")
+data class FirmEntity(
+    @PrimaryKey val id: Long,
+    val name: String,
+    val phone: String = "",
+    val email: String = "",
+    val gstin: String = "",
+    val state: String = "09-Uttar Pradesh",
+    val addr: String = "",
+    val bank: String = "",
+    val ac: String = "",
+    val ifsc: String = "",
+    val upi: String = "",
+    val invPrefix: String = "",
+    val invStart: Int = 1,
+    val isArchived: Boolean = false
+)
+
+@Entity(tableName = "parties")
+data class PartyEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val name: String,
+    val phone: String = "",
+    val gstin: String = "",
+    val addr: String = "",
+    val shipAddr: String = "",
+    val state: String = "09-Uttar Pradesh",
+    val groupName: String = "General",
+    val bal: Double = 0.0,
+    val creditLimit: Double = 0.0,
+    val lastDate: String = ""
+)
+
+@Entity(tableName = "items")
+data class ItemEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val name: String,
+    val type: String = "Goods",
+    val code: String = "",
+    val hsn: String = "",
+    val gst: Double = 0.0,
+    val unit: String = "Pcs",
+    val secUnit: String = "",
+    val conv: Double = 0.0,
+    val saleRate: Double = 0.0,
+    val wholeRate: Double = 0.0,
+    val purchRate: Double = 0.0,
+    val stock: Double = 0.0,
+    val minStock: Double = 0.0,
+    val variantsJson: String = "[]"
+)
+
+@Entity(tableName = "transactions")
+data class TxnEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val type: String,
+    val no: String = "",
+    val date: String = "",
+    val partyId: Long = 0,
+    val partyName: String = "",
+    val total: Double = 0.0,
+    val paidAmt: Double = 0.0,
+    val balDue: Double = 0.0,
+    val payMode: String = "Cash",
+    val note: String = "",
+    val itemsJson: String = "[]"
+)
+
+@Entity(tableName = "boms")
+data class BomEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val fgId: Long,
+    val fgName: String,
+    val variantName: String = "",
+    val outQty: Double = 1.0,
+    val materialsJson: String = "[]",
+    val extraListJson: String = "[]"
+)
+
+@Entity(tableName = "banks")
+data class BankEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val name: String,
+    val ac: String = "",
+    val ifsc: String = "",
+    val opening: Double = 0.0
+)
+
+@Entity(tableName = "productions")
+data class ProductionEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val bomId: Long,
+    val fgId: Long,
+    val fgName: String,
+    val qtyProduced: Double,
+    val totalCost: Double,
+    val unitCost: Double,
+    val date: String,
+    val note: String = ""
+)
