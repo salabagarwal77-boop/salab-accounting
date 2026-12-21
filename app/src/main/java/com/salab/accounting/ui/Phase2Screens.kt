@@ -1,0 +1,336 @@
+package com.salab.accounting.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import com.salab.accounting.data.ItemEntity
+import com.salab.accounting.data.PartyEntity
+import com.salab.accounting.data.TxnEntity
+import com.salab.accounting.ui.theme.*
+import java.text.SimpleDateFormat
+import java.util.*
+
+data class SizeVariant(val name: String, val stock: Double = 0.0, val rate: Double = 0.0)
+
+fun parseVariants(json: String): List<SizeVariant> {
+    return try {
+        val type = object : TypeToken<List<SizeVariant>>() {}.type
+        Gson().fromJson<List<SizeVariant>>(json, type) ?: emptyList()
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+fun variantsToJson(list: List<SizeVariant>): String = Gson().toJson(list)
+
+@Composable
+fun AddEditPartyDialog(
+    firmId: Long,
+    existing: PartyEntity?,
+    onDismiss: () -> Unit,
+    onSave: (PartyEntity) -> Unit
+) {
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var phone by remember { mutableStateOf(existing?.phone ?: "") }
+    var gstin by remember { mutableStateOf(existing?.gstin ?: "") }
+    var addr by remember { mutableStateOf(existing?.addr ?: "") }
+    var groupName by remember { mutableStateOf(existing?.groupName ?: "General") }
+    var balText by remember { mutableStateOf(existing?.bal?.toString() ?: "0") }
+    var creditLimitText by remember { mutableStateOf(existing?.creditLimit?.toString() ?: "0") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Add New Party" else "Edit Party", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Party Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = gstin, onValueChange = { gstin = it }, label = { Text("GSTIN (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text("Address") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = groupName, onValueChange = { groupName = it }, label = { Text("Group (General / Wholesale / Retail)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = balText, onValueChange = { balText = it }, label = { Text("Opening Balance (+ Get / - Give)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = creditLimitText, onValueChange = { creditLimitText = it }, label = { Text("Credit Limit (₹)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (name.isNotBlank()) {
+                        val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                        onSave(
+                            PartyEntity(
+                                id = existing?.id ?: System.currentTimeMillis(),
+                                firmId = firmId,
+                                name = name.trim(),
+                                phone = phone.trim(),
+                                gstin = gstin.trim().uppercase(),
+                                addr = addr.trim(),
+                                shipAddr = existing?.shipAddr ?: "",
+                                state = existing?.state ?: "09-Uttar Pradesh",
+                                groupName = groupName.trim().ifBlank { "General" },
+                                bal = balText.toDoubleOrNull() ?: 0.0,
+                                creditLimit = creditLimitText.toDoubleOrNull() ?: 0.0,
+                                lastDate = existing?.lastDate?.ifBlank { today } ?: today
+                            )
+                        )
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PartyDetailsSheet(
+    party: PartyEntity,
+    partyTxns: List<TxnEntity>,
+    onBack: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    Scaffold(
+        containerColor = BgLight,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
+                },
+                title = { Text(party.name, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+                actions = {
+                    IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit", tint = BrandBlue) }
+                    IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SaleRed) }
+                }
+            )
+        }
+    ) { padding ->
+        Column(modifier = Modifier.padding(padding).fillMaxSize().padding(12.dp)) {
+            Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text(party.groupName, fontSize = 12.sp, color = BrandBlue, fontWeight = FontWeight.SemiBold)
+                            if (party.phone.isNotBlank()) Text("Ph: ${party.phone}", fontSize = 13.sp, color = TextDark)
+                            if (party.gstin.isNotBlank()) Text("GSTIN: ${party.gstin}", fontSize = 12.sp, color = TextMuted)
+                            if (party.addr.isNotBlank()) Text(party.addr, fontSize = 12.sp, color = TextMuted)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                if (party.bal >= 0) "You'll Get" else "You'll Give",
+                                fontSize = 11.sp,
+                                color = if (party.bal >= 0) SuccessGreen else WarningOrange
+                            )
+                            Text(
+                                "₹ %.2f".format(kotlin.math.abs(party.bal)),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (party.bal >= 0) SuccessGreen else WarningOrange
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("LEDGER TRANSACTIONS (${partyTxns.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextMuted)
+            Spacer(Modifier.height(6.dp))
+            if (partyTxns.isEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text("Is party ka abhi koi transaction nahi hai", color = TextMuted, fontSize = 13.sp)
+                }
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(partyTxns) { t ->
+                        ListCard(
+                            title = "${t.type} ${if (t.no.isNotBlank()) "#${t.no}" else ""}",
+                            sub = "${t.date} • ${t.payMode}",
+                            amount = "₹ %.2f".format(t.total),
+                            tag = if (t.balDue > 0) "Due: ₹%.0f".format(t.balDue) else "Paid",
+                            amtColor = if (t.balDue > 0) WarningOrange else SuccessGreen
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete Party?") },
+            text = { Text(""${party.name}" ko delete karna chahte hain?") },
+            confirmButton = {
+                Button(
+                    onClick = { confirmDelete = false; onDelete() },
+                    colors = ButtonDefaults.buttonColors(containerColor = SaleRed)
+                ) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+fun AddEditItemDialog(
+    firmId: Long,
+    existing: ItemEntity?,
+    onDismiss: () -> Unit,
+    onSave: (ItemEntity) -> Unit
+) {
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var hsn by remember { mutableStateOf(existing?.hsn ?: "") }
+    var unit by remember { mutableStateOf(existing?.unit ?: "Box") }
+    var gstText by remember { mutableStateOf(existing?.gst?.toString() ?: "5") }
+    var saleRateText by remember { mutableStateOf(existing?.saleRate?.toString() ?: "0") }
+    var wholeRateText by remember { mutableStateOf(existing?.wholeRate?.toString() ?: "0") }
+    var purchRateText by remember { mutableStateOf(existing?.purchRate?.toString() ?: "0") }
+    var stockText by remember { mutableStateOf(existing?.stock?.toString() ?: "0") }
+    var minStockText by remember { mutableStateOf(existing?.minStock?.toString() ?: "0") }
+    var variantsText by remember {
+        mutableStateOf(
+            existing?.let { parseVariants(it.variantsJson).joinToString(", ") { v -> v.name } } ?: ""
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Add New Item" else "Edit Item", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Item Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = hsn, onValueChange = { hsn = it }, label = { Text("HSN") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = gstText, onValueChange = { gstText = it }, label = { Text("GST %") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = stockText, onValueChange = { stockText = it }, label = { Text("Stock") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = saleRateText, onValueChange = { saleRateText = it }, label = { Text("Sale Rate") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = wholeRateText, onValueChange = { wholeRateText = it }, label = { Text("Wholesale") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = purchRateText, onValueChange = { purchRateText = it }, label = { Text("Purch Cost") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = minStockText, onValueChange = { minStockText = it }, label = { Text("Min Alert") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                OutlinedTextField(
+                    value = variantsText,
+                    onValueChange = { variantsText = it },
+                    label = { Text("Sizes (e.g. 45, 50, 55, 60)") },
+                    placeholder = { Text("Comma separated") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (name.isNotBlank()) {
+                        val oldVars = existing?.let { parseVariants(it.variantsJson) } ?: emptyList()
+                        val newVars = variantsText.split(",")
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .map { sz ->
+                                val prev = oldVars.find { it.name.equals(sz, ignoreCase = true) }
+                                SizeVariant(name = sz, stock = prev?.stock ?: 0.0, rate = prev?.rate ?: (saleRateText.toDoubleOrNull() ?: 0.0))
+                            }
+                        val totalStock = if (newVars.isNotEmpty()) newVars.sumOf { it.stock } else (stockText.toDoubleOrNull() ?: 0.0)
+                        onSave(
+                            ItemEntity(
+                                id = existing?.id ?: System.currentTimeMillis(),
+                                firmId = firmId,
+                                name = name.trim(),
+                                type = existing?.type ?: "Goods",
+                                code = existing?.code ?: "",
+                                hsn = hsn.trim(),
+                                gst = gstText.toDoubleOrNull() ?: 0.0,
+                                unit = unit.trim().ifBlank { "Pcs" },
+                                secUnit = existing?.secUnit ?: "",
+                                conv = existing?.conv ?: 0.0,
+                                saleRate = saleRateText.toDoubleOrNull() ?: 0.0,
+                                wholeRate = wholeRateText.toDoubleOrNull() ?: 0.0,
+                                purchRate = purchRateText.toDoubleOrNull() ?: 0.0,
+                                stock = totalStock,
+                                minStock = minStockText.toDoubleOrNull() ?: 0.0,
+                                variantsJson = variantsToJson(newVars)
+                            )
+                        )
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+fun StockAdjustDialog(
+    item: ItemEntity,
+    onDismiss: () -> Unit,
+    onAdjust: (ItemEntity) -> Unit
+) {
+    var deltaText by remember { mutableStateOf("") }
+    var isAdd by remember { mutableStateOf(true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Adjust Stock: ${item.name}", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Current Stock: ${item.stock} ${item.unit}", fontWeight = FontWeight.SemiBold, color = BrandBlue)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = isAdd, onClick = { isAdd = true }, label = { Text("+ Add Stock") })
+                    FilterChip(selected = !isAdd, onClick = { isAdd = false }, label = { Text("- Reduce") })
+                }
+                OutlinedTextField(
+                    value = deltaText,
+                    onValueChange = { deltaText = it },
+                    label = { Text("Quantity (${item.unit})") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val d = deltaText.toDoubleOrNull() ?: 0.0
+                    if (d > 0) {
+                        val newStock = if (isAdd) item.stock + d else (item.stock - d).coerceAtLeast(0.0)
+                        onAdjust(item.copy(stock = newStock))
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
+            ) { Text("Update") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
