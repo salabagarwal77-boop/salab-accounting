@@ -17,6 +17,8 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
+import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
@@ -102,13 +104,9 @@ class MainActivity : AppCompatActivity() {
             ): Boolean = false
         }
 
-        // Native Kotlin bridge (ready for Print/PDF & future Billing)
         webView.addJavascriptInterface(NativeBridge(this, webView), "SalabNative")
-
-        // Load offline app from assets/www/index.html
         webView.loadUrl("file:///android_asset/www/index.html")
 
-        // Smart Hardware Back Button & Swipe-Back handling
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val js = "(function(){var m=Array.from(document.querySelectorAll('.modal.open'));if(m.length>0){m[m.length-1].classList.remove('open');return 'CLOSED_MODAL';}if(typeof handleAppBack==='function'){return handleAppBack()?'HANDLED':'HOME';}return 'HOME';})();"
@@ -137,6 +135,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     class NativeBridge(private val context: Context, private val webView: WebView) {
+
         @JavascriptInterface
         fun printPage(jobName: String) {
             webView.post {
@@ -147,6 +146,33 @@ class MainActivity : AppCompatActivity() {
                     printAdapter,
                     PrintAttributes.Builder().build()
                 )
+            }
+        }
+
+        @JavascriptInterface
+        fun saveAndShareFile(filename: String, content: String, mimeType: String) {
+            webView.post {
+                try {
+                    val safeName = filename.ifBlank { "salab_export.txt" }
+                        .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                    val file = File(context.cacheDir, safeName)
+                    file.writeText(content, Charsets.UTF_8)
+
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        file
+                    )
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = mimeType.ifBlank { "text/plain" }
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, safeName)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(intent, "Save / Share $safeName"))
+                } catch (e: Exception) {
+                    Toast.makeText(context, "Export error: ${e.message}", Toast.LENGTH_LONG).show()
+                }
             }
         }
 
