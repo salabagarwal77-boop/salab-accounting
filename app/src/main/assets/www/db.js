@@ -389,6 +389,10 @@ const DB = {
 
 
   async exportPdf(elementId = 'printArea', customName = '') {
+    if (window.SalabNative && typeof window.SalabNative.printPage === 'function') {
+      window.SalabNative.printPage(customName || 'Salab_Accounting_PDF');
+      return;
+    }
     const el = document.getElementById(elementId);
     if (!el) return alert('Preview content nahi mila');
     const titleEl = document.getElementById('prevModalTitle');
@@ -442,6 +446,10 @@ const DB = {
   async exportCsv(filename, rows) {
     const csv = rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
     const cleanName = String(filename || 'Report').replace(/[^a-zA-Z0-9_-]/g, '_') + '_' + this.today() + '.csv';
+    if (window.SalabNative && typeof window.SalabNative.saveAndShareFile === 'function') {
+      window.SalabNative.saveAndShareFile(cleanName, csv, 'text/csv');
+      return;
+    }
 
     // 1. Native Capacitor Android Share / Save
     try {
@@ -547,6 +555,10 @@ const DB = {
     const payload = this.buildBackupPayload(scope);
     const jsonStr = JSON.stringify(payload, null, 2);
     const fname = this.getBackupFilename(scope);
+    if (window.SalabNative && typeof window.SalabNative.saveAndShareFile === 'function') {
+      window.SalabNative.saveAndShareFile(fname, jsonStr, 'application/json');
+      return;
+    }
 
     // 1. Native Capacitor Android Filesystem + Share (Primary for APK)
     try {

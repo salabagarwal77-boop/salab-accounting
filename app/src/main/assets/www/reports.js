@@ -583,6 +583,10 @@ const Reports = {
     const payload = { gstin: f.gstin || '', fp: DB.today().slice(5, 7) + DB.today().slice(0, 4), b2b, b2cs };
     const jsonStr = JSON.stringify(payload, null, 2);
     const fname = `GSTR1_${(f.name || 'Firm').replace(/\s+/g, '_')}_${DB.today()}.json`;
+    if (window.SalabNative && typeof window.SalabNative.saveAndShareFile === 'function') {
+      window.SalabNative.saveAndShareFile(fname, jsonStr, 'application/json');
+      return;
+    }
 
     // 1. Android / Capacitor Share Sheet (works inside APK)
     try {
