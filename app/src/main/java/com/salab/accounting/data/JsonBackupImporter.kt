@@ -1,22 +1,150 @@
 package com.salab.accounting.data
 
+import android.content.Context
+import com.google.gson.Gson
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.salab.accounting.ui.AppPrefs
+import com.salab.accounting.ui.calcBankLiveBalance
+import com.salab.accounting.ui.calcTotalCashBalance
+import java.io.File
+import kotlin.math.abs
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 object JsonBackupImporter {
-    data class ImportSummary(val firms: Int, val parties: Int, val items: Int, val txns: Int, val boms: Int, val firstFirmId: Long?)
+    data class ImportSummary(
+        val firms: Int,
+        val parties: Int,
+        val items: Int,
+        val txns: Int,
+        val boms: Int,
+        val banks: Int,
+        val firstFirmId: Long?,
+        val restoredFirmNames: List<String> = emptyList()
+    )
 
-    suspend fun importJson(jsonString: String, dao: AppDao): ImportSummary {
+    data class FirmPreview(
+        val oldId: Long,
+        val name: String,
+        val parties: Int,
+        val items: Int,
+        val txns: Int,
+        val banks: Int,
+        val hasLogo: Boolean,
+        val hasSign: Boolean
+    )
+
+    data class BackupPreview(
+        val app: String,
+        val version: Int,
+        val firms: List<FirmPreview>,
+        val totalParties: Int,
+        val totalItems: Int,
+        val totalTxns: Int,
+        val totalBanks: Int
+    )
+
+    fun previewBackup(jsonString: String): BackupPreview {
         val root = JsonParser.parseString(jsonString).asJsonObject
-        val firmsArr = root.getAsJsonArray("firms") ?: return ImportSummary(0, 0, 0, 0, 0, null)
+        val appName = root.optString("app", "Salab Accounting Backup")
+        val ver = root.optInt("version", 0)
+        val firmsArr = root.getAsJsonArray("firms") ?: JsonArray()
+        val partiesArr = root.getAsJsonArray("parties") ?: JsonArray()
+        val itemsArr = root.getAsJsonArray("items") ?: JsonArray()
+        val txnsArr = root.getAsJsonArray("txns") ?: JsonArray()
+        val banksArr = root.getAsJsonArray("banks") ?: JsonArray()
+        val mediaObj = if (root.has("firmMedia") && root.get("firmMedia").isJsonObject) root.getAsJsonObject("firmMedia") else null
 
-        val firms = mutableListOf<FirmEntity>()
+        val firmPreviews = firmsArr.map { el ->
+            val o = el.asJsonObject
+            val fid = o.optLong("id", 0L)
+            val m = mediaObj?.takeIf { it.has(fid.toString()) && it.get(fid.toString()).isJsonObject }?.getAsJsonObject(fid.toString())
+            val logoB64 = m?.optString("logoBase64", "") ?: o.optString("logoBase64", "")
+            val signB64 = m?.optString("signatureBase64", "") ?: o.optString("signatureBase64", "")
+            FirmPreview(
+                oldId = fid,
+                name = o.optString("name", "Restored Firm"),
+                parties = partiesArr.count { it.asJsonObject.optLong("firmId", fid) == fid },
+                items = itemsArr.count { it.asJsonObject.optLong("firmId", fid) == fid },
+                txns = txnsArr.count { it.asJsonObject.optLong("firmId", fid) == fid },
+                banks = banksArr.count { it.asJsonObject.optLong("firmId", fid) == fid },
+                hasLogo = logoB64.isNotBlank(),
+                hasSign = signB64.isNotBlank()
+            )
+        }
+        return BackupPreview(
+            app = appName,
+            version = ver,
+            firms = firmPreviews,
+            totalParties = partiesArr.size(),
+            totalItems = itemsArr.size(),
+            totalTxns = txnsArr.size(),
+            totalBanks = banksArr.size()
+        )
+    }
+
+    suspend fun importJson(jsonString: String, dao: AppDao): ImportSummary =
+        importAsNewFirms(jsonString, dao, null)
+
+    /**
+     * ALWAYS restores backup into brand-new separate firm(s) with fresh unique IDs and remapped
+     * foreign keys so existing active firms are NEVER overwritten or disturbed.
+     */
+    suspend fun importAsNewFirms(
+        jsonString: String,
+        dao: AppDao,
+        context: Context? = null,
+        customFirmNameOverride: String? = null
+    ): ImportSummary {
+        val root = JsonParser.parseString(jsonString).asJsonObject
+        val firmsArr = root.getAsJsonArray("firms") ?: return ImportSummary(0, 0, 0, 0, 0, 0, null)
+        if (firmsArr.size() == 0) return ImportSummary(0, 0, 0, 0, 0, 0, null)
+
+        val existingFirms = dao.getAllFirms()
+        val existingMaxId = existingFirms.maxOfOrNull { it.id } ?: 0L
+        val existingNamesLower = existingFirms.map { it.name.trim().lowercase() }.toSet()
+        val idSeed = maxOf(System.currentTimeMillis(), existingMaxId + 1000L)
+        val idGen = AtomicLong(idSeed)
+        fun nextId(): Long = idGen.incrementAndGet()
+
+        val dateTag = SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date())
+        val firmIdMap = mutableMapOf<Long, Long>()
+        val printingBankNameByNewFirm = mutableMapOf<Long, String>()
+        val mediaObj = if (root.has("firmMedia") && root.get("firmMedia").isJsonObject) root.getAsJsonObject("firmMedia") else null
+
+        val newFirms = mutableListOf<FirmEntity>()
+        val restoredNames = mutableListOf<String>()
+
         firmsArr.forEach { el ->
             val o = el.asJsonObject
-            firms.add(
+            val oldFirmId = o.optLong("id", 0L)
+            val newFirmId = nextId()
+            firmIdMap[oldFirmId] = newFirmId
+
+            val rawName = o.optString("name", "My Firm").trim().ifBlank { "My Firm" }
+            val baseRestored = if (!customFirmNameOverride.isNullOrBlank()) {
+                customFirmNameOverride.trim()
+            } else if (rawName.contains("(Restored", ignoreCase = true)) {
+                "${rawName.substringBefore("(Restored").trim()} (Restored $dateTag)"
+            } else {
+                "$rawName (Restored)"
+            }
+            var finalName = baseRestored
+            var counter = 2
+            while (finalName.lowercase() in existingNamesLower || restoredNames.any { it.equals(finalName, ignoreCase = true) }) {
+                finalName = "$baseRestored #$counter"
+                counter += 1
+            }
+            restoredNames.add(finalName)
+
+            newFirms.add(
                 FirmEntity(
-                    id = o.optLong("id", System.currentTimeMillis()),
-                    name = o.optString("name", "My Firm"),
+                    id = newFirmId,
+                    name = finalName,
                     phone = o.optString("phone"),
                     email = o.optString("email"),
                     gstin = o.optString("gstin"),
@@ -30,23 +158,41 @@ object JsonBackupImporter {
                     invStart = o.optInt("invStart", 1)
                 )
             )
-        }
-        dao.insertFirms(firms)
 
+            // Restore optional embedded Logo, Signature & Printing Bank Name under the NEW firmId
+            val mObj = mediaObj?.takeIf { it.has(oldFirmId.toString()) && it.get(oldFirmId.toString()).isJsonObject }?.getAsJsonObject(oldFirmId.toString())
+            val logoB64 = mObj?.optString("logoBase64", "") ?: o.optString("logoBase64", "")
+            val signB64 = mObj?.optString("signatureBase64", "") ?: o.optString("signatureBase64", "")
+            val printBankName = mObj?.optString("printingBankName", "") ?: ""
+            if (printBankName.isNotBlank()) printingBankNameByNewFirm[newFirmId] = printBankName
+            if (context != null) {
+                if (logoB64.isNotBlank()) FirmMediaStore.saveImageFromBase64(context, logoB64, newFirmId, "logo")
+                if (signB64.isNotBlank()) FirmMediaStore.saveImageFromBase64(context, signB64, newFirmId, "sign")
+            }
+        }
+        dao.insertFirms(newFirms)
+        val fallbackNewFirmId = newFirms.first().id
+        fun mapFirm(oldFid: Long): Long = firmIdMap[oldFid] ?: fallbackNewFirmId
+
+        // 2. Parties (remap id + firmId)
+        val partyIdMap = mutableMapOf<Long, Long>()
         val parties = mutableListOf<PartyEntity>()
         root.getAsJsonArray("parties")?.forEach { el ->
             val o = el.asJsonObject
+            val oldPid = o.optLong("id")
+            val newPid = nextId()
+            if (oldPid != 0L) partyIdMap[oldPid] = newPid
             parties.add(
                 PartyEntity(
-                    id = o.optLong("id"),
-                    firmId = o.optLong("firmId"),
+                    id = newPid,
+                    firmId = mapFirm(o.optLong("firmId")),
                     name = o.optString("name"),
                     phone = o.optString("phone"),
                     gstin = o.optString("gstin"),
                     addr = o.optString("addr"),
                     shipAddr = o.optString("shipAddr"),
                     state = o.optString("state", "09-Uttar Pradesh"),
-                    groupName = o.optString("group", "General"),
+                    groupName = o.optString("groupName", o.optString("group", "General")),
                     bal = o.optDouble("bal", 0.0),
                     creditLimit = o.optDouble("creditLimit", 0.0),
                     lastDate = o.optString("lastDate")
@@ -55,13 +201,18 @@ object JsonBackupImporter {
         }
         if (parties.isNotEmpty()) dao.insertParties(parties)
 
+        // 3. Items (remap id + firmId)
+        val itemIdMap = mutableMapOf<Long, Long>()
         val items = mutableListOf<ItemEntity>()
         root.getAsJsonArray("items")?.forEach { el ->
             val o = el.asJsonObject
+            val oldIid = o.optLong("id")
+            val newIid = nextId()
+            if (oldIid != 0L) itemIdMap[oldIid] = newIid
             items.add(
                 ItemEntity(
-                    id = o.optLong("id"),
-                    firmId = o.optLong("firmId"),
+                    id = newIid,
+                    firmId = mapFirm(o.optLong("firmId")),
                     name = o.optString("name"),
                     type = o.optString("type", "Goods"),
                     code = o.optString("code"),
@@ -82,76 +233,144 @@ object JsonBackupImporter {
         }
         if (items.isNotEmpty()) dao.insertItems(items)
 
+        // Helper to remap JSON array of objects containing "itemId"
+        val gson = Gson()
+        fun remapItemIdsInJson(rawJson: String): String {
+            if (rawJson.isBlank() || rawJson == "[]") return "[]"
+            return try {
+                val arr = JsonParser.parseString(rawJson).asJsonArray
+                arr.forEach { el ->
+                    if (el.isJsonObject) {
+                        val obj = el.asJsonObject
+                        val oldIid = obj.optLong("itemId", 0L)
+                        if (oldIid != 0L && itemIdMap.containsKey(oldIid)) {
+                            obj.addProperty("itemId", itemIdMap[oldIid]!!)
+                        }
+                    }
+                }
+                gson.toJson(arr)
+            } catch (_: Exception) {
+                rawJson
+            }
+        }
+
+        // 4. Transactions (remap id + firmId + partyId + BillLine.itemId)
         val txns = mutableListOf<TxnEntity>()
         root.getAsJsonArray("txns")?.forEach { el ->
             val o = el.asJsonObject
+            val oldPid = o.optLong("partyId", 0L)
+            val newPid = if (oldPid != 0L) (partyIdMap[oldPid] ?: 0L) else 0L
+            val rawItemsJson = o.get("items")?.toString() ?: o.optString("itemsJson", "[]")
             txns.add(
                 TxnEntity(
-                    id = o.optLong("id"),
-                    firmId = o.optLong("firmId"),
+                    id = nextId(),
+                    firmId = mapFirm(o.optLong("firmId")),
                     type = o.optString("type"),
                     no = o.optString("no"),
                     date = o.optString("date"),
-                    partyId = o.optLong("partyId"),
+                    partyId = newPid,
                     partyName = o.optString("partyName"),
                     total = o.optDouble("total", 0.0),
                     paidAmt = o.optDouble("paidAmt", 0.0),
                     balDue = o.optDouble("balDue", 0.0),
                     payMode = o.optString("payMode", "Cash"),
                     note = o.optString("note"),
-                    itemsJson = o.get("items")?.toString() ?: o.optString("itemsJson", "[]"),
+                    itemsJson = remapItemIdsInJson(rawItemsJson),
                     dueDate = o.optString("dueDate"),
                     transport = o.optString("transport"),
                     extraCharge = o.optDouble("extraCharge", 0.0),
                     roundOff = o.optDouble("roundOff", 0.0),
-                    isInterState = if (o.has("isInterState") && !o.get("isInterState").isJsonNull) try { o.get("isInterState").asBoolean } catch (_: Exception) { false } else false,
+                    isInterState = if (o.has("isInterState") && !o.get("isInterState").isJsonNull) {
+                        try { o.get("isInterState").asBoolean } catch (_: Exception) { false }
+                    } else false,
                     bankName = o.optString("bankName")
                 )
             )
         }
         if (txns.isNotEmpty()) dao.insertTxns(txns)
 
+        // 5. BOMs (remap id + firmId + fgId + materials[].itemId)
+        val bomIdMap = mutableMapOf<Long, Long>()
         val boms = mutableListOf<BomEntity>()
         root.getAsJsonArray("boms")?.forEach { el ->
             val o = el.asJsonObject
+            val oldBid = o.optLong("id")
+            val newBid = nextId()
+            if (oldBid != 0L) bomIdMap[oldBid] = newBid
+            val oldFg = o.optLong("fgId", 0L)
+            val rawMats = o.get("materials")?.toString() ?: o.optString("materialsJson", "[]")
+            val rawExtras = o.get("extraList")?.toString() ?: o.optString("extraListJson", "[]")
             boms.add(
                 BomEntity(
-                    id = o.optLong("id"),
-                    firmId = o.optLong("firmId"),
-                    fgId = o.optLong("fgId"),
+                    id = newBid,
+                    firmId = mapFirm(o.optLong("firmId")),
+                    fgId = if (oldFg != 0L) (itemIdMap[oldFg] ?: 0L) else 0L,
                     fgName = o.optString("fgName"),
                     variantName = o.optString("variantName"),
                     outQty = o.optDouble("outQty", 1.0),
-                    materialsJson = o.get("materials")?.toString() ?: "[]",
-                    extraListJson = o.get("extraList")?.toString() ?: "[]"
+                    materialsJson = remapItemIdsInJson(rawMats),
+                    extraListJson = rawExtras
                 )
             )
         }
         if (boms.isNotEmpty()) dao.insertBoms(boms)
 
+        // 6. Banks (remap id + firmId + printing bank pref!)
         val banks = mutableListOf<BankEntity>()
         root.getAsJsonArray("banks")?.forEach { el ->
             val o = el.asJsonObject
+            val newFirmId = mapFirm(o.optLong("firmId"))
+            val newBankId = nextId()
+            val bankName = o.optString("name", "Bank")
             banks.add(
                 BankEntity(
-                    id = o.optLong("id", System.currentTimeMillis()),
-                    firmId = o.optLong("firmId", firms.firstOrNull()?.id ?: 0L),
-                    name = o.optString("name", "Bank"),
+                    id = newBankId,
+                    firmId = newFirmId,
+                    name = bankName,
                     ac = o.optString("ac"),
                     ifsc = o.optString("ifsc"),
                     opening = o.optDouble("opening", 0.0)
                 )
             )
+            if (context != null) {
+                val targetPrintName = printingBankNameByNewFirm[newFirmId]
+                if (targetPrintName != null && targetPrintName.equals(bankName, ignoreCase = true)) {
+                    AppPrefs.setPrintingBankId(context, newFirmId, newBankId)
+                }
+            }
         }
         if (banks.isNotEmpty()) dao.insertBanks(banks)
 
-        val cheques = mutableListOf<ChequeEntity>()
+        // 7. Productions (remap id + firmId + bomId + fgId)
+        val prods = mutableListOf<ProductionEntity>()
+        root.getAsJsonArray("productions")?.forEach { el ->
+            val o = el.asJsonObject
+            val oldBom = o.optLong("bomId", 0L)
+            val oldFg = o.optLong("fgId", 0L)
+            prods.add(
+                ProductionEntity(
+                    id = nextId(),
+                    firmId = mapFirm(o.optLong("firmId")),
+                    bomId = if (oldBom != 0L) (bomIdMap[oldBom] ?: 0L) else 0L,
+                    fgId = if (oldFg != 0L) (itemIdMap[oldFg] ?: 0L) else 0L,
+                    fgName = o.optString("fgName"),
+                    qtyProduced = o.optDouble("qtyProduced", 0.0),
+                    totalCost = o.optDouble("totalCost", 0.0),
+                    unitCost = o.optDouble("unitCost", 0.0),
+                    date = o.optString("date"),
+                    note = o.optString("note")
+                )
+            )
+        }
+        if (prods.isNotEmpty()) dao.insertProductions(prods)
+
+        // 8. Cheques
         root.getAsJsonArray("cheques")?.forEach { el ->
             val o = el.asJsonObject
-            cheques.add(
+            dao.insertCheque(
                 ChequeEntity(
-                    id = o.optLong("id", System.currentTimeMillis()),
-                    firmId = o.optLong("firmId", firms.firstOrNull()?.id ?: 0L),
+                    id = nextId(),
+                    firmId = mapFirm(o.optLong("firmId")),
                     partyName = o.optString("partyName"),
                     bankName = o.optString("bankName"),
                     chequeNo = o.optString("chequeNo"),
@@ -162,15 +381,14 @@ object JsonBackupImporter {
                 )
             )
         }
-        cheques.forEach { dao.insertCheque(it) }
 
-        val loans = mutableListOf<LoanEntity>()
+        // 9. Loans
         root.getAsJsonArray("loans")?.forEach { el ->
             val o = el.asJsonObject
-            loans.add(
+            dao.insertLoan(
                 LoanEntity(
-                    id = o.optLong("id", System.currentTimeMillis()),
-                    firmId = o.optLong("firmId", firms.firstOrNull()?.id ?: 0L),
+                    id = nextId(),
+                    firmId = mapFirm(o.optLong("firmId")),
                     title = o.optString("title"),
                     lender = o.optString("lender"),
                     principal = o.optDouble("principal", 0.0),
@@ -180,15 +398,14 @@ object JsonBackupImporter {
                 )
             )
         }
-        loans.forEach { dao.insertLoan(it) }
 
-        val assets = mutableListOf<AssetEntity>()
+        // 10. Assets
         root.getAsJsonArray("assets")?.forEach { el ->
             val o = el.asJsonObject
-            assets.add(
+            dao.insertAsset(
                 AssetEntity(
-                    id = o.optLong("id", System.currentTimeMillis()),
-                    firmId = o.optLong("firmId", firms.firstOrNull()?.id ?: 0L),
+                    id = nextId(),
+                    firmId = mapFirm(o.optLong("firmId")),
                     name = o.optString("name"),
                     category = o.optString("category", "Equipment"),
                     value = o.optDouble("value", 0.0),
@@ -196,27 +413,210 @@ object JsonBackupImporter {
                 )
             )
         }
-        assets.forEach { dao.insertAsset(it) }
 
-        val godowns = mutableListOf<GodownEntity>()
+        // 11. Godowns
         root.getAsJsonArray("godowns")?.forEach { el ->
             val o = el.asJsonObject
-            godowns.add(
+            dao.insertGodown(
                 GodownEntity(
-                    id = o.optLong("id", System.currentTimeMillis()),
-                    firmId = o.optLong("firmId", firms.firstOrNull()?.id ?: 0L),
+                    id = nextId(),
+                    firmId = mapFirm(o.optLong("firmId")),
                     name = o.optString("name"),
                     location = o.optString("location")
                 )
             )
         }
-        godowns.forEach { dao.insertGodown(it) }
 
-        return ImportSummary(firms.size, parties.size, items.size, txns.size, boms.size, firms.firstOrNull()?.id)
+        return ImportSummary(
+            firms = newFirms.size,
+            parties = parties.size,
+            items = items.size,
+            txns = txns.size,
+            boms = boms.size,
+            banks = banks.size,
+            firstFirmId = newFirms.firstOrNull()?.id,
+            restoredFirmNames = restoredNames
+        )
+    }
+
+    data class CloseFyResult(
+        val ok: Boolean,
+        val fileName: String = "",
+        val backupPath: String = "",
+        val backupFile: File? = null,
+        val archivedFirmName: String = "",
+        val closingCash: Double = 0.0,
+        val openingBanksTotal: Double = 0.0,
+        val clearedTxnsCount: Int = 0,
+        val nextFyLabel: String = "",
+        val newFyStartDate: String = "",
+        val error: String = ""
+    )
+
+    /**
+     * Safely closes a firm's financial year:
+     * 1) Writes & verifies `<FirmName>_<fyLabel>.json` backup (aborts if backup fails!).
+     * 2) Optionally saves a separate read-only archive firm inside the app.
+     * 3) Bakes live bank balances into BankEntity.opening, records Opening Cash Balance B/F,
+     *    clears old FY txns (and optionally productions / settled cheques), resets invStart = 1,
+     *    and stores the new active FY label in AppPrefs.
+     * Parties (with closing balances), Items & Stock (with sizes/godowns), BOMs, Loans, Assets, Godowns stay intact.
+     */
+    suspend fun closeFinancialYearForFirm(
+        firm: FirmEntity,
+        closingFyLabel: String,
+        nextFyLabel: String,
+        newFyStartDate: String,
+        keepArchiveCopy: Boolean,
+        clearProductions: Boolean,
+        clearSettledCheques: Boolean,
+        dao: AppDao,
+        context: Context
+    ): CloseFyResult {
+        return try {
+            val cleanClosing = closingFyLabel.trim().ifBlank { "FY" }
+            val cleanNext = nextFyLabel.trim().ifBlank { "New FY" }
+
+            // STEP 1: Mandatory verified firm-specific FY backup BEFORE touching any data!
+            val backupRes = NativeExportUtils.exportFirmFyBackup(context, dao, firm, cleanClosing)
+            if (!backupRes.ok) {
+                return CloseFyResult(ok = false, error = "Backup failed: ${backupRes.error}. Old data untouched.")
+            }
+
+            // STEP 2: Snapshot current live data before rollover
+            val oldTxns = dao.getTxnsForFirm(firm.id)
+            val oldBanks = dao.getBanksForFirm(firm.id)
+            val oldCheques = dao.getChequesForFirm(firm.id)
+            val closingCash = calcTotalCashBalance(oldTxns)
+            val bankNamesLower = oldBanks.map { it.name.trim().lowercase() }.toSet()
+            val unassignedBankNet = oldTxns.sumOf { AccountingEngine.unassignedBankImpactOf(it, bankNamesLower) }
+            val updatedBanks = oldBanks.map { b ->
+                val liveBal = calcBankLiveBalance(b, oldTxns)
+                b.copy(opening = liveBal)
+            }.toMutableList()
+            val printBankId = AppPrefs.getPrintingBankId(context, firm.id)
+            var carriedUnassignedViaOpeningTxn = 0.0
+            if (abs(unassignedBankNet) > 0.009) {
+                val targetIdx = updatedBanks.indexOfFirst { it.id == printBankId }.takeIf { it >= 0 }
+                    ?: if (updatedBanks.isNotEmpty()) 0 else -1
+                if (targetIdx >= 0) {
+                    val tb = updatedBanks[targetIdx]
+                    updatedBanks[targetIdx] = tb.copy(opening = tb.opening + unassignedBankNet)
+                } else {
+                    carriedUnassignedViaOpeningTxn = unassignedBankNet
+                }
+            }
+            val openingBanksTotal = updatedBanks.sumOf { it.opening } + carriedUnassignedViaOpeningTxn
+
+            // STEP 3: Optional in-app archive copy (separate firm so active firm starts fresh)
+            var archivedName = ""
+            if (keepArchiveCopy) {
+                val archSum = importAsNewFirms(
+                    jsonString = backupRes.jsonString,
+                    dao = dao,
+                    context = context,
+                    customFirmNameOverride = "${firm.name} ($cleanClosing Archive)"
+                )
+                archivedName = archSum.restoredFirmNames.firstOrNull() ?: ""
+            }
+
+            // STEP 4: Bake live closing bank balances into opening balances
+            if (updatedBanks.isNotEmpty()) {
+                dao.insertBanks(updatedBanks)
+            }
+
+            // STEP 5: Clear closed FY transactions
+            dao.deleteTxnsByFirm(firm.id)
+
+            // STEP 6: Bring forward closing Cash In-Hand as single Opening Cash entry in new FY
+            if (abs(closingCash) > 0.009) {
+                dao.insertTxn(
+                    TxnEntity(
+                        id = System.currentTimeMillis(),
+                        firmId = firm.id,
+                        type = "Cash Adjust",
+                        no = "OP-1",
+                        date = newFyStartDate.ifBlank { "2026-04-01" },
+                        partyName = if (closingCash >= 0.0) "Opening Cash Balance (+)" else "Opening Cash Balance (-)",
+                        total = abs(closingCash),
+                        paidAmt = abs(closingCash),
+                        balDue = 0.0,
+                        payMode = "Cash",
+                        note = "Brought forward from $cleanClosing"
+                    )
+                )
+            }
+            if (abs(carriedUnassignedViaOpeningTxn) > 0.009) {
+                dao.insertTxn(
+                    TxnEntity(
+                        id = System.currentTimeMillis() + 2,
+                        firmId = firm.id,
+                        type = "Bank Adjust",
+                        no = "OP-B1",
+                        date = newFyStartDate.ifBlank { "2026-04-01" },
+                        partyName = if (carriedUnassignedViaOpeningTxn >= 0.0) "Opening Bank Balance (+)" else "Opening Bank Balance (-)",
+                        total = abs(carriedUnassignedViaOpeningTxn),
+                        paidAmt = abs(carriedUnassignedViaOpeningTxn),
+                        balDue = 0.0,
+                        payMode = "Bank / UPI",
+                        bankName = "",
+                        note = "Unassigned Bank/UPI brought forward from $cleanClosing"
+                    )
+                )
+            }
+
+            // STEP 7: Optionally clear old production logs (BOM formulas & item stock stay intact)
+            if (clearProductions) {
+                dao.deleteProductionsByFirm(firm.id)
+            }
+
+            // STEP 8: Optionally remove settled cheques (Pending cheques stay safe)
+            if (clearSettledCheques) {
+                oldCheques.filter { !it.status.equals("Pending", ignoreCase = true) }.forEach { chq ->
+                    dao.deleteCheque(chq)
+                }
+            }
+
+            // STEP 9: Reset invoice numbering & record active FY label
+            dao.insertFirm(firm.copy(invStart = 1))
+            AppPrefs.setFirmActiveFy(context, firm.id, cleanNext)
+
+            CloseFyResult(
+                ok = true,
+                fileName = backupRes.fileName,
+                backupPath = backupRes.displayPath,
+                backupFile = backupRes.savedFile,
+                archivedFirmName = archivedName,
+                closingCash = closingCash,
+                openingBanksTotal = openingBanksTotal,
+                clearedTxnsCount = oldTxns.size,
+                nextFyLabel = cleanNext,
+                newFyStartDate = newFyStartDate
+            )
+        } catch (e: Exception) {
+            CloseFyResult(ok = false, error = e.message ?: "Financial year close error")
+        }
+    }
+
+    suspend fun deleteFirmCompletely(firm: FirmEntity, dao: AppDao, context: Context) {
+        val fid = firm.id
+        dao.deletePartiesByFirm(fid)
+        dao.deleteItemsByFirm(fid)
+        dao.deleteTxnsByFirm(fid)
+        dao.deleteBomsByFirm(fid)
+        dao.deleteBanksByFirm(fid)
+        dao.deleteProductionsByFirm(fid)
+        dao.deleteChequesByFirm(fid)
+        dao.deleteLoansByFirm(fid)
+        dao.deleteAssetsByFirm(fid)
+        dao.deleteGodownsByFirm(fid)
+        dao.deleteFirm(firm)
+        FirmMediaStore.deleteAllMediaForFirm(context, fid)
+        AppPrefs.clearFirmPrefs(context, fid)
     }
 
     private fun JsonObject.optString(key: String, default: String = ""): String =
-        if (has(key) && !get(key).isJsonNull) get(key).asString else default
+        if (has(key) && !get(key).isJsonNull) try { get(key).asString } catch (_: Exception) { default } else default
 
     private fun JsonObject.optLong(key: String, default: Long = 0L): Long =
         if (has(key) && !get(key).isJsonNull) try { get(key).asLong } catch (_: Exception) { default } else default
