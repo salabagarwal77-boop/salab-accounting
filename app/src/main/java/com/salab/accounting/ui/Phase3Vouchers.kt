@@ -1276,6 +1276,11 @@ fun InvoiceEntrySheet(
         )
     }
 
+    val printingBank = remember(banks, firm.id) {
+        val pid = AppPrefs.getPrintingBankId(context, firm.id)
+        banks.find { it.id == pid }
+    }
+
     fun triggerSave(afterShareMode: String? = null) {
         if (lines.isEmpty()) {
             Toast.makeText(context, "Kam se kam 1 item add karein", Toast.LENGTH_SHORT).show()
@@ -1328,10 +1333,6 @@ fun InvoiceEntrySheet(
         return
     }
 
-    val printingBank = remember(banks, firm.id) {
-        val pid = AppPrefs.getPrintingBankId(context, firm.id)
-        banks.find { it.id == pid }
-    }
     val creditExceeded = selectedParty != null && selectedParty!!.creditLimit > 0 && type == "Sale" && (selectedParty!!.bal + balDue) > selectedParty!!.creditLimit
     val titleText = when (type) {
         "Quotation" -> "Estimate / Quotation"
