@@ -127,7 +127,7 @@ fun PaymentEntryDialog(
                         } else null
                         onSave(
                             TxnEntity(
-                                id = editingTxn?.id ?: System.currentTimeMillis(),
+                                id = System.currentTimeMillis(),
                                 firmId = firmId,
                                 type = type,
                                 date = today,

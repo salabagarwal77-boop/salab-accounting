@@ -44,7 +44,7 @@ fun ReportsAndExportsSheet(
     var fromDate by remember { mutableStateOf("") }
     var toDate by remember { mutableStateOf("") }
 
-    val rangedTxns = rangedTxns.filter { t ->
+    val rangedTxns = txns.filter { t ->
         (fromDate.isBlank() || t.date >= fromDate) && (toDate.isBlank() || t.date <= toDate)
     }
 
