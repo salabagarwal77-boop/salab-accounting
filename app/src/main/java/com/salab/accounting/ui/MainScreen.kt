@@ -73,11 +73,6 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     LaunchedEffect(activeFirmId) {
         activeFirmId?.let { AppPrefs.setActiveFirmId(context, it) }
     }
-    LaunchedEffect(selectedTab, showSettingsHub) {
-        if (!showSettingsHub && selectedTab == "items" && !AppPrefs.getItemSettings(context).enableItem) {
-            selectedTab = "parties"
-        }
-    }
 
     // Silent Auto Backup trigger on app launch when interval elapsed
     LaunchedEffect(firms.size) {
@@ -161,6 +156,12 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     var deskOpenAddOnStart by remember { mutableStateOf(false) }
     var showCompanySwitcher by remember { mutableStateOf(false) }
     var showSettingsHub by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedTab, showSettingsHub) {
+        if (!showSettingsHub && selectedTab == "items" && !AppPrefs.getItemSettings(context).enableItem) {
+            selectedTab = "parties"
+        }
+    }
     var showCalculator by remember { mutableStateOf(false) }
     var showVerifyData by remember { mutableStateOf(false) }
     var showBulkTax by remember { mutableStateOf(false) }
