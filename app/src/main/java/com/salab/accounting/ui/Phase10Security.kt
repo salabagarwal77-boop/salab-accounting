@@ -5,9 +5,8 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backspace
 import androidx.compose.material.icons.filled.Lock
@@ -22,25 +21,69 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.salab.accounting.ui.theme.*
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 object AppPrefs {
     private const val PREF_NAME = "salab_accounting_prefs"
     private const val KEY_PIN = "app_lock_pin"
     private const val KEY_LAST_BACKUP = "last_backup_ts"
+    private const val KEY_AUTO_BACKUP_MODE = "auto_backup_mode"
+    private const val KEY_FAV_REPORTS = "fav_report_ids"
+    private const val KEY_ACTIVE_FIRM_ID = "active_firm_id"
 
-    fun getPin(context: Context): String =
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_PIN, "") ?: ""
+    private fun prefs(context: Context) = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+
+    fun getPin(context: Context): String = prefs(context).getString(KEY_PIN, "") ?: ""
 
     fun setPin(context: Context, pin: String) {
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().putString(KEY_PIN, pin).apply()
+        prefs(context).edit().putString(KEY_PIN, pin).apply()
     }
 
-    fun getLastBackupTs(context: Context): Long =
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getLong(KEY_LAST_BACKUP, 0L)
+    fun getActiveFirmId(context: Context): Long = prefs(context).getLong(KEY_ACTIVE_FIRM_ID, 0L)
+
+    fun setActiveFirmId(context: Context, firmId: Long) {
+        prefs(context).edit().putLong(KEY_ACTIVE_FIRM_ID, firmId).apply()
+    }
+
+    fun getLastBackupTs(context: Context): Long = prefs(context).getLong(KEY_LAST_BACKUP, 0L)
 
     fun markBackupNow(context: Context) {
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .edit().putLong(KEY_LAST_BACKUP, System.currentTimeMillis()).apply()
+        prefs(context).edit().putLong(KEY_LAST_BACKUP, System.currentTimeMillis()).apply()
+    }
+
+    fun getAutoBackupMode(context: Context): String = prefs(context).getString(KEY_AUTO_BACKUP_MODE, "off") ?: "off"
+
+    fun setAutoBackupMode(context: Context, mode: String) {
+        prefs(context).edit().putString(KEY_AUTO_BACKUP_MODE, mode).apply()
+    }
+
+    fun getAutoBackupLabel(context: Context): String {
+        val mode = getAutoBackupMode(context)
+        val ts = getLastBackupTs(context)
+        val lastStr = if (ts > 0L) {
+            SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(ts))
+        } else ""
+        return when (mode) {
+            "daily" -> if (lastStr.isNotBlank()) "Auto: Daily • $lastStr" else "Auto: Daily enabled"
+            "weekly" -> if (lastStr.isNotBlank()) "Auto: Weekly • $lastStr" else "Auto: Weekly enabled"
+            else -> if (lastStr.isNotBlank()) "Last: $lastStr" else "Auto backup not enabled."
+        }
+    }
+
+    fun isAutoBackupIntervalDue(context: Context): Boolean {
+        val mode = getAutoBackupMode(context)
+        if (mode == "off") return false
+        val last = getLastBackupTs(context)
+        if (last == 0L) return true
+        val elapsed = System.currentTimeMillis() - last
+        val intervalMs = when (mode) {
+            "daily" -> 24L * 60L * 60L * 1000L
+            "weekly" -> 7L * 24L * 60L * 60L * 1000L
+            else -> Long.MAX_VALUE
+        }
+        return elapsed >= intervalMs
     }
 
     fun isBackupDue(context: Context, txnCount: Int): Boolean {
@@ -49,6 +92,57 @@ object AppPrefs {
         if (last == 0L) return true
         val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
         return (System.currentTimeMillis() - last) > sevenDaysMs
+    }
+
+    fun getFavReports(context: Context): Set<String> {
+        val raw = prefs(context).getString(KEY_FAV_REPORTS, "") ?: ""
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    fun toggleFavReport(context: Context, reportId: String): Set<String> {
+        val cur = getFavReports(context).toMutableSet()
+        if (!cur.add(reportId)) cur.remove(reportId)
+        prefs(context).edit().putString(KEY_FAV_REPORTS, cur.joinToString(",")).apply()
+        return cur
+    }
+
+    // Per-firm Printing Bank ID (shown on invoices & highlighted with "✓ PRINTING")
+    fun getPrintingBankId(context: Context, firmId: Long): Long =
+        prefs(context).getLong("printing_bank_$firmId", 0L)
+
+    fun setPrintingBankId(context: Context, firmId: Long, bankId: Long) {
+        prefs(context).edit().putLong("printing_bank_$firmId", bankId).apply()
+    }
+
+    // Per-firm Logo & Signature local file paths (offline safe, no Room schema change!)
+    fun getFirmLogoPath(context: Context, firmId: Long): String =
+        prefs(context).getString("firm_logo_$firmId", "") ?: ""
+
+    fun setFirmLogoPath(context: Context, firmId: Long, path: String) {
+        prefs(context).edit().putString("firm_logo_$firmId", path).apply()
+    }
+
+    fun getFirmSignPath(context: Context, firmId: Long): String =
+        prefs(context).getString("firm_sign_$firmId", "") ?: ""
+
+    fun setFirmSignPath(context: Context, firmId: Long, path: String) {
+        prefs(context).edit().putString("firm_sign_$firmId", path).apply()
+    }
+
+    fun getFirmActiveFy(context: Context, firmId: Long): String =
+        prefs(context).getString("firm_active_fy_$firmId", "") ?: ""
+
+    fun setFirmActiveFy(context: Context, firmId: Long, fyLabel: String) {
+        prefs(context).edit().putString("firm_active_fy_$firmId", fyLabel.trim()).apply()
+    }
+
+    fun clearFirmPrefs(context: Context, firmId: Long) {
+        prefs(context).edit()
+            .remove("printing_bank_$firmId")
+            .remove("firm_logo_$firmId")
+            .remove("firm_sign_$firmId")
+            .remove("firm_active_fy_$firmId")
+            .apply()
     }
 }
 

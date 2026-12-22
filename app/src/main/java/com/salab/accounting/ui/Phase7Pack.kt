@@ -1,5 +1,6 @@
 package com.salab.accounting.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -14,11 +15,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import android.widget.Toast
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -33,7 +33,7 @@ import java.util.*
 fun SizeStockMatrixDialog(
     item: ItemEntity,
     onDismiss: () -> Unit,
-    onSave: (ItemEntity) -> Unit
+    onSaveVariants: (List<SizeVariant>) -> Unit
 ) {
     val initialVars = remember(item.id) { parseVariants(item.variantsJson) }
     val varStocks = remember(item.id) {
@@ -90,12 +90,7 @@ fun SizeStockMatrixDialog(
             }
         },
         confirmButton = {
-            Button(onClick = {
-                val total = varStocks.sumOf { it.stock }
-                val json = if (initialVars.isNotEmpty() || varStocks.size > 1 || varStocks.firstOrNull()?.name != "Standard")
-                    variantsToJson(varStocks) else item.variantsJson
-                onSave(item.copy(stock = total, variantsJson = json))
-            }) { Text("Save Matrix") }
+            Button(onClick = { onSaveVariants(varStocks.toList()) }) { Text("Save Matrix") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
@@ -111,20 +106,39 @@ fun DeskCrudManagerSheet(
     assets: List<AssetEntity>,
     godowns: List<GodownEntity>,
     items: List<ItemEntity> = emptyList(),
+    parties: List<PartyEntity> = emptyList(),
     dao: AppDao,
+    initialSection: String = "cheques",
+    openAddOnStart: Boolean = false,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val db = remember { AppDatabase.get(context) }
     val scope = rememberCoroutineScope()
-    var showGodownTransfer by remember { mutableStateOf(false) }
     val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-    var section by remember { mutableStateOf("cheques") }
-    var showDialog by remember { mutableStateOf(false) }
+
+    var section by remember(initialSection) { mutableStateOf(initialSection) }
+    var showAddDialog by remember(initialSection, openAddOnStart) { mutableStateOf(openAddOnStart) }
+    var showGodownTransfer by remember { mutableStateOf(false) }
+
+    var clearingCheque by remember { mutableStateOf<ChequeEntity?>(null) }
+    var payingLoan by remember { mutableStateOf<LoanEntity?>(null) }
+    var deletingLoan by remember { mutableStateOf<LoanEntity?>(null) }
+    var sellingAsset by remember { mutableStateOf<AssetEntity?>(null) }
+    var deletingAsset by remember { mutableStateOf<AssetEntity?>(null) }
+    var deletingGodown by remember { mutableStateOf<GodownEntity?>(null) }
 
     var f1 by remember { mutableStateOf("") }
     var f2 by remember { mutableStateOf("") }
     var f3 by remember { mutableStateOf("") }
     var f4 by remember { mutableStateOf("") }
+    var selParty by remember { mutableStateOf<PartyEntity?>(parties.firstOrNull()) }
+    var selBank by remember { mutableStateOf<BankEntity?>(banks.firstOrNull()) }
+    var chequeType by remember { mutableStateOf("Received") }
+    var payMode by remember { mutableStateOf(if (banks.isNotEmpty()) "Bank / UPI" else "Cash") }
+    var linkMoneyEntry by remember { mutableStateOf(false) }
+    var partyExp by remember { mutableStateOf(false) }
+    var bankExp by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = BgLight,
@@ -139,9 +153,15 @@ fun DeskCrudManagerSheet(
                             Text("Transfer", color = SuccessGreen, fontWeight = FontWeight.Bold)
                         }
                     }
-                    TextButton(onClick = { f1 = ""; f2 = ""; f3 = ""; f4 = ""; showDialog = true }) {
-                        Text("+ Add", color = BrandBlue, fontWeight = FontWeight.Bold)
-                    }
+                    TextButton(onClick = {
+                        f1 = ""; f2 = ""; f3 = ""; f4 = ""
+                        selParty = parties.firstOrNull()
+                        selBank = banks.firstOrNull()
+                        chequeType = "Received"
+                        payMode = if (banks.isNotEmpty()) "Bank / UPI" else "Cash"
+                        linkMoneyEntry = false
+                        showAddDialog = true
+                    }) { Text("+ Add", color = BrandBlue, fontWeight = FontWeight.Bold) }
                 }
             )
         }
@@ -154,75 +174,87 @@ fun DeskCrudManagerSheet(
             }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (section) {
-                    "cheques" -> items(cheques) { c ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f)) {
-                                ListCard(
-                                    "${c.partyName} (${c.type})",
-                                    "Chq #${c.chequeNo} • ${c.date}",
-                                    "₹ %.2f".format(c.amount),
-                                    c.status,
-                                    if (c.status == "Cleared") SuccessGreen else if (c.status == "Bounced") SaleRed else WarningOrange
-                                )
-                            }
-                            if (c.status == "Pending") {
-                                IconButton(onClick = {
-                                    scope.launch(Dispatchers.IO) { dao.insertCheque(c.copy(status = "Cleared")) }
-                                    Toast.makeText(context, "Cheque Marked Cleared", Toast.LENGTH_SHORT).show()
-                                }) { Icon(Icons.Default.CheckCircle, null, tint = SuccessGreen) }
-                            }
-                            IconButton(onClick = { scope.launch(Dispatchers.IO) { dao.deleteCheque(c) } }) {
-                                Icon(Icons.Default.Delete, null, tint = SaleRed)
-                            }
-                        }
-                    }
-                    "loans" -> items(loans) { l ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f)) {
-                                ListCard(l.title, "${l.lender} • ${l.rate}%", "₹ %.2f".format(l.balance), "Loan Bal", SaleRed)
-                            }
-                            TextButton(onClick = {
-                                val emi = (l.balance * 0.1).coerceAtLeast(1000.0).coerceAtMost(l.balance)
-                                if (emi > 0) {
-                                    scope.launch(Dispatchers.IO) {
-                                        dao.insertLoan(l.copy(balance = (l.balance - emi).coerceAtLeast(0.0)))
-                                        dao.insertTxn(
-                                            TxnEntity(
-                                                id = System.currentTimeMillis(),
-                                                firmId = firmId,
-                                                type = "Expense",
-                                                date = today,
-                                                partyName = "Loan EMI: ${l.title}",
-                                                total = emi,
-                                                paidAmt = emi,
-                                                payMode = "Bank / UPI"
-                                            )
-                                        )
+                    "cheques" -> items(cheques, key = { it.id }) { c ->
+                        Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), shadowElevation = 1.dp) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${c.partyName} (${c.type})", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("Chq #${c.chequeNo.ifBlank { "-" }} • ${c.bankName.ifBlank { "No Bank" }} • ${c.date}", fontSize = 11.sp, color = TextMuted)
                                     }
-                                    Toast.makeText(context, "EMI ₹%.0f Paid!".format(emi), Toast.LENGTH_SHORT).show()
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text("₹ %.2f".format(c.amount), fontWeight = FontWeight.Bold, color = if (c.status == "Cleared") SuccessGreen else if (c.status == "Bounced") SaleRed else WarningOrange)
+                                        Text(c.status, fontSize = 11.sp, color = TextMuted)
+                                    }
                                 }
-                            }) { Text("Pay EMI", fontSize = 11.sp, color = BrandBlue) }
-                            IconButton(onClick = { scope.launch(Dispatchers.IO) { dao.deleteLoan(l) } }) {
+                                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                    if (c.status == "Pending") {
+                                        TextButton(onClick = { clearingCheque = c }) { Text("Clear", color = SuccessGreen, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                                        TextButton(onClick = {
+                                            scope.launch(Dispatchers.IO) { AccountingEngine.reverseChequeStatus(db, c, "Bounced") }
+                                            Toast.makeText(context, "Marked Bounced", Toast.LENGTH_SHORT).show()
+                                        }) { Text("Bounce", color = WarningOrange, fontSize = 11.5.sp) }
+                                    } else if (c.status == "Cleared") {
+                                        TextButton(onClick = {
+                                            scope.launch(Dispatchers.IO) { AccountingEngine.reverseChequeStatus(db, c, "Bounced") }
+                                            Toast.makeText(context, "Reversed Bank & Party entry (Bounced)!", Toast.LENGTH_SHORT).show()
+                                        }) { Text("Bounce / Reverse", color = WarningOrange, fontSize = 11.sp) }
+                                    } else {
+                                        TextButton(onClick = {
+                                            scope.launch(Dispatchers.IO) { AccountingEngine.reverseChequeStatus(db, c, "Pending") }
+                                        }) { Text("Set Pending", color = BrandBlue, fontSize = 11.sp) }
+                                    }
+                                    IconButton(modifier = Modifier.size(32.dp), onClick = {
+                                        scope.launch(Dispatchers.IO) { AccountingEngine.deleteChequeWithRollback(db, c) }
+                                        Toast.makeText(context, "Cheque deleted & reversed", Toast.LENGTH_SHORT).show()
+                                    }) { Icon(Icons.Default.Delete, null, tint = SaleRed, modifier = Modifier.size(18.dp)) }
+                                }
+                            }
+                        }
+                    }
+
+                    "loans" -> items(loans, key = { it.id }) { l ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) {
+                                ListCard(l.title, "${l.lender} • ${l.rate}% • Prin: ₹%.0f".format(l.principal), "₹ %.2f".format(l.balance), "Loan Bal", SaleRed)
+                            }
+                            TextButton(onClick = { payingLoan = l }) {
+                                Text("Pay EMI", fontSize = 11.5.sp, color = BrandBlue, fontWeight = FontWeight.Bold)
+                            }
+                            IconButton(onClick = { deletingLoan = l }) {
                                 Icon(Icons.Default.Delete, null, tint = SaleRed)
                             }
                         }
                     }
-                    "assets" -> items(assets) { a ->
+
+                    "assets" -> items(assets, key = { it.id }) { a ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) {
                                 ListCard(a.name, "${a.category} • ${a.date}", "₹ %.2f".format(a.value), "Asset", SuccessGreen)
                             }
-                            IconButton(onClick = { scope.launch(Dispatchers.IO) { dao.deleteAsset(a) } }) {
+                            TextButton(onClick = { sellingAsset = a }) {
+                                Text("Sell", fontSize = 11.5.sp, color = WarningOrange, fontWeight = FontWeight.Bold)
+                            }
+                            IconButton(onClick = { deletingAsset = a }) {
                                 Icon(Icons.Default.Delete, null, tint = SaleRed)
                             }
                         }
                     }
-                    else -> items(godowns) { g ->
+
+                    else -> items(godowns, key = { it.id }) { g ->
+                        val gTotalQty = remember(items, g.name) {
+                            val mapType = object : TypeToken<Map<String, Double>>() {}.type
+                            items.sumOf { itm ->
+                                try {
+                                    (Gson().fromJson<Map<String, Double>>(itm.godownStocksJson, mapType) ?: emptyMap())[g.name] ?: 0.0
+                                } catch (_: Exception) { 0.0 }
+                            }
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) {
-                                ListCard(g.name, g.location.ifBlank { "Godown" }, "Active", "Store", BrandBlue)
+                                ListCard(g.name, g.location.ifBlank { "Godown" }, if (gTotalQty > 0) "%.0f Qty".format(gTotalQty) else "Active", "Store", BrandBlue)
                             }
-                            IconButton(onClick = { scope.launch(Dispatchers.IO) { dao.deleteGodown(g) } }) {
+                            IconButton(onClick = { deletingGodown = g }) {
                                 Icon(Icons.Default.Delete, null, tint = SaleRed)
                             }
                         }
@@ -232,61 +264,340 @@ fun DeskCrudManagerSheet(
         }
     }
 
-    if (showDialog) {
+    // Add Cheque / Loan / Asset / Godown Dialog
+    if (showAddDialog) {
         AlertDialog(
-            onDismissRequest = { showDialog = false },
-            title = { Text("Add ${section.replaceFirstChar { it.uppercase() }}") },
+            onDismissRequest = { showAddDialog = false },
+            title = { Text("Add ${section.replaceFirstChar { it.uppercase() }}", fontWeight = FontWeight.Bold) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     when (section) {
                         "cheques" -> {
-                            OutlinedTextField(value = f1, onValueChange = { f1 = it }, label = { Text("Party Name *") })
-                            OutlinedTextField(value = f2, onValueChange = { f2 = it }, label = { Text("Cheque No") })
-                            OutlinedTextField(value = f3, onValueChange = { f3 = it }, label = { Text("Amount (₹)") })
-                            OutlinedTextField(value = f4, onValueChange = { f4 = it }, label = { Text("Received / Issued") })
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(selected = chequeType == "Received", onClick = { chequeType = "Received" }, label = { Text("Received") })
+                                FilterChip(selected = chequeType == "Issued", onClick = { chequeType = "Issued" }, label = { Text("Issued") })
+                            }
+                            if (parties.isNotEmpty()) {
+                                ExposedDropdownMenuBox(expanded = partyExp, onExpandedChange = { partyExp = !partyExp }) {
+                                    OutlinedTextField(
+                                        value = selParty?.name ?: f1,
+                                        onValueChange = { f1 = it },
+                                        label = { Text("Party *") },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = partyExp) },
+                                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                                    )
+                                    ExposedDropdownMenu(expanded = partyExp, onDismissRequest = { partyExp = false }) {
+                                        parties.forEach { p ->
+                                            DropdownMenuItem(text = { Text(p.name) }, onClick = { selParty = p; f1 = p.name; partyExp = false })
+                                        }
+                                    }
+                                }
+                            } else {
+                                OutlinedTextField(value = f1, onValueChange = { f1 = it }, label = { Text("Party Name *") })
+                            }
+                            if (banks.isNotEmpty()) {
+                                ExposedDropdownMenuBox(expanded = bankExp, onExpandedChange = { bankExp = !bankExp }) {
+                                    OutlinedTextField(
+                                        value = selBank?.name ?: "Select Bank",
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text("Deposit / Issue Bank") },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = bankExp) },
+                                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                                    )
+                                    ExposedDropdownMenu(expanded = bankExp, onDismissRequest = { bankExp = false }) {
+                                        banks.forEach { b ->
+                                            DropdownMenuItem(text = { Text(b.name) }, onClick = { selBank = b; bankExp = false })
+                                        }
+                                    }
+                                }
+                            }
+                            OutlinedTextField(value = f2, onValueChange = { f2 = it }, label = { Text("Cheque No") }, singleLine = true)
+                            OutlinedTextField(value = f3, onValueChange = { f3 = it }, label = { Text("Amount (₹) *") }, singleLine = true)
                         }
                         "loans" -> {
-                            OutlinedTextField(value = f1, onValueChange = { f1 = it }, label = { Text("Loan Title *") })
-                            OutlinedTextField(value = f2, onValueChange = { f2 = it }, label = { Text("Lender / Bank") })
-                            OutlinedTextField(value = f3, onValueChange = { f3 = it }, label = { Text("Balance (₹)") })
-                            OutlinedTextField(value = f4, onValueChange = { f4 = it }, label = { Text("Interest %") })
+                            OutlinedTextField(value = f1, onValueChange = { f1 = it }, label = { Text("Loan Title *") }, singleLine = true)
+                            OutlinedTextField(value = f2, onValueChange = { f2 = it }, label = { Text("Lender / Bank") }, singleLine = true)
+                            OutlinedTextField(value = f3, onValueChange = { f3 = it }, label = { Text("Loan Amount (₹) *") }, singleLine = true)
+                            OutlinedTextField(value = f4, onValueChange = { f4 = it }, label = { Text("Interest % p.a.") }, singleLine = true)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = linkMoneyEntry, onCheckedChange = { linkMoneyEntry = it })
+                                Text("Loan amount Bank/Cash me receive hua hai?", fontSize = 11.5.sp)
+                            }
+                            if (linkMoneyEntry) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FilterChip(selected = payMode == "Cash", onClick = { payMode = "Cash" }, label = { Text("Cash") })
+                                    FilterChip(selected = payMode == "Bank / UPI", onClick = { payMode = "Bank / UPI" }, label = { Text("Bank / UPI") })
+                                }
+                                if (payMode == "Bank / UPI" && banks.isNotEmpty()) {
+                                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        banks.forEach { b ->
+                                            FilterChip(selected = selBank?.id == b.id, onClick = { selBank = b }, label = { Text(b.name, fontSize = 11.sp) })
+                                        }
+                                    }
+                                }
+                            }
                         }
                         "assets" -> {
-                            OutlinedTextField(value = f1, onValueChange = { f1 = it }, label = { Text("Asset Name *") })
-                            OutlinedTextField(value = f2, onValueChange = { f2 = it }, label = { Text("Category") })
-                            OutlinedTextField(value = f3, onValueChange = { f3 = it }, label = { Text("Value (₹)") })
+                            OutlinedTextField(value = f1, onValueChange = { f1 = it }, label = { Text("Asset Name *") }, singleLine = true)
+                            OutlinedTextField(value = f2, onValueChange = { f2 = it }, label = { Text("Category (Machinery/Vehicle)") }, singleLine = true)
+                            OutlinedTextField(value = f3, onValueChange = { f3 = it }, label = { Text("Book Value (₹) *") }, singleLine = true)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = linkMoneyEntry, onCheckedChange = { linkMoneyEntry = it })
+                                Text("Abhi Cash/Bank se kharida? (OFF = Opening Asset)", fontSize = 11.5.sp)
+                            }
+                            if (linkMoneyEntry) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FilterChip(selected = payMode == "Cash", onClick = { payMode = "Cash" }, label = { Text("Cash") })
+                                    FilterChip(selected = payMode == "Bank / UPI", onClick = { payMode = "Bank / UPI" }, label = { Text("Bank / UPI") })
+                                }
+                                if (payMode == "Bank / UPI" && banks.isNotEmpty()) {
+                                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        banks.forEach { b ->
+                                            FilterChip(selected = selBank?.id == b.id, onClick = { selBank = b }, label = { Text(b.name, fontSize = 11.sp) })
+                                        }
+                                    }
+                                }
+                            }
                         }
                         else -> {
-                            OutlinedTextField(value = f1, onValueChange = { f1 = it }, label = { Text("Godown Name *") })
-                            OutlinedTextField(value = f2, onValueChange = { f2 = it }, label = { Text("Location") })
+                            OutlinedTextField(value = f1, onValueChange = { f1 = it }, label = { Text("Godown Name *") }, singleLine = true)
+                            OutlinedTextField(value = f2, onValueChange = { f2 = it }, label = { Text("Location") }, singleLine = true)
                         }
                     }
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    if (f1.isNotBlank()) {
+                    val pName = if (section == "cheques") (f1.trim().ifBlank { selParty?.name ?: "" }) else f1.trim()
+                    if (pName.isNotBlank()) {
                         scope.launch(Dispatchers.IO) {
                             when (section) {
                                 "cheques" -> dao.insertCheque(
-                                    ChequeEntity(System.currentTimeMillis(), firmId, f1.trim(), chequeNo = f2.trim(), amount = f3.toDoubleOrNull() ?: 0.0, date = today, type = f4.ifBlank { "Received" })
+                                    ChequeEntity(System.currentTimeMillis(), firmId, pName, bankName = selBank?.name ?: "", chequeNo = f2.trim(), amount = f3.toDoubleOrNull() ?: 0.0, date = today, type = chequeType, status = "Pending")
                                 )
-                                "loans" -> dao.insertLoan(
-                                    LoanEntity(System.currentTimeMillis(), firmId, f1.trim(), lender = f2.trim(), principal = f3.toDoubleOrNull() ?: 0.0, balance = f3.toDoubleOrNull() ?: 0.0, rate = f4.toDoubleOrNull() ?: 0.0, date = today)
-                                )
-                                "assets" -> dao.insertAsset(
-                                    AssetEntity(System.currentTimeMillis(), firmId, f1.trim(), category = f2.ifBlank { "Equipment" }, value = f3.toDoubleOrNull() ?: 0.0, date = today)
-                                )
-                                else -> dao.insertGodown(
-                                    GodownEntity(System.currentTimeMillis(), firmId, f1.trim(), location = f2.trim())
-                                )
+                                "loans" -> {
+                                    val amt = f3.toDoubleOrNull() ?: 0.0
+                                    AccountingEngine.createLoanWithOptionalReceipt(
+                                        db = db,
+                                        loan = LoanEntity(System.currentTimeMillis(), firmId, pName, lender = f2.trim(), principal = amt, balance = amt, rate = f4.toDoubleOrNull() ?: 0.0, date = today),
+                                        creditToMoney = linkMoneyEntry,
+                                        payMode = payMode,
+                                        bankName = selBank?.name ?: ""
+                                    )
+                                }
+                                "assets" -> {
+                                    val v = f3.toDoubleOrNull() ?: 0.0
+                                    AccountingEngine.saveAssetWithOptionalPurchase(
+                                        db = db,
+                                        asset = AssetEntity(System.currentTimeMillis(), firmId, pName, category = f2.ifBlank { "Equipment" }, value = v, date = today),
+                                        recordPurchasePayment = linkMoneyEntry,
+                                        payMode = payMode,
+                                        bankName = selBank?.name ?: ""
+                                    )
+                                }
+                                else -> dao.insertGodown(GodownEntity(System.currentTimeMillis(), firmId, pName, location = f2.trim()))
                             }
                         }
-                        showDialog = false
+                        showAddDialog = false
                     }
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { showDialog = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showAddDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    // Clear Cheque Dialog (Creates linked Payment-In / Payment-Out in Bank + updates Party!)
+    clearingCheque?.let { c ->
+        var chosenBank by remember(c.id) { mutableStateOf(banks.find { it.name.equals(c.bankName, true) } ?: banks.firstOrNull()) }
+        var clearDate by remember(c.id) { mutableStateOf(today) }
+        AlertDialog(
+            onDismissRequest = { clearingCheque = null },
+            title = { Text("Clear Cheque #${c.chequeNo}?", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${c.partyName} • ₹%.2f (${c.type})".format(c.amount), fontWeight = FontWeight.SemiBold, color = BrandBlue)
+                    Text(
+                        if (c.type.equals("Issued", true)) "Bank se withdraw aur Party ledger debit (Payment-Out) auto record hoga."
+                        else "Bank me deposit aur Party ledger credit (Payment-In) auto record hoga.",
+                        fontSize = 11.5.sp, color = TextMuted
+                    )
+                    if (banks.isNotEmpty()) {
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            banks.forEach { b ->
+                                FilterChip(selected = chosenBank?.id == b.id, onClick = { chosenBank = b }, label = { Text(b.name, fontSize = 11.sp) })
+                            }
+                        }
+                    }
+                    OutlinedTextField(value = clearDate, onValueChange = { clearDate = it }, label = { Text("Clear Date") }, singleLine = true, trailingIcon = {
+                        IconButton(onClick = { showAndroidDatePicker(context, clearDate) { clearDate = it } }) { Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp)) }
+                    })
+                }
+            },
+            confirmButton = {
+                Button(colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen), onClick = {
+                    val matchedPartyId = parties.find { it.name.trim().equals(c.partyName.trim(), true) }?.id ?: 0L
+                    scope.launch(Dispatchers.IO) {
+                        AccountingEngine.settleChequeCleared(db, c, matchedPartyId, chosenBank?.name ?: c.bankName, clearDate)
+                    }
+                    Toast.makeText(context, "Cheque Cleared & Bank/Party Adjusted!", Toast.LENGTH_SHORT).show()
+                    clearingCheque = null
+                }) { Text("Mark Cleared") }
+            },
+            dismissButton = { TextButton(onClick = { clearingCheque = null }) { Text("Cancel") } }
+        )
+    }
+
+    // Pay Loan EMI Dialog (EXACT Principal vs Interest Split!)
+    payingLoan?.let { l ->
+        var prinText by remember(l.id) { mutableStateOf("%.0f".format((l.balance * 0.1).coerceAtLeast(0.0).coerceAtMost(l.balance))) }
+        var intText by remember(l.id) { mutableStateOf("0") }
+        var emiMode by remember(l.id) { mutableStateOf(if (banks.isNotEmpty()) "Bank / UPI" else "Cash") }
+        var emiBank by remember(l.id) { mutableStateOf(banks.firstOrNull()) }
+        var emiDate by remember(l.id) { mutableStateOf(today) }
+        var emiNote by remember(l.id) { mutableStateOf("") }
+        val prin = (prinText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, l.balance)
+        val intr = (intText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        AlertDialog(
+            onDismissRequest = { payingLoan = null },
+            title = { Text("Pay Loan EMI: ${l.title}", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Remaining Principal: ₹%.2f".format(l.balance), color = SaleRed, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                    OutlinedTextField(value = prinText, onValueChange = { prinText = it }, label = { Text("Principal Portion (₹)") }, singleLine = true)
+                    OutlinedTextField(value = intText, onValueChange = { intText = it }, label = { Text("Interest Expense (₹)") }, singleLine = true)
+                    Surface(color = BgLight, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text("Total EMI Paid: ₹%.2f\n(Loan reduces by Prin ₹%.0f; P&L expense = Int ₹%.0f)".format(prin + intr, prin, intr), fontSize = 11.sp, color = BrandBlue, modifier = Modifier.padding(8.dp))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = emiMode == "Cash", onClick = { emiMode = "Cash" }, label = { Text("Cash") })
+                        FilterChip(selected = emiMode == "Bank / UPI", onClick = { emiMode = "Bank / UPI" }, label = { Text("Bank / UPI") })
+                    }
+                    if (emiMode == "Bank / UPI" && banks.isNotEmpty()) {
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            banks.forEach { b -> FilterChip(selected = emiBank?.id == b.id, onClick = { emiBank = b }, label = { Text(b.name, fontSize = 11.sp) }) }
+                        }
+                    }
+                    OutlinedTextField(value = emiDate, onValueChange = { emiDate = it }, label = { Text("Date") }, singleLine = true, trailingIcon = {
+                        IconButton(onClick = { showAndroidDatePicker(context, emiDate) { emiDate = it } }) { Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp)) }
+                    })
+                    OutlinedTextField(value = emiNote, onValueChange = { emiNote = it }, label = { Text("Note (Opt)") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(colors = ButtonDefaults.buttonColors(containerColor = BrandBlue), onClick = {
+                    if (prin + intr > 0.0) {
+                        scope.launch(Dispatchers.IO) {
+                            AccountingEngine.payLoanEmiSplit(db, l, prin, intr, emiMode, emiBank?.name ?: "", emiDate, emiNote)
+                        }
+                        Toast.makeText(context, "EMI Paid! Loan & P&L Interest adjusted", Toast.LENGTH_SHORT).show()
+                        payingLoan = null
+                    }
+                }) { Text("Pay ₹%.0f".format(prin + intr)) }
+            },
+            dismissButton = { TextButton(onClick = { payingLoan = null }) { Text("Cancel") } }
+        )
+    }
+
+    deletingLoan?.let { l ->
+        var rollbackLinks by remember { mutableStateOf(true) }
+        AlertDialog(
+            onDismissRequest = { deletingLoan = null },
+            title = { Text("Delete Loan: ${l.title}?", fontWeight = FontWeight.Bold, color = SaleRed) },
+            text = {
+                Column {
+                    Text("Current Balance: ₹%.2f".format(l.balance))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = rollbackLinks, onCheckedChange = { rollbackLinks = it })
+                        Text("Linked Receipt / EMI entries bhi delete karein", fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(colors = ButtonDefaults.buttonColors(containerColor = SaleRed), onClick = {
+                    scope.launch(Dispatchers.IO) { AccountingEngine.deleteLoanWithOptionalRollback(db, l, rollbackLinks) }
+                    deletingLoan = null
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deletingLoan = null }) { Text("Cancel") } }
+        )
+    }
+
+    // Sell Fixed Asset Dialog (records Gain / Loss automatically in P&L!)
+    sellingAsset?.let { a ->
+        var saleAmtText by remember(a.id) { mutableStateOf("%.0f".format(a.value)) }
+        var sMode by remember(a.id) { mutableStateOf(if (banks.isNotEmpty()) "Bank / UPI" else "Cash") }
+        var sBank by remember(a.id) { mutableStateOf(banks.firstOrNull()) }
+        val sAmt = saleAmtText.toDoubleOrNull() ?: 0.0
+        val gainLoss = sAmt - a.value
+        AlertDialog(
+            onDismissRequest = { sellingAsset = null },
+            title = { Text("Sell Asset: ${a.name}", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Book Value: ₹%.2f".format(a.value), color = TextMuted, fontSize = 12.sp)
+                    OutlinedTextField(value = saleAmtText, onValueChange = { saleAmtText = it }, label = { Text("Sale Proceeds (₹)") }, singleLine = true)
+                    Text(if (gainLoss >= 0) "Gain on Sale: ₹%.2f".format(gainLoss) else "Loss on Sale: ₹%.2f".format(-gainLoss), color = if (gainLoss >= 0) SuccessGreen else SaleRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = sMode == "Cash", onClick = { sMode = "Cash" }, label = { Text("Cash") })
+                        FilterChip(selected = sMode == "Bank / UPI", onClick = { sMode = "Bank / UPI" }, label = { Text("Bank / UPI") })
+                    }
+                    if (sMode == "Bank / UPI" && banks.isNotEmpty()) {
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            banks.forEach { b -> FilterChip(selected = sBank?.id == b.id, onClick = { sBank = b }, label = { Text(b.name, fontSize = 11.sp) }) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(colors = ButtonDefaults.buttonColors(containerColor = WarningOrange), onClick = {
+                    if (sAmt >= 0.0) {
+                        scope.launch(Dispatchers.IO) { AccountingEngine.sellAsset(db, a, sAmt, sMode, sBank?.name ?: "", today) }
+                        Toast.makeText(context, "Asset Sold & Gain/Loss posted!", Toast.LENGTH_SHORT).show()
+                        sellingAsset = null
+                    }
+                }) { Text("Confirm Sale") }
+            },
+            dismissButton = { TextButton(onClick = { sellingAsset = null }) { Text("Cancel") } }
+        )
+    }
+
+    deletingAsset?.let { a ->
+        var rollbackPurch by remember { mutableStateOf(true) }
+        AlertDialog(
+            onDismissRequest = { deletingAsset = null },
+            title = { Text("Delete Asset: ${a.name}?", fontWeight = FontWeight.Bold, color = SaleRed) },
+            text = {
+                Column {
+                    Text("Book Value: ₹%.2f".format(a.value))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = rollbackPurch, onCheckedChange = { rollbackPurch = it })
+                        Text("Agar Cash/Bank se buy kiya tha to wo entry bhi hatayein", fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(colors = ButtonDefaults.buttonColors(containerColor = SaleRed), onClick = {
+                    scope.launch(Dispatchers.IO) { AccountingEngine.deleteAssetWithOptionalRollback(db, a, rollbackPurch) }
+                    deletingAsset = null
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deletingAsset = null }) { Text("Cancel") } }
+        )
+    }
+
+    deletingGodown?.let { g ->
+        AlertDialog(
+            onDismissRequest = { deletingGodown = null },
+            title = { Text("Delete Godown: ${g.name}?", fontWeight = FontWeight.Bold, color = SaleRed) },
+            text = { Text("Godown hatane se pehle ensure kar lein ki stock kisi doosre godown me transfer ho chuka hai.") },
+            confirmButton = {
+                Button(colors = ButtonDefaults.buttonColors(containerColor = SaleRed), onClick = {
+                    scope.launch(Dispatchers.IO) { dao.deleteGodown(g) }
+                    deletingGodown = null
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deletingGodown = null }) { Text("Cancel") } }
         )
     }
 
@@ -295,6 +606,8 @@ fun DeskCrudManagerSheet(
         var itemExp by remember { mutableStateOf(false) }
         var fromG by remember { mutableStateOf(godowns.first()) }
         var toG by remember { mutableStateOf(godowns.last()) }
+        var fromExp by remember { mutableStateOf(false) }
+        var toExp by remember { mutableStateOf(false) }
         var qtyText by remember { mutableStateOf("1") }
 
         AlertDialog(
@@ -317,11 +630,17 @@ fun DeskCrudManagerSheet(
                             }
                         }
                     }
-                    Text("From: ${fromG.name} → To: ${toG.name}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(onClick = {
-                            val tmp = fromG; fromG = toG; toG = tmp
-                        }) { Text("Swap Godowns", fontSize = 11.sp) }
+                    ExposedDropdownMenuBox(expanded = fromExp, onExpandedChange = { fromExp = !fromExp }) {
+                        OutlinedTextField(value = fromG.name, onValueChange = {}, readOnly = true, label = { Text("From Godown") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = fromExp) }, modifier = Modifier.menuAnchor().fillMaxWidth())
+                        ExposedDropdownMenu(expanded = fromExp, onDismissRequest = { fromExp = false }) {
+                            godowns.forEach { g -> DropdownMenuItem(text = { Text(g.name) }, onClick = { fromG = g; fromExp = false }) }
+                        }
+                    }
+                    ExposedDropdownMenuBox(expanded = toExp, onExpandedChange = { toExp = !toExp }) {
+                        OutlinedTextField(value = toG.name, onValueChange = {}, readOnly = true, label = { Text("To Godown") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = toExp) }, modifier = Modifier.menuAnchor().fillMaxWidth())
+                        ExposedDropdownMenu(expanded = toExp, onDismissRequest = { toExp = false }) {
+                            godowns.forEach { g -> DropdownMenuItem(text = { Text(g.name) }, onClick = { toG = g; toExp = false }) }
+                        }
                     }
                     OutlinedTextField(value = qtyText, onValueChange = { qtyText = it }, label = { Text("Transfer Qty (${selItem.unit})") }, singleLine = true)
                 }
@@ -331,27 +650,7 @@ fun DeskCrudManagerSheet(
                     val q = qtyText.toDoubleOrNull() ?: 0.0
                     if (q > 0 && fromG.id != toG.id) {
                         scope.launch(Dispatchers.IO) {
-                            val mapType = object : TypeToken<MutableMap<String, Double>>() {}.type
-                            val gMap: MutableMap<String, Double> = try {
-                                Gson().fromJson(selItem.godownStocksJson, mapType) ?: mutableMapOf()
-                            } catch (_: Exception) { mutableMapOf() }
-                            gMap[fromG.name] = ((gMap[fromG.name] ?: selItem.stock) - q).coerceAtLeast(0.0)
-                            gMap[toG.name] = (gMap[toG.name] ?: 0.0) + q
-                            dao.insertItem(selItem.copy(godownStocksJson = Gson().toJson(gMap)))
-                            dao.insertTxn(
-                                TxnEntity(
-                                    id = System.currentTimeMillis(),
-                                    firmId = firmId,
-                                    type = "Godown Transfer",
-                                    date = today,
-                                    partyName = "${fromG.name} → ${toG.name}",
-                                    total = q,
-                                    paidAmt = 0.0,
-                                    balDue = 0.0,
-                                    payMode = "Stock",
-                                    note = "${selItem.name}: $q ${selItem.unit}"
-                                )
-                            )
+                            AccountingEngine.createGodownTransfer(db, firmId, selItem, fromG.name, toG.name, q, today)
                         }
                         Toast.makeText(context, "Transferred $q ${selItem.unit} to ${toG.name}", Toast.LENGTH_SHORT).show()
                         showGodownTransfer = false

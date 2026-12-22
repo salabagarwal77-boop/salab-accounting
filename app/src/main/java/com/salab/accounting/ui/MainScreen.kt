@@ -57,11 +57,29 @@ fun MainScreen(db: AppDatabase) {
     }
 
     val firms by dao.observeFirms().collectAsState(initial = emptyList())
-    var activeFirmId by remember { mutableStateOf<Long?>(null) }
+    var activeFirmId by remember { mutableStateOf<Long?>(AppPrefs.getActiveFirmId(context).takeIf { it != 0L }) }
 
     LaunchedEffect(firms) {
-        if (activeFirmId == null && firms.isNotEmpty()) {
-            activeFirmId = firms.first().id
+        if (firms.isEmpty()) {
+            activeFirmId = null
+        } else if (activeFirmId == null || firms.none { it.id == activeFirmId }) {
+            val savedId = AppPrefs.getActiveFirmId(context)
+            val chosen = firms.find { it.id == savedId }?.id ?: firms.first().id
+            activeFirmId = chosen
+            AppPrefs.setActiveFirmId(context, chosen)
+        }
+    }
+
+    LaunchedEffect(activeFirmId) {
+        activeFirmId?.let { AppPrefs.setActiveFirmId(context, it) }
+    }
+
+    // Silent Auto Backup trigger on app launch when interval elapsed
+    LaunchedEffect(firms.size) {
+        if (firms.isNotEmpty() && AppPrefs.isAutoBackupIntervalDue(context)) {
+            withContext(Dispatchers.IO) {
+                NativeExportUtils.exportMultiFirmBackup(context, dao, firms, destination = "auto", autoSilent = true)
+            }
         }
     }
 
@@ -115,38 +133,64 @@ fun MainScreen(db: AppDatabase) {
     var matrixItem by remember { mutableStateOf<ItemEntity?>(null) }
     var justSavedTxn by remember { mutableStateOf<TxnEntity?>(null) }
     var editingInvoiceTxn by remember { mutableStateOf<TxnEntity?>(null) }
+    var startInvoiceInViewMode by remember { mutableStateOf(false) }
+    var initialPartyForVoucher by remember { mutableStateOf<PartyEntity?>(null) }
     var historyItem by remember { mutableStateOf<ItemEntity?>(null) }
     var showQuickAddSheet by remember { mutableStateOf(false) }
+    var showDashboard by remember { mutableStateOf(false) }
+    var showBankAccounts by remember { mutableStateOf(false) }
+    var openAddBankOnStart by remember { mutableStateOf(false) }
+    var showCashInHand by remember { mutableStateOf(false) }
+    var openCashAdjustOnStart by remember { mutableStateOf(false) }
+    var deskInitialSection by remember { mutableStateOf("cheques") }
+    var deskOpenAddOnStart by remember { mutableStateOf(false) }
+    var showCompanySwitcher by remember { mutableStateOf(false) }
+    var showSettingsHub by remember { mutableStateOf(false) }
+    var showCalculator by remember { mutableStateOf(false) }
+    var showVerifyData by remember { mutableStateOf(false) }
+    var showBulkTax by remember { mutableStateOf(false) }
+    var showCloseFY by remember { mutableStateOf(false) }
+    var editingFirmTarget by remember { mutableStateOf<FirmEntity?>(null) }
+    var backupPickerDest by remember { mutableStateOf<String?>(null) }
+    var showAutoBackupDialog by remember { mutableStateOf(false) }
+    var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
+    var pendingRestorePreview by remember { mutableStateOf<JsonBackupImporter.BackupPreview?>(null) }
+    var returnToMoneySheet by remember { mutableStateOf<String?>(null) }
+    var autoBackupRefreshTick by remember { mutableStateOf(0) }
+    var fyClosedResult by remember { mutableStateOf<Pair<FirmEntity, JsonBackupImporter.CloseFyResult>?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
     val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
                 try {
-                    val sum = withContext(Dispatchers.IO) {
+                    val pair = withContext(Dispatchers.IO) {
                         val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
-                        JsonBackupImporter.importJson(json, dao)
+                        val prev = JsonBackupImporter.previewBackup(json)
+                        json to prev
                     }
-                    if (sum.firstFirmId != null) activeFirmId = sum.firstFirmId
-                    Toast.makeText(
-                        context,
-                        "Imported: ${sum.firms} Firm, ${sum.parties} Parties, ${sum.items} Items, ${sum.txns} Bills!",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    if (pair.second.firms.isEmpty()) {
+                        Toast.makeText(context, "Backup file me koi firm nahi mili", Toast.LENGTH_LONG).show()
+                    } else {
+                        pendingRestoreJson = pair.first
+                        pendingRestorePreview = pair.second
+                    }
                 } catch (e: Exception) {
-                    Toast.makeText(context, "Import error: ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "Backup read error: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
     }
 
-    // If viewing Party Details full screen
-    viewingParty?.let { p ->
+    // If viewing Party Details full screen (hide temporarily while creating/viewing an invoice)
+    if (viewingParty != null && invoiceSheetType == null && editingTxn == null) {
+        val p = viewingParty!!
         val latestParty = parties.find { it.id == p.id } ?: p
         PartyDetailsSheet(
             firm = activeFirm,
             party = latestParty,
-            partyTxns = txns.filter { it.partyId == latestParty.id },
+            banks = banks,
+            partyTxns = txns.filter { AccountingEngine.txnTouchesParty(it, latestParty) },
             onBack = { viewingParty = null },
             onEdit = {
                 editingParty = latestParty
@@ -155,12 +199,46 @@ fun MainScreen(db: AppDatabase) {
             onDelete = {
                 scope.launch(Dispatchers.IO) { dao.deleteParty(latestParty) }
                 viewingParty = null
+            },
+            onTakePayment = {
+                initialPartyForVoucher = latestParty
+                paymentDialogType = "Payment-In"
+            },
+            onAddSale = {
+                initialPartyForVoucher = latestParty
+                editingInvoiceTxn = null
+                startInvoiceInViewMode = false
+                invoiceSheetType = "Sale"
+            },
+            onQuickVoucher = { vType ->
+                initialPartyForVoucher = latestParty
+                if (vType == "Payment-Out" || vType == "Payment-In") {
+                    paymentDialogType = vType
+                } else {
+                    editingInvoiceTxn = null
+                    startInvoiceInViewMode = false
+                    invoiceSheetType = vType
+                }
+            },
+            onOpenTxn = { t ->
+                if (t.type in INVOICE_VOUCHER_TYPES) {
+                    editingInvoiceTxn = t
+                    startInvoiceInViewMode = true
+                    invoiceSheetType = t.type
+                } else {
+                    editingTxn = t
+                }
+            },
+            onDeleteTxn = { t ->
+                scope.launch(Dispatchers.IO) { AccountingEngine.deleteTransaction(db, t) }
+                Toast.makeText(context, "${t.type} Deleted", Toast.LENGTH_SHORT).show()
             }
         )
     }
 
     if (invoiceSheetType != null && activeFirm != null) {
-        val nextNo = (txns.count { it.type == invoiceSheetType } + 1).toString()
+        val nextNo = AccountingEngine.nextVoucherNumber(txns, invoiceSheetType!!, activeFirm.invStart)
+        val prevEdit = editingInvoiceTxn
         InvoiceEntrySheet(
             firm = activeFirm,
             type = invoiceSheetType!!,
@@ -168,23 +246,51 @@ fun MainScreen(db: AppDatabase) {
             parties = parties,
             items = items,
             txns = txns,
-            editingTxn = editingInvoiceTxn,
-            onBack = { invoiceSheetType = null; editingInvoiceTxn = null },
+            banks = banks,
+            editingTxn = prevEdit,
+            initialParty = initialPartyForVoucher,
+            startInViewMode = startInvoiceInViewMode,
+            onBack = {
+                invoiceSheetType = null
+                editingInvoiceTxn = null
+                startInvoiceInViewMode = false
+                initialPartyForVoucher = null
+            },
             onQuickAddParty = { newP ->
                 scope.launch(Dispatchers.IO) { dao.insertParty(newP) }
                 Toast.makeText(context, "Party Added: ${newP.name}", Toast.LENGTH_SHORT).show()
             },
-            onSave = { txn, partyUpd, itemUpds ->
+            onDeleteTxn = { target ->
+                scope.launch(Dispatchers.IO) { AccountingEngine.deleteTransaction(db, target) }
+                invoiceSheetType = null
+                editingInvoiceTxn = null
+                startInvoiceInViewMode = false
+                initialPartyForVoucher = null
+                Toast.makeText(context, "${target.type} #${target.no} Deleted", Toast.LENGTH_SHORT).show()
+            },
+            onConvertTxn = { target, destType ->
+                val convDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
                 scope.launch(Dispatchers.IO) {
-                    dao.insertTxn(txn)
-                    if (partyUpd != null) dao.insertParty(partyUpd)
-                    if (itemUpds.isNotEmpty()) dao.insertItems(itemUpds)
+                    AccountingEngine.convertTransaction(db, activeFirm, target, destType, convDate)
                 }
                 invoiceSheetType = null
                 editingInvoiceTxn = null
-                selectedTab = "txns"
+                startInvoiceInViewMode = false
+                initialPartyForVoucher = null
+                Toast.makeText(context, "Converted to $destType!", Toast.LENGTH_SHORT).show()
+            },
+            onSave = { txn, _, _ ->
+                scope.launch(Dispatchers.IO) {
+                    if (prevEdit != null) AccountingEngine.replaceTransaction(db, prevEdit, txn)
+                    else AccountingEngine.saveNewTransaction(db, txn)
+                }
+                invoiceSheetType = null
+                editingInvoiceTxn = null
+                startInvoiceInViewMode = false
+                initialPartyForVoucher = null
+                if (viewingParty == null) selectedTab = "txns"
                 justSavedTxn = txn
-                Toast.makeText(context, "${txn.type} Bill #${txn.no} Saved!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "${txn.type} #${txn.no} Saved!", Toast.LENGTH_SHORT).show()
             }
         )
     }
@@ -198,12 +304,17 @@ fun MainScreen(db: AppDatabase) {
             onBack = { showManufacturing = false },
             onSaveBom = { bom -> scope.launch(Dispatchers.IO) { dao.insertBom(bom) } },
             onDeleteBom = { bom -> scope.launch(Dispatchers.IO) { dao.deleteBom(bom) } },
-            onProduce = { prod, updItems ->
+            onProduceBatch = { bom, qty, mats, exBatch, dt ->
                 scope.launch(Dispatchers.IO) {
-                    dao.insertProduction(prod)
-                    if (updItems.isNotEmpty()) dao.insertItems(updItems)
+                    AccountingEngine.applyBomProduction(db, activeFirmId!!, bom, qty, mats, exBatch, dt)
                 }
-                Toast.makeText(context, "Produced ${prod.qtyProduced} ${prod.fgName}!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Produced $qty ${bom.fgName}!", Toast.LENGTH_SHORT).show()
+            },
+            onDeleteProduction = { prod ->
+                scope.launch(Dispatchers.IO) {
+                    AccountingEngine.rollbackAndDeleteProduction(db, prod)
+                }
+                Toast.makeText(context, "Production rolled back & stock restored!", Toast.LENGTH_SHORT).show()
             }
         )
     }
@@ -232,13 +343,22 @@ fun MainScreen(db: AppDatabase) {
                 firm = activeFirm,
                 txn = t,
                 dao = dao,
+                banks = banks,
                 partyShipAddr = pShip,
                 onEditFullItems = {
                     editingInvoiceTxn = t
+                    startInvoiceInViewMode = false
+                    initialPartyForVoucher = null
                     invoiceSheetType = t.type
                     editingTxn = null
                 },
-                onBack = { editingTxn = null }
+                onBack = {
+                    editingTxn = null
+                    when (returnToMoneySheet) {
+                        "cash" -> { showCashInHand = true; returnToMoneySheet = null }
+                        "bank" -> { showBankAccounts = true; returnToMoneySheet = null }
+                    }
+                }
             )
         }
     }
@@ -259,8 +379,11 @@ fun MainScreen(db: AppDatabase) {
             assets = assets,
             godowns = godowns,
             items = items,
+            parties = parties,
             dao = dao,
-            onBack = { showDeskCrud = false }
+            initialSection = deskInitialSection,
+            openAddOnStart = deskOpenAddOnStart,
+            onBack = { showDeskCrud = false; deskOpenAddOnStart = false }
         )
     }
     if (showBankingDesk && activeFirmId != null) {
@@ -278,7 +401,48 @@ fun MainScreen(db: AppDatabase) {
         )
     }
 
-    if (viewingParty == null && invoiceSheetType == null && !showManufacturing && !showReports && !showRateCardEditor && !showBankingDesk && !showDeskCrud && editingTxn == null) {
+    if (showDashboard && activeFirm != null) {
+        BusinessDashboardSheet(
+            firm = activeFirm,
+            parties = parties,
+            items = items,
+            txns = txns,
+            banks = banks,
+            cheques = cheques,
+            loans = loans,
+            assets = assets,
+            productions = productions,
+            onBack = { showDashboard = false },
+            onOpenCash = { showDashboard = false; openCashAdjustOnStart = false; showCashInHand = true },
+            onOpenBanks = { showDashboard = false; openAddBankOnStart = false; showBankAccounts = true },
+            onOpenReports = { showDashboard = false; showReports = true },
+            onOpenBom = { showDashboard = false; showManufacturing = true }
+        )
+    }
+    if (showCashInHand && activeFirm != null) {
+        CashInHandSheet(
+            firm = activeFirm,
+            txns = txns,
+            banks = banks,
+            dao = dao,
+            openAdjustOnStart = openCashAdjustOnStart,
+            onBack = { showCashInHand = false; openCashAdjustOnStart = false },
+            onEditNormalTxn = { t -> returnToMoneySheet = "cash"; showCashInHand = false; editingTxn = t }
+        )
+    }
+    if (showBankAccounts && activeFirm != null) {
+        BankAccountsSheet(
+            firm = activeFirm,
+            banks = banks,
+            txns = txns,
+            dao = dao,
+            openAddOnStart = openAddBankOnStart,
+            onBack = { showBankAccounts = false; openAddBankOnStart = false },
+            onEditNormalTxn = { t -> returnToMoneySheet = "bank"; showBankAccounts = false; editingTxn = t }
+        )
+    }
+
+    if (viewingParty == null && invoiceSheetType == null && !showManufacturing && !showReports && !showRateCardEditor && !showBankingDesk && !showDeskCrud && !showDashboard && !showCashInHand && !showBankAccounts && editingTxn == null) {
         val totGet = parties.filter { it.bal > 0 }.sumOf { it.bal }
         val totGive = parties.filter { it.bal < 0 }.sumOf { kotlin.math.abs(it.bal) }
         val curMonth = SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date())
@@ -302,185 +466,97 @@ fun MainScreen(db: AppDatabase) {
         ModalNavigationDrawer(
             drawerState = drawerState,
             drawerContent = {
-                ModalDrawerSheet(modifier = Modifier.width(290.dp)) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState())
-                            .padding(bottom = 24.dp)
-                    ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(BrandBlue)
-                            .padding(20.dp)
-                    ) {
-                        Column {
-                            Text(
-                                text = activeFirm?.name ?: "No Firm Added",
-                                color = Color.White,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = activeFirm?.gstin?.ifBlank { activeFirm.state } ?: "Tap below to add or import",
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    NavigationDrawerItem(
-                        label = { Text("Add New Firm") },
-                        icon = { Icon(Icons.Default.Business, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            showAddFirmDialog = true
-                        }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Add Purchase Bill") },
-                        icon = { Icon(Icons.Default.ShoppingCart, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            if (activeFirmId != null) invoiceSheetType = "Purchase"
-                        }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Payment-Out") },
-                        icon = { Icon(Icons.Default.ArrowUpward, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            if (activeFirmId != null) paymentDialogType = "Payment-Out"
-                        }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Add Expense") },
-                        icon = { Icon(Icons.Default.ReceiptLong, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            if (activeFirmId != null) paymentDialogType = "Expense"
-                        }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Manufacturing & BOM") },
-                        icon = { Icon(Icons.Default.PrecisionManufacturing, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            if (activeFirmId != null) showManufacturing = true
-                        }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Sale Return") },
-                        icon = { Icon(Icons.Default.AssignmentReturn, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) invoiceSheetType = "Sale Return" }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Purchase Return") },
-                        icon = { Icon(Icons.Default.Undo, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) invoiceSheetType = "Purchase Return" }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Quotation / Challan") },
-                        icon = { Icon(Icons.Default.Description, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) invoiceSheetType = "Delivery Challan" }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Rate Card Editor") },
-                        icon = { Icon(Icons.Default.PriceChange, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = { scope.launch { drawerState.close() }; if (activeFirm != null) showRateCardEditor = true }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Bank, Cash & Desk") },
-                        icon = { Icon(Icons.Default.AccountBalance, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) showBankingDesk = true }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Cheques / Loans / Godowns") },
-                        icon = { Icon(Icons.Default.Warehouse, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) showDeskCrud = true }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("App Lock (PIN)") },
-                        icon = { Icon(Icons.Default.Lock, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = { scope.launch { drawerState.close() }; showPinDialog = true }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Firm Settings") },
-                        icon = { Icon(Icons.Default.Settings, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = { scope.launch { drawerState.close() }; if (activeFirm != null) showFirmSettings = true }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Reports, PDF & Backup") },
-                        icon = { Icon(Icons.Default.Assessment, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            if (activeFirm != null) showReports = true
-                        }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Import JSON Backup") },
-                        icon = { Icon(Icons.Default.CloudDownload, null) },
-                        selected = false,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            backupPicker.launch("*/*")
-                        }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                    Text(
-                        "FIRMS (${firms.size})",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextMuted,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                    )
-                    firms.forEach { f ->
-                        NavigationDrawerItem(
-                            label = { Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            selected = f.id == activeFirmId,
-                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
-                            onClick = {
-                                activeFirmId = f.id
-                                scope.launch { drawerState.close() }
-                            }
-                        )
-                    }
-                    }
+                val lastBackupLabel = remember(autoBackupRefreshTick, txns.size) {
+                    AppPrefs.getAutoBackupLabel(context)
                 }
+
+                SalabSideDrawerContent(
+                    activeFirm = activeFirm,
+                    firmsCount = firms.size,
+                    lastBackupLabel = lastBackupLabel,
+                    onClose = { scope.launch { drawerState.close() } },
+                    onChangeCompany = { showCompanySwitcher = true },
+                    onAction = { act ->
+                        when (act) {
+                            "parties_all" -> { selectedTab = "parties"; partyFilter = "all" }
+                            "parties_get" -> { selectedTab = "parties"; partyFilter = "recv" }
+                            "parties_give" -> { selectedTab = "parties"; partyFilter = "pay" }
+                            "add_party" -> if (activeFirmId != null) { editingParty = null; showPartyDialog = true } else showAddFirmDialog = true
+                            "items_all" -> { selectedTab = "items" }
+                            "add_item" -> if (activeFirmId != null) { editingItem = null; showItemDialog = true } else showAddFirmDialog = true
+                            "dashboard" -> if (activeFirm != null) showDashboard = true else showAddFirmDialog = true
+                            "reports" -> if (activeFirm != null) showReports = true else showAddFirmDialog = true
+                            "sale" -> if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Sale" } else showAddFirmDialog = true
+                            "txns_sale" -> { selectedTab = "txns"; txnTypeFilter = "Sale" }
+                            "pay_in" -> if (activeFirmId != null) paymentDialogType = "Payment-In" else showAddFirmDialog = true
+                            "txns_pay_in" -> { selectedTab = "txns"; txnTypeFilter = "Payment-In" }
+                            "sale_ret" -> if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Sale Return" } else showAddFirmDialog = true
+                            "txns_sale_ret" -> { selectedTab = "txns"; txnTypeFilter = "Sale Return" }
+                            "quotation" -> if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Quotation" } else showAddFirmDialog = true
+                            "txns_quote" -> { selectedTab = "txns"; txnTypeFilter = "Quotation" }
+                            "sale_order" -> if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Sale Order" } else showAddFirmDialog = true
+                            "txns_sale_order" -> { selectedTab = "txns"; txnTypeFilter = "Sale Order" }
+                            "challan" -> if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Delivery Challan" } else showAddFirmDialog = true
+                            "txns_challan" -> { selectedTab = "txns"; txnTypeFilter = "Delivery Challan" }
+                            "purchase" -> if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Purchase" } else showAddFirmDialog = true
+                            "txns_purchase" -> { selectedTab = "txns"; txnTypeFilter = "Purchase" }
+                            "pay_out" -> if (activeFirmId != null) paymentDialogType = "Payment-Out" else showAddFirmDialog = true
+                            "txns_pay_out" -> { selectedTab = "txns"; txnTypeFilter = "Payment-Out" }
+                            "purch_ret" -> if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Purchase Return" } else showAddFirmDialog = true
+                            "txns_purch_ret" -> { selectedTab = "txns"; txnTypeFilter = "Purchase Return" }
+                            "purch_order" -> if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Purchase Order" } else showAddFirmDialog = true
+                            "txns_purch_order" -> { selectedTab = "txns"; txnTypeFilter = "Purchase Order" }
+                            "expense" -> if (activeFirmId != null) paymentDialogType = "Expense" else showAddFirmDialog = true
+                            "txns_expense" -> { selectedTab = "txns"; txnTypeFilter = "Expense" }
+                            "bom" -> if (activeFirmId != null) showManufacturing = true else showAddFirmDialog = true
+                            "banks" -> if (activeFirm != null) { openAddBankOnStart = false; showBankAccounts = true } else showAddFirmDialog = true
+                            "add_bank" -> if (activeFirm != null) { openAddBankOnStart = true; showBankAccounts = true } else showAddFirmDialog = true
+                            "cash" -> if (activeFirm != null) { openCashAdjustOnStart = false; showCashInHand = true } else showAddFirmDialog = true
+                            "cash_adjust" -> if (activeFirm != null) { openCashAdjustOnStart = true; showCashInHand = true } else showAddFirmDialog = true
+                            "cheques" -> if (activeFirmId != null) { deskInitialSection = "cheques"; deskOpenAddOnStart = false; showDeskCrud = true } else showAddFirmDialog = true
+                            "add_cheque" -> if (activeFirmId != null) { deskInitialSection = "cheques"; deskOpenAddOnStart = true; showDeskCrud = true } else showAddFirmDialog = true
+                            "loans" -> if (activeFirmId != null) { deskInitialSection = "loans"; deskOpenAddOnStart = false; showDeskCrud = true } else showAddFirmDialog = true
+                            "add_loan" -> if (activeFirmId != null) { deskInitialSection = "loans"; deskOpenAddOnStart = true; showDeskCrud = true } else showAddFirmDialog = true
+                            "assets" -> if (activeFirmId != null) { deskInitialSection = "assets"; deskOpenAddOnStart = false; showDeskCrud = true } else showAddFirmDialog = true
+                            "add_asset" -> if (activeFirmId != null) { deskInitialSection = "assets"; deskOpenAddOnStart = true; showDeskCrud = true } else showAddFirmDialog = true
+                            "godowns" -> if (activeFirmId != null) { deskInitialSection = "godowns"; deskOpenAddOnStart = false; showDeskCrud = true } else showAddFirmDialog = true
+                            "add_godown" -> if (activeFirmId != null) { deskInitialSection = "godowns"; deskOpenAddOnStart = true; showDeskCrud = true } else showAddFirmDialog = true
+                            "rate_card" -> if (activeFirm != null) showRateCardEditor = true else showAddFirmDialog = true
+                            "pdf_rate_whole" -> if (activeFirm != null) NativeExportUtils.generateRateCardPdf(context, activeFirm, items, true)
+                            "pdf_rate_retail" -> if (activeFirm != null) NativeExportUtils.generateRateCardPdf(context, activeFirm, items, false)
+                            "settings_hub" -> showSettingsHub = true
+                            "auto_backup" -> showAutoBackupDialog = true
+                            "backup_phone" -> if (firms.isNotEmpty()) backupPickerDest = "phone" else showAddFirmDialog = true
+                            "backup_email" -> if (firms.isNotEmpty()) backupPickerDest = "email" else showAddFirmDialog = true
+                            "export_json" -> if (firms.isNotEmpty()) backupPickerDest = "phone" else showAddFirmDialog = true
+                            "import_json" -> backupPicker.launch("*/*")
+                            "export_txns_csv" -> {
+                                val h = listOf("Bill No", "Date", "Type", "Party", "Mode", "Bank", "Total", "Paid", "Due", "Note")
+                                val r = txns.map { listOf(it.no, it.date, it.type, it.partyName, it.payMode, it.bankName, "%.2f".format(it.total), "%.2f".format(it.paidAmt), "%.2f".format(it.balDue), it.note) }
+                                NativeExportUtils.exportCsvReport(context, "Salab_Transactions.csv", h, r)
+                            }
+                            "export_items_csv" -> {
+                                val h = listOf("Name", "HSN", "Unit", "GST%", "Sale Rate", "Wholesale", "Cost", "Stock")
+                                val r = items.map { listOf(it.name, it.hsn, it.unit, it.gst.toString(), it.saleRate.toString(), it.wholeRate.toString(), it.purchRate.toString(), it.stock.toString()) }
+                                NativeExportUtils.exportCsvReport(context, "Salab_Items_Stock.csv", h, r)
+                            }
+                            "export_gstr1" -> {
+                                val h = listOf("GSTIN", "Party", "Bill No", "Date", "Total")
+                                val r = txns.filter { it.type == "Sale" }.map { t -> listOf(parties.find { it.id == t.partyId }?.gstin ?: "", t.partyName, t.no, t.date, "%.2f".format(t.total)) }
+                                NativeExportUtils.exportCsvReport(context, "Salab_GSTR1.csv", h, r)
+                            }
+                            "export_gstr2" -> {
+                                val h = listOf("GSTIN", "Supplier", "Bill No", "Date", "Total", "Mode")
+                                val r = txns.filter { it.type == "Purchase" }.map { t -> listOf(parties.find { it.id == t.partyId }?.gstin ?: "", t.partyName, t.no, t.date, "%.2f".format(t.total), t.payMode) }
+                                NativeExportUtils.exportCsvReport(context, "Salab_GSTR2.csv", h, r)
+                            }
+                            "verify_data" -> showVerifyData = true
+                            "calculator" -> showCalculator = true
+                            "bulk_tax" -> if (items.isNotEmpty()) showBulkTax = true else Toast.makeText(context, "Pehle items add karein", Toast.LENGTH_SHORT).show()
+                            "close_fy" -> if (activeFirm != null) showCloseFY = true else showAddFirmDialog = true
+                        }
+                    }
+                )
             }
         ) {
             Scaffold(
@@ -497,7 +573,7 @@ fun MainScreen(db: AppDatabase) {
                             }
                         },
                         title = {
-                            Column(modifier = Modifier.clickable { showAddFirmDialog = true }) {
+                            Column(modifier = Modifier.clickable { if (firms.isNotEmpty()) showCompanySwitcher = true else showAddFirmDialog = true }) {
                                 Text(
                                     text = activeFirm?.name ?: "ADD YOUR FIRM",
                                     fontSize = 16.sp,
@@ -506,7 +582,11 @@ fun MainScreen(db: AppDatabase) {
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = activeFirm?.gstin?.ifBlank { activeFirm.state } ?: "Salab Accounting: GST & BOM",
+                                    text = activeFirm?.let { f ->
+                                        val base = f.gstin.ifBlank { f.state }
+                                        val fy = AppPrefs.getFirmActiveFy(context, f.id)
+                                        if (fy.isNotBlank()) "$base • $fy" else base
+                                    } ?: "Salab Accounting: GST & BOM",
                                     fontSize = 11.sp,
                                     color = TextMuted,
                                     maxLines = 1,
@@ -537,7 +617,7 @@ fun MainScreen(db: AppDatabase) {
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Take Payment", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Take Payment", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                             Box(
                                 modifier = Modifier
@@ -556,13 +636,13 @@ fun MainScreen(db: AppDatabase) {
                                 Icon(Icons.Default.Add, contentDescription = "Quick Add Menu", tint = Color.White, modifier = Modifier.size(26.dp))
                             }
                             Button(
-                                onClick = { if (activeFirmId != null) invoiceSheetType = "Sale" else showAddFirmDialog = true },
+                                onClick = { if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Sale" } else showAddFirmDialog = true },
                                 colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
                                 shape = RoundedCornerShape(24.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Add Sale", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Add Sale", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -721,11 +801,11 @@ fun MainScreen(db: AppDatabase) {
                                             modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            listOf("All", "Sale", "Purchase", "Payment-In", "Expense", "Sale Return").forEach { tf ->
+                                            listOf("All", "Sale", "Purchase", "Payment-In", "Payment-Out", "Expense", "Sale Return", "Purchase Return", "Quotation", "Sale Order", "Purchase Order", "Cash Adjust", "Bank Adjust", "Bank Transfer", "Transfer", "Loan Receipt", "Loan EMI", "Asset Purchase", "Asset Sale", "Stock Adjust", "Godown Transfer").forEach { tf ->
                                                 FilterChip(
                                                     selected = txnTypeFilter == tf,
                                                     onClick = { txnTypeFilter = tf },
-                                                    label = { Text(if (tf == "Payment-In") "Pay-In" else if (tf == "Sale Return") "Return" else tf, fontSize = 11.sp) }
+                                                    label = { Text(when (tf) { "Payment-In" -> "Pay-In"; "Payment-Out" -> "Pay-Out"; "Sale Return" -> "S-Ret"; "Purchase Return" -> "P-Ret"; "Cash Adjust" -> "Cash Adj"; "Bank Adjust" -> "Bank Adj"; "Bank Transfer" -> "B-Xfer"; "Transfer" -> "P-Xfer"; "Loan Receipt" -> "Loan In"; "Asset Purchase" -> "Asset Buy"; "Asset Sale" -> "Asset Sell"; "Stock Adjust" -> "Stk Adj"; "Godown Transfer" -> "Gdn Xfer"; else -> tf }, fontSize = 11.sp) }
                                                 )
                                             }
                                         }
@@ -802,7 +882,16 @@ fun MainScreen(db: AppDatabase) {
                                             }
                                         }
                                     items(filtered) { t ->
-                                        Box(modifier = Modifier.clickable { editingTxn = t }) {
+                                        Box(modifier = Modifier.clickable {
+                                            if (t.type in INVOICE_VOUCHER_TYPES) {
+                                                editingInvoiceTxn = t
+                                                startInvoiceInViewMode = true
+                                                initialPartyForVoucher = null
+                                                invoiceSheetType = t.type
+                                            } else {
+                                                editingTxn = t
+                                            }
+                                        }) {
                                             ListCard(
                                                 title = t.partyName.ifBlank { t.type },
                                                 sub = "${t.type} ${if (t.no.isNotBlank()) "#${t.no}" else ""} • ${t.date}",
@@ -828,22 +917,275 @@ fun MainScreen(db: AppDatabase) {
             onAction = { action ->
                 showQuickAddSheet = false
                 when (action) {
-                    "sale" -> invoiceSheetType = "Sale"
+                    "sale" -> { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Sale" }
                     "pay_in" -> paymentDialogType = "Payment-In"
-                    "sale_ret" -> invoiceSheetType = "Sale Return"
-                    "challan" -> invoiceSheetType = "Delivery Challan"
+                    "sale_ret" -> { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Sale Return" }
+                    "challan" -> { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Delivery Challan" }
                     "rate_card" -> showRateCardEditor = true
-                    "purchase" -> invoiceSheetType = "Purchase"
+                    "purchase" -> { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Purchase" }
                     "pay_out" -> paymentDialogType = "Payment-Out"
-                    "purch_ret" -> invoiceSheetType = "Purchase Return"
+                    "purch_ret" -> { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Purchase Return" }
                     "expense" -> paymentDialogType = "Expense"
                     "add_party" -> { editingParty = null; showPartyDialog = true }
                     "add_item" -> { editingItem = null; showItemDialog = true }
                     "bom" -> showManufacturing = true
-                    "bank" -> showBankingDesk = true
+                    "bank" -> { openAddBankOnStart = false; showBankAccounts = true }
+                    "cash" -> { openCashAdjustOnStart = false; showCashInHand = true }
+                    "cash_adjust" -> { openCashAdjustOnStart = true; showCashInHand = true }
+                    "quotation" -> { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Quotation" }
+                    "dashboard" -> showDashboard = true
                     "godown" -> showDeskCrud = true
                     "reports" -> showReports = true
                 }
+            }
+        )
+    }
+
+
+    if (showCompanySwitcher) {
+        CompanySwitcherDialog(
+            firms = firms,
+            activeFirmId = activeFirmId,
+            onSelect = { id ->
+                activeFirmId = id
+                AppPrefs.setActiveFirmId(context, id)
+                showCompanySwitcher = false
+            },
+            onAddNew = { showCompanySwitcher = false; showAddFirmDialog = true },
+            onEditActive = {
+                showCompanySwitcher = false
+                if (activeFirm != null) { editingFirmTarget = activeFirm; showFirmSettings = true }
+            },
+            onEditFirm = { f ->
+                showCompanySwitcher = false
+                editingFirmTarget = f
+                showFirmSettings = true
+            },
+            onBackupFirm = { f ->
+                showCompanySwitcher = false
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        NativeExportUtils.exportMultiFirmBackup(context, dao, listOf(f), destination = "phone")
+                    }
+                    autoBackupRefreshTick += 1
+                }
+            },
+            onBackupAllFirms = {
+                showCompanySwitcher = false
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        NativeExportUtils.exportMultiFirmBackup(context, dao, firms, destination = "phone")
+                    }
+                    autoBackupRefreshTick += 1
+                }
+            },
+            onDeleteFirm = { f ->
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        JsonBackupImporter.deleteFirmCompletely(f, dao, context)
+                    }
+                    if (activeFirmId == f.id) activeFirmId = null
+                    Toast.makeText(context, "Firm \"${f.name}\" Deleted", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showCompanySwitcher = false }
+        )
+    }
+    backupPickerDest?.let { dest ->
+        BackupFirmPickerDialog(
+            firms = firms,
+            activeFirmId = activeFirmId,
+            destination = dest,
+            onConfirm = { chosen ->
+                backupPickerDest = null
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        NativeExportUtils.exportMultiFirmBackup(context, dao, chosen, destination = dest)
+                    }
+                    autoBackupRefreshTick += 1
+                }
+            },
+            onDismiss = { backupPickerDest = null }
+        )
+    }
+
+    if (showAutoBackupDialog) {
+        AutoBackupSettingsDialog(
+            currentMode = AppPrefs.getAutoBackupMode(context),
+            lastBackupLabel = AppPrefs.getAutoBackupLabel(context),
+            onSaveMode = { newMode ->
+                AppPrefs.setAutoBackupMode(context, newMode)
+                autoBackupRefreshTick += 1
+                showAutoBackupDialog = false
+                Toast.makeText(context, if (newMode == "off") "Auto Backup OFF" else "Auto Backup: ${newMode.uppercase()}", Toast.LENGTH_SHORT).show()
+            },
+            onRunNow = {
+                if (firms.isEmpty()) {
+                    Toast.makeText(context, "Pehle ek firm add karein", Toast.LENGTH_SHORT).show()
+                } else {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            NativeExportUtils.exportMultiFirmBackup(context, dao, firms, destination = "auto", autoSilent = true)
+                        }
+                        autoBackupRefreshTick += 1
+                        Toast.makeText(context, if (ok) "Auto backup saved to Downloads/SalabAccounting!" else "Auto backup failed", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onDismiss = { showAutoBackupDialog = false }
+        )
+    }
+
+    val previewToShow = pendingRestorePreview
+    val jsonToRestore = pendingRestoreJson
+    if (previewToShow != null && jsonToRestore != null) {
+        RestorePreviewDialog(
+            preview = previewToShow,
+            onConfirmRestore = {
+                pendingRestorePreview = null
+                pendingRestoreJson = null
+                scope.launch {
+                    try {
+                        val sum = withContext(Dispatchers.IO) {
+                            JsonBackupImporter.importAsNewFirms(jsonToRestore, dao, context)
+                        }
+                        if (sum.firstFirmId != null) {
+                            activeFirmId = sum.firstFirmId
+                            AppPrefs.setActiveFirmId(context, sum.firstFirmId)
+                        }
+                        val namesMsg = sum.restoredFirmNames.joinToString(", ")
+                        Toast.makeText(
+                            context,
+                            "Restored as new firm: $namesMsg (${sum.parties} Parties, ${sum.items} Items, ${sum.txns} Bills)!",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Restore error: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onDismiss = {
+                pendingRestorePreview = null
+                pendingRestoreJson = null
+            }
+        )
+    }
+
+    if (showSettingsHub) {
+        SettingsHubDialog(
+            pinEnabled = savedPin.isNotBlank(),
+            onFirmSettings = {
+                showSettingsHub = false
+                if (activeFirm != null) { editingFirmTarget = activeFirm; showFirmSettings = true }
+            },
+            onPinSettings = { showSettingsHub = false; showPinDialog = true },
+            onDismiss = { showSettingsHub = false }
+        )
+    }
+    if (showCalculator) {
+        CalculatorDialog(onDismiss = { showCalculator = false })
+    }
+    if (showVerifyData) {
+        VerifyDataDialog(
+            parties = parties,
+            items = items,
+            txns = txns,
+            banks = banks,
+            loans = loans,
+            assets = assets,
+            productions = productions,
+            onAutoFix = { defBank ->
+                if (activeFirmId != null) {
+                    scope.launch {
+                        val fixedCount = withContext(Dispatchers.IO) {
+                            AccountingEngine.autoFixSafeIssues(db, activeFirmId!!, defBank)
+                        }
+                        Toast.makeText(context, "Auto-fixed $fixedCount accounting entries!", Toast.LENGTH_LONG).show()
+                    }
+                }
+                showVerifyData = false
+            },
+            onDismiss = { showVerifyData = false }
+        )
+    }
+    if (showBulkTax) {
+        BulkTaxUpdateDialog(
+            items = items,
+            onApply = { newGst ->
+                scope.launch(Dispatchers.IO) {
+                    dao.insertItems(items.map { it.copy(gst = newGst) })
+                }
+                Toast.makeText(context, "All ${items.size} items set to ${newGst.toInt()}% GST", Toast.LENGTH_SHORT).show()
+                showBulkTax = false
+            },
+            onDismiss = { showBulkTax = false }
+        )
+    }
+    if (showCloseFY && activeFirm != null) {
+        val targetFirm = activeFirm
+        CloseFinancialYearDialog(
+            firm = targetFirm,
+            parties = parties,
+            items = items,
+            txns = txns,
+            banks = banks,
+            onConfirmCloseFy = { closingFy, nextFy, newStartDate, keepArchive, clearProds, clearSettledChq ->
+                showCloseFY = false
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        JsonBackupImporter.closeFinancialYearForFirm(
+                            firm = targetFirm,
+                            closingFyLabel = closingFy,
+                            nextFyLabel = nextFy,
+                            newFyStartDate = newStartDate,
+                            keepArchiveCopy = keepArchive,
+                            clearProductions = clearProds,
+                            clearSettledCheques = clearSettledChq,
+                            dao = dao,
+                            context = context
+                        )
+                    }
+                    autoBackupRefreshTick += 1
+                    if (res.ok) {
+                        fyClosedResult = targetFirm to res
+                    } else {
+                        Toast.makeText(context, "FY Close Aborted: ${res.error}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onDismiss = { showCloseFY = false }
+        )
+    }
+
+    fyClosedResult?.let { (closedFirm, res) ->
+        AlertDialog(
+            onDismissRequest = { fyClosedResult = null },
+            title = { Text("New FY ${res.nextFyLabel} Started!", fontWeight = FontWeight.Bold, color = SuccessGreen) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Backup saved: ${res.backupPath}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BrandBlue)
+                    ReportRow("Cash B/F", "₹ %.2f".format(res.closingCash), if (res.closingCash >= 0) SuccessGreen else SaleRed)
+                    ReportRow("Banks B/F", "₹ %.2f".format(res.openingBanksTotal), BrandBlue)
+                    ReportRow("Cleared Old Bills", "${res.clearedTxnsCount}", TextDark)
+                    if (res.archivedFirmName.isNotBlank()) {
+                        Text("Archive firm created: \"${res.archivedFirmName}\"", fontSize = 11.5.sp, color = SuccessGreen, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text("Invoice numbering #1 se fresh start ho gayi hai. Parties & Stock carry forward ho chuke hain.", fontSize = 11.sp, color = TextMuted)
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                    onClick = {
+                        res.backupFile?.let { f ->
+                            NativeExportUtils.shareSavedFyBackup(context, f, closedFirm.name, res.fileName.removeSuffix(".json"))
+                        }
+                        fyClosedResult = null
+                    }
+                ) { Text("Share / Email Backup") }
+            },
+            dismissButton = {
+                TextButton(onClick = { fyClosedResult = null }) { Text("Done") }
             }
         )
     }
@@ -858,13 +1200,27 @@ fun MainScreen(db: AppDatabase) {
             }
         )
     }
-    if (showFirmSettings && activeFirm != null) {
+    if (showFirmSettings && (editingFirmTarget != null || activeFirm != null)) {
+        val targetFirm = editingFirmTarget ?: activeFirm!!
         FirmSettingsDialog(
-            firm = activeFirm,
-            onDismiss = { showFirmSettings = false },
+            firm = targetFirm,
+            onDismiss = { showFirmSettings = false; editingFirmTarget = null },
+            onDelete = {
+                showFirmSettings = false
+                editingFirmTarget = null
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        JsonBackupImporter.deleteFirmCompletely(targetFirm, dao, context)
+                    }
+                    if (activeFirmId == targetFirm.id) activeFirmId = null
+                    Toast.makeText(context, "Firm \"${targetFirm.name}\" Deleted", Toast.LENGTH_SHORT).show()
+                }
+            },
             onSave = { upd ->
                 scope.launch(Dispatchers.IO) { dao.insertFirm(upd) }
                 showFirmSettings = false
+                editingFirmTarget = null
+                Toast.makeText(context, "Firm Saved!", Toast.LENGTH_SHORT).show()
             }
         )
     }
@@ -906,7 +1262,7 @@ fun MainScreen(db: AppDatabase) {
             existing = editingParty,
             onDismiss = { showPartyDialog = false },
             onSave = { party ->
-                scope.launch(Dispatchers.IO) { dao.insertParty(party) }
+                scope.launch(Dispatchers.IO) { AccountingEngine.savePartyWithRenameSync(db, party, editingParty?.name) }
                 showPartyDialog = false
             }
         )
@@ -918,7 +1274,7 @@ fun MainScreen(db: AppDatabase) {
             existing = editingItem,
             onDismiss = { showItemDialog = false },
             onSave = { item ->
-                scope.launch(Dispatchers.IO) { dao.insertItem(item) }
+                scope.launch(Dispatchers.IO) { AccountingEngine.saveItemWithRenameSync(db, item, editingItem?.name) }
                 showItemDialog = false
             }
         )
@@ -928,8 +1284,11 @@ fun MainScreen(db: AppDatabase) {
         SizeStockMatrixDialog(
             item = item,
             onDismiss = { matrixItem = null },
-            onSave = { upd ->
-                scope.launch(Dispatchers.IO) { dao.insertItem(upd) }
+            onSaveVariants = { newVars ->
+                val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                if (activeFirmId != null) {
+                    scope.launch(Dispatchers.IO) { AccountingEngine.saveSizeMatrixWithAudit(db, activeFirmId!!, item, newVars, dt) }
+                }
                 matrixItem = null
             }
         )
@@ -947,7 +1306,11 @@ fun MainScreen(db: AppDatabase) {
             item = item,
             onDismiss = { adjustingItem = null },
             onAdjust = { updated ->
-                scope.launch(Dispatchers.IO) { dao.insertItem(updated) }
+                val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                val delta = updated.stock - item.stock
+                if (activeFirmId != null && kotlin.math.abs(delta) > 0.0001) {
+                    scope.launch(Dispatchers.IO) { AccountingEngine.applyManualStockAdjust(db, activeFirmId!!, item, "", delta, dt, "Manual Stock Adjust") }
+                }
                 adjustingItem = null
             }
         )
@@ -962,11 +1325,11 @@ fun MainScreen(db: AppDatabase) {
                 confirmButton = {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(onClick = {
-                            NativeExportUtils.generateThermalReceiptPdf(context, activeFirm, saved)
+                            NativeExportUtils.generateThermalReceiptPdf(context, activeFirm, saved, banks.find { it.id == AppPrefs.getPrintingBankId(context, activeFirm.id) })
                             justSavedTxn = null
                         }) { Text("80mm") }
                         Button(onClick = {
-                            NativeExportUtils.generateInvoicePdf(context, activeFirm, saved, true)
+                            NativeExportUtils.generateInvoicePdf(context, activeFirm, saved, true, parties.find { it.id == saved.partyId }?.shipAddr ?: "", "Classic", banks.find { it.id == AppPrefs.getPrintingBankId(context, activeFirm.id) })
                             justSavedTxn = null
                         }) { Text("A4 PDF") }
                     }
@@ -981,14 +1344,16 @@ fun MainScreen(db: AppDatabase) {
             firmId = activeFirmId!!,
             type = paymentDialogType!!,
             parties = parties,
-            onDismiss = { paymentDialogType = null },
-            onSave = { txn, partyUpd ->
+            banks = banks,
+            initialParty = initialPartyForVoucher,
+            onDismiss = { paymentDialogType = null; initialPartyForVoucher = null },
+            onSave = { txn, _ ->
                 scope.launch(Dispatchers.IO) {
-                    dao.insertTxn(txn)
-                    if (partyUpd != null) dao.insertParty(partyUpd)
+                    AccountingEngine.saveNewTransaction(db, txn)
                 }
                 paymentDialogType = null
-                selectedTab = "txns"
+                initialPartyForVoucher = null
+                if (viewingParty == null) selectedTab = "txns"
                 Toast.makeText(context, "${txn.type} Saved!", Toast.LENGTH_SHORT).show()
             }
         )
@@ -1122,7 +1487,8 @@ private fun QuickAddBottomSheet(
                     QuickAction("add_party", "Add Party", Icons.Default.PersonAdd, BrandBlue),
                     QuickAction("add_item", "Add Item", Icons.Default.Add, SuccessGreen),
                     QuickAction("bom", "Mfg / BOM", Icons.Default.PrecisionManufacturing, BrandBlue),
-                    QuickAction("bank", "Bank & Cash", Icons.Default.AccountBalance, SuccessGreen),
+                    QuickAction("bank", "Bank Accounts", Icons.Default.AccountBalance, BrandBlue),
+                    QuickAction("cash_adjust", "Cash Adjust", Icons.Default.Payments, SuccessGreen),
                     QuickAction("godown", "Cheques / Godown", Icons.Default.Warehouse, BrandBlue),
                     QuickAction("reports", "Reports / PDF", Icons.Default.Assessment, BrandBlue)
                 ),

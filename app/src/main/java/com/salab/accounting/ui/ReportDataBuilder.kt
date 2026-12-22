@@ -1,0 +1,1471 @@
+package com.salab.accounting.ui
+
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import com.salab.accounting.data.*
+import java.text.SimpleDateFormat
+import java.util.*
+import kotlin.math.abs
+
+data class ReportDef(
+    val id: String,
+    val title: String,
+    val category: String,
+    val needsParty: Boolean = false,
+    val needsBank: Boolean = false,
+    val needsLoan: Boolean = false,
+    val supportsTheme: Boolean = false,
+    val supportsTxnFilter: Boolean = false,
+    val supportsGstFilter: Boolean = false
+)
+
+val REPORT_CATEGORIES = listOf(
+    "Transaction",
+    "Party reports",
+    "GST reports",
+    "Item/Stock reports",
+    "Business status",
+    "Taxes",
+    "Expense reports",
+    "Sale/Purchase Order reports",
+    "Loan Reports"
+)
+
+val ALL_REPORT_DEFS: List<ReportDef> = listOf(
+    // 1. Transaction (9)
+    ReportDef("sale_report", "Sale Report", "Transaction", supportsTheme = true),
+    ReportDef("purchase_report", "Purchase Report", "Transaction", supportsTheme = true),
+    ReportDef("day_book", "Day Book", "Transaction", supportsTxnFilter = true),
+    ReportDef("all_transactions", "All Transactions", "Transaction", supportsTxnFilter = true),
+    ReportDef("bill_wise_profit", "Bill Wise Profit", "Transaction"),
+    ReportDef("profit_loss", "Profit & Loss", "Transaction"),
+    ReportDef("cashflow", "Cashflow", "Transaction"),
+    ReportDef("balance_sheet", "Balance Sheet", "Transaction"),
+    ReportDef("trial_balance", "Trial Balance", "Transaction"),
+
+    // 2. Party reports (5)
+    ReportDef("party_statement", "Party Statement", "Party reports", needsParty = true, supportsTheme = true),
+    ReportDef("party_wise_pl", "Party Wise Profit & Loss", "Party reports"),
+    ReportDef("all_parties", "All Parties Report", "Party reports"),
+    ReportDef("party_by_items", "Party Report by Items", "Party reports", needsParty = false),
+    ReportDef("sale_purch_by_party", "Sale/Purchase by Party", "Party reports"),
+
+    // 3. GST reports (7)
+    ReportDef("gstr_1", "GSTR-1", "GST reports", supportsGstFilter = true),
+    ReportDef("gstr_2", "GSTR-2", "GST reports", supportsGstFilter = true),
+    ReportDef("gstr_3b", "GSTR-3B", "GST reports"),
+    ReportDef("gst_txn_report", "GST Transaction report", "GST reports", supportsGstFilter = true, supportsTxnFilter = true),
+    ReportDef("gstr_9", "GSTR-9", "GST reports"),
+    ReportDef("sale_summary_hsn", "Sale Summary by HSN", "GST reports", supportsGstFilter = true),
+    ReportDef("sac_report", "SAC Report", "GST reports", supportsGstFilter = true),
+
+    // 4. Item/Stock reports (13)
+    ReportDef("stock_summary", "Stock Summary Report", "Item/Stock reports"),
+    ReportDef("item_by_party", "Item Report by Party", "Item/Stock reports"),
+    ReportDef("item_wise_pl", "Item Wise Profit & Loss", "Item/Stock reports"),
+    ReportDef("low_stock_summary", "Low Stock Summary Report", "Item/Stock reports"),
+    ReportDef("item_detail", "Item Detail Report", "Item/Stock reports"),
+    ReportDef("stock_detail", "Stock Detail Report", "Item/Stock reports"),
+    ReportDef("sale_purch_by_cat", "Sale/Purchase By Item Category", "Item/Stock reports"),
+    ReportDef("stock_by_cat", "Stock summary By Item Category", "Item/Stock reports"),
+    ReportDef("item_batch", "Item Batch Report", "Item/Stock reports"),
+    ReportDef("item_serial", "Item Serial Report", "Item/Stock reports"),
+    ReportDef("item_wise_discount", "Item Wise Discount", "Item/Stock reports"),
+    ReportDef("manufacturing_report", "Manufacturing Report", "Item/Stock reports"),
+    ReportDef("consumption_report", "Consumption Report", "Item/Stock reports"),
+
+    // 5. Business status (2)
+    ReportDef("bank_statement", "Bank Statement", "Business status", needsBank = true),
+    ReportDef("discount_report", "Discount Report", "Business status"),
+
+    // 6. Taxes (6)
+    ReportDef("gst_report", "GST Report", "Taxes"),
+    ReportDef("gst_rate_report", "GST Rate Report", "Taxes", supportsGstFilter = true),
+    ReportDef("form_27eq", "Form No. 27EQ", "Taxes"),
+    ReportDef("tcs_receivable", "TCS Receivable", "Taxes"),
+    ReportDef("tds_payable", "TDS Payable", "Taxes"),
+    ReportDef("tds_receivable", "TDS Receivable", "Taxes"),
+
+    // 7. Expense reports (3)
+    ReportDef("expense_txn", "Expense Transaction Report", "Expense reports"),
+    ReportDef("expense_category", "Expense Category Report", "Expense reports"),
+    ReportDef("expense_item", "Expense Item Report", "Expense reports"),
+
+    // 8. Sale/Purchase Order reports (2)
+    ReportDef("order_txn", "Sale/Purchase Order Transaction Report", "Sale/Purchase Order reports"),
+    ReportDef("order_item", "Sale/Purchase Order Item Report", "Sale/Purchase Order reports"),
+
+    // 9. Loan Reports (1)
+    ReportDef("loan_statement", "Loan Statement", "Loan Reports", needsLoan = true)
+)
+
+data class ReportFilterState(
+    val preset: String = "This Month",
+    val fromDate: String = "",
+    val toDate: String = "",
+    val viewTheme: String = "Accounting View", // "Accounting View" or "Detailed View"
+    val pdfOrientation: String = "Auto", // "Auto", "Portrait", "Landscape"
+    val selectedPartyId: Long? = null,
+    val selectedBankName: String = "",
+    val selectedLoanId: Long? = null,
+    val txnTypeFilter: String = "All",
+    val gstSlabFilter: String = "All"
+)
+
+val DATE_PRESETS = listOf(
+    "This Month",
+    "Last Month",
+    "Today",
+    "This Quarter",
+    "This FY",
+    "Last FY",
+    "All Time",
+    "Custom"
+)
+
+fun computeDatePresetRange(preset: String): Pair<String, String> {
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    val cal = Calendar.getInstance()
+    fun fmt(c: Calendar) = sdf.format(c.time)
+
+    return when (preset) {
+        "Today" -> {
+            val d = fmt(cal)
+            d to d
+        }
+        "This Month" -> {
+            val s = (cal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1) }
+            val e = (cal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH)) }
+            fmt(s) to fmt(e)
+        }
+        "Last Month" -> {
+            val s = (cal.clone() as Calendar).apply { add(Calendar.MONTH, -1); set(Calendar.DAY_OF_MONTH, 1) }
+            val e = (s.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH)) }
+            fmt(s) to fmt(e)
+        }
+        "This Quarter" -> {
+            val curM = cal.get(Calendar.MONTH)
+            val qStartM = (curM / 3) * 3
+            val s = (cal.clone() as Calendar).apply { set(Calendar.MONTH, qStartM); set(Calendar.DAY_OF_MONTH, 1) }
+            val e = (s.clone() as Calendar).apply { add(Calendar.MONTH, 2); set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH)) }
+            fmt(s) to fmt(e)
+        }
+        "This FY" -> {
+            val yr = cal.get(Calendar.YEAR)
+            val m = cal.get(Calendar.MONTH)
+            val fyStartYr = if (m >= Calendar.APRIL) yr else yr - 1
+            "$fyStartYr-04-01" to "${fyStartYr + 1}-03-31"
+        }
+        "Last FY" -> {
+            val yr = cal.get(Calendar.YEAR)
+            val m = cal.get(Calendar.MONTH)
+            val fyStartYr = (if (m >= Calendar.APRIL) yr else yr - 1) - 1
+            "$fyStartYr-04-01" to "${fyStartYr + 1}-03-31"
+        }
+        else -> "" to "" // All Time or Custom fallback
+    }
+}
+
+private val gsonInstance = Gson()
+private val billLineListType = object : TypeToken<List<BillLine>>() {}.type
+
+private fun safeParseLines(itemsJson: String): List<BillLine> {
+    if (itemsJson.isBlank() || itemsJson == "[]") return emptyList()
+    return try {
+        gsonInstance.fromJson<List<BillLine>>(itemsJson, billLineListType) ?: emptyList()
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun r2(v: Double): String = "%.2f".format(Locale.US, v)
+private fun r0(v: Double): String = "%.0f".format(Locale.US, v)
+private fun rs(v: Double): String = "₹ %.0f".format(Locale.US, v)
+private fun rs2(v: Double): String = "₹ %.2f".format(Locale.US, v)
+
+private fun fmtDateRangeLabel(from: String, to: String): String {
+    if (from.isBlank() && to.isBlank()) return "All Time"
+    val f = if (from.isNotBlank()) formatDisplayDateSlash(from) else "Start"
+    val t = if (to.isNotBlank()) formatDisplayDateSlash(to) else "Today"
+    return "$f TO $t"
+}
+
+private fun inRange(date: String, from: String, to: String): Boolean {
+    if (from.isNotBlank() && date.isNotBlank() && date < from) return false
+    if (to.isNotBlank() && date.isNotBlank() && date > to) return false
+    return true
+}
+
+private fun itemCategoryOf(itm: ItemEntity?): String {
+    if (itm == null) return "Uncategorized"
+    val hsnGroup = itm.hsn.trim().take(4)
+    return when {
+        itm.type.equals("Service", ignoreCase = true) -> "Services"
+        hsnGroup.isNotBlank() -> "HSN $hsnGroup"
+        else -> itm.unit.ifBlank { "General" }
+    }
+}
+
+private fun itemCostRate(itm: ItemEntity?): Double {
+    if (itm == null) return 0.0
+    return if (itm.purchRate > 0.0) itm.purchRate else itm.saleRate
+}
+
+private fun estimateTxnProfit(t: TxnEntity, itemsById: Map<Long, ItemEntity>): Double {
+    if (t.type != "Sale" && t.type != "Sale Return" && t.type != "Delivery Challan") return 0.0
+    val ls = safeParseLines(t.itemsJson)
+    if (ls.isEmpty()) return 0.0
+    val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+    val sign = if (t.type == "Sale Return") -1.0 else 1.0
+    return sign * ls.sumOf { l ->
+        val itm = itemsById[l.itemId]
+        val qtyBase = if (l.baseQty > 0.0) l.baseQty else l.qty
+        val cost = (itm?.purchRate ?: 0.0) * qtyBase
+        (l.taxable * bd.discFactor) - cost
+    }
+}
+
+private fun partyDebitCreditOf(t: TxnEntity, partyId: Long = 0L, partyName: String = ""): Pair<Double, Double> =
+    AccountingEngine.partyDebitCreditOf(t, partyId, partyName)
+
+private fun gstSlabMatches(gstPct: Double, filter: String): Boolean {
+    if (filter == "All") return true
+    val target = filter.removeSuffix("%").toDoubleOrNull() ?: return true
+    return abs(gstPct - target) < 0.05
+}
+
+private fun extractExpenseCategory(t: TxnEntity): String {
+    val meta = parseTxnMeta(t.note, "")
+    val base = t.partyName.ifBlank { meta.userNote }.trim()
+    return when {
+        base.startsWith("Loan EMI:", ignoreCase = true) -> "Loan EMI"
+        base.contains(":") -> base.substringBefore(":").trim().ifBlank { "General Expense" }
+        base.isNotBlank() -> base.take(26)
+        else -> "General Expense"
+    }
+}
+
+fun buildReportDataset(
+    def: ReportDef,
+    firm: FirmEntity,
+    parties: List<PartyEntity>,
+    items: List<ItemEntity>,
+    txns: List<TxnEntity>,
+    boms: List<BomEntity>,
+    banks: List<BankEntity>,
+    productions: List<ProductionEntity>,
+    cheques: List<ChequeEntity>,
+    loans: List<LoanEntity>,
+    assets: List<AssetEntity>,
+    godowns: List<GodownEntity>,
+    filter: ReportFilterState
+): ReportDataset {
+    val partyById = parties.associateBy { it.id }
+    val itemById = items.associateBy { it.id }
+    val dateLabel = fmtDateRangeLabel(filter.fromDate, filter.toDate)
+    val rangedTxns = txns.filter { inRange(it.date, filter.fromDate, filter.toDate) }
+        .sortedWith(compareBy<TxnEntity> { it.date }.thenBy { it.id })
+    val rangedProds = productions.filter { inRange(it.date, filter.fromDate, filter.toDate) }
+        .sortedWith(compareBy<ProductionEntity> { it.date }.thenBy { it.id })
+
+    val filterTags = mutableListOf<String>()
+    if (def.supportsTheme) filterTags.add("Theme: ${filter.viewTheme}")
+    if (def.supportsTxnFilter && filter.txnTypeFilter != "All") filterTags.add("Type: ${filter.txnTypeFilter}")
+    if (def.supportsGstFilter && filter.gstSlabFilter != "All") filterTags.add("GST: ${filter.gstSlabFilter}")
+    if (filter.pdfOrientation != "Auto") filterTags.add("PDF: ${filter.pdfOrientation}")
+    val filterSummary = filterTags.joinToString(" | ")
+
+    fun base(
+        title: String = def.title,
+        kpis: List<ReportKpi> = emptyList(),
+        headers: List<String>,
+        rows: List<List<String>>,
+        totals: List<String> = emptyList(),
+        weights: List<Float> = emptyList(),
+        numCols: Set<Int> = emptySet(),
+        footnote: String = "",
+        extraFilter: String = ""
+    ) = ReportDataset(
+        reportId = def.id,
+        title = title,
+        category = def.category,
+        dateRangeLabel = dateLabel,
+        filterSummary = listOf(filterSummary, extraFilter).filter { it.isNotBlank() }.joinToString(" | "),
+        kpis = kpis,
+        headers = headers,
+        rows = rows,
+        totalsRow = totals,
+        colWeights = weights,
+        numericCols = numCols,
+        footnote = footnote
+    )
+
+    return when (def.id) {
+        // ---------- 1. TRANSACTION REPORTS ----------
+        "sale_report" -> {
+            val sales = rangedTxns.filter { it.type == "Sale" || it.type == "Sale Return" }
+            val netSale = sales.sumOf { if (it.type == "Sale") it.total else -it.total }
+            val totRecv = sales.filter { it.type == "Sale" }.sumOf { it.paidAmt }
+            val totDue = sales.filter { it.type == "Sale" }.sumOf { it.balDue }
+            val rows = sales.map { t ->
+                val sign = if (t.type == "Sale Return") -1.0 else 1.0
+                if (filter.viewTheme == "Accounting View") {
+                    listOf(t.date, t.no.ifBlank { "-" }, t.partyName, t.type, r2(sign * t.total), r2(t.paidAmt), r2(t.balDue))
+                } else {
+                    val prof = estimateTxnProfit(t, itemById)
+                    listOf(t.date, t.no.ifBlank { "-" }, t.partyName, t.payMode, r2(sign * t.total), r2(prof))
+                }
+            }
+            if (filter.viewTheme == "Accounting View") {
+                base(
+                    kpis = listOf(ReportKpi("Net Sales", rs(netSale), "#15803D"), ReportKpi("Received", rs(totRecv), "#1565C0"), ReportKpi("Balance Due", rs(totDue), "#EA580C")),
+                    headers = listOf("Date", "Inv No", "Party", "Type", "Total", "Received", "Due"),
+                    rows = rows,
+                    totals = listOf("Total", "${sales.size}", "", "", r2(netSale), r2(totRecv), r2(totDue)),
+                    weights = listOf(1.0f, 0.8f, 1.9f, 1.0f, 1.0f, 1.0f, 1.0f),
+                    numCols = setOf(4, 5, 6)
+                )
+            } else {
+                val totProf = sales.sumOf { estimateTxnProfit(it, itemById) }
+                base(
+                    kpis = listOf(ReportKpi("Net Sales", rs(netSale), "#15803D"), ReportKpi("Est. Profit", rs(totProf), "#1565C0"), ReportKpi("Bills", "${sales.size}", "#0F172A")),
+                    headers = listOf("Date", "Inv No", "Party", "Mode", "Amount", "Profit/Loss"),
+                    rows = rows,
+                    totals = listOf("Total", "${sales.size}", "", "", r2(netSale), r2(totProf)),
+                    weights = listOf(1.0f, 0.8f, 2.0f, 1.0f, 1.1f, 1.1f),
+                    numCols = setOf(4, 5)
+                )
+            }
+        }
+
+        "purchase_report" -> {
+            val purch = rangedTxns.filter { it.type == "Purchase" || it.type == "Purchase Return" }
+            val netPurch = purch.sumOf { if (it.type == "Purchase") it.total else -it.total }
+            val totPaid = purch.filter { it.type == "Purchase" }.sumOf { it.paidAmt }
+            val totDue = purch.filter { it.type == "Purchase" }.sumOf { it.balDue }
+            base(
+                kpis = listOf(ReportKpi("Net Purchase", rs(netPurch), "#1565C0"), ReportKpi("Paid", rs(totPaid), "#15803D"), ReportKpi("Payable Due", rs(totDue), "#EA580C")),
+                headers = listOf("Date", "Bill No", "Supplier", "Type", "Total", "Paid", "Due"),
+                rows = purch.map { t ->
+                    val s = if (t.type == "Purchase Return") -1.0 else 1.0
+                    listOf(t.date, t.no.ifBlank { "-" }, t.partyName, t.type, r2(s * t.total), r2(t.paidAmt), r2(t.balDue))
+                },
+                totals = listOf("Total", "${purch.size}", "", "", r2(netPurch), r2(totPaid), r2(totDue)),
+                weights = listOf(1.0f, 0.8f, 1.9f, 1.0f, 1.0f, 1.0f, 1.0f),
+                numCols = setOf(4, 5, 6)
+            )
+        }
+
+        "day_book", "all_transactions" -> {
+            val list = rangedTxns.filter { filter.txnTypeFilter == "All" || it.type == filter.txnTypeFilter }
+            val totIn = list.sumOf { t ->
+                when (t.type) {
+                    "Sale", "Delivery Challan", "Purchase Return" -> t.paidAmt
+                    "Payment-In", "Loan Receipt", "Asset Sale" -> t.total
+                    "Cash Adjust", "Bank Adjust" -> if (!t.partyName.contains("(-)")) t.total else 0.0
+                    else -> 0.0
+                }
+            }
+            val totOut = list.sumOf { t ->
+                when (t.type) {
+                    "Purchase", "Sale Return" -> t.paidAmt
+                    "Payment-Out", "Expense", "Loan EMI", "Asset Purchase" -> t.total
+                    "Cash Adjust", "Bank Adjust" -> if (t.partyName.contains("(-)")) t.total else 0.0
+                    else -> 0.0
+                }
+            }
+            val totAmt = list.sumOf { it.total }
+            base(
+                kpis = listOf(ReportKpi("Entries", "${list.size}", "#1565C0"), ReportKpi("Money In", rs(totIn), "#15803D"), ReportKpi("Money Out", rs(totOut), "#E53935")),
+                headers = listOf("Date", "Type", "No", "Party", "Mode", "Total", "Due"),
+                rows = list.map { t ->
+                    listOf(t.date, t.type, t.no.ifBlank { "-" }, t.partyName.ifBlank { t.type }, t.payMode, r2(t.total), r2(t.balDue))
+                },
+                totals = listOf("Total", "${list.size}", "", "", "", r2(totAmt), r2(list.sumOf { it.balDue })),
+                weights = listOf(1.0f, 1.1f, 0.7f, 1.8f, 0.9f, 1.0f, 0.9f),
+                numCols = setOf(5, 6)
+            )
+        }
+
+        "bill_wise_profit" -> {
+            val sales = rangedTxns.filter { it.type == "Sale" || it.type == "Sale Return" }
+            var totSale = 0.0; var totCost = 0.0; var totProf = 0.0
+            val rows = sales.map { t ->
+                val sign = if (t.type == "Sale Return") -1.0 else 1.0
+                val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                val ls = safeParseLines(t.itemsJson)
+                val taxable = sign * bd.netTaxable
+                val cost = sign * ls.sumOf { (itemById[it.itemId]?.purchRate ?: 0.0) * (if (it.baseQty > 0) it.baseQty else it.qty) }
+                val prof = taxable - cost
+                val margin = if (abs(taxable) > 0.01) (prof / abs(taxable) * 100.0) else 0.0
+                totSale += taxable; totCost += cost; totProf += prof
+                val lbl = if (t.type == "Sale Return") "${t.no} (CN)" else t.no.ifBlank { "-" }
+                listOf(t.date, lbl, t.partyName, r2(taxable), r2(cost), r2(prof), "%.1f%%".format(margin))
+            }
+            val avgMargin = if (totSale > 0) totProf / totSale * 100.0 else 0.0
+            base(
+                kpis = listOf(ReportKpi("Taxable Sale", rs(totSale), "#1565C0"), ReportKpi("Est. Profit", rs(totProf), if (totProf >= 0) "#15803D" else "#E53935"), ReportKpi("Margin", "%.1f%%".format(avgMargin), "#0F172A")),
+                headers = listOf("Date", "Inv No", "Party", "Taxable Sale", "Est. Cost", "Profit", "Margin"),
+                rows = rows,
+                totals = listOf("Total", "${sales.size}", "", r2(totSale), r2(totCost), r2(totProf), "%.1f%%".format(avgMargin)),
+                weights = listOf(1.0f, 0.8f, 1.8f, 1.1f, 1.0f, 1.0f, 0.8f),
+                numCols = setOf(3, 4, 5),
+                footnote = "Cost is estimated from each item's current purchase cost rate."
+            )
+        }
+
+        "profit_loss" -> {
+            val pnl = AccountingEngine.computePnLSummary(filter.fromDate, filter.toDate, items, txns, productions)
+            val rows = mutableListOf(
+                listOf("Trading Income", "Gross Sales (Excl. GST)", r2(pnl.grossSalesTaxable)),
+                listOf("Trading Income", "Less: Sale Returns / CN (Excl. GST)", r2(-pnl.saleReturnsTaxable)),
+                listOf("Trading Income", "Net Sales (Taxable)", r2(pnl.netSalesTaxable))
+            )
+            if (abs(pnl.netSaleFreight) > 0.01) rows.add(listOf("Trading Income", "Packing / Freight Charged", r2(pnl.netSaleFreight)))
+            rows.add(listOf("COGS", "Opening Stock", r2(pnl.openingStockVal)))
+            rows.add(listOf("COGS", "Add: Gross Purchases (Excl. GST)", r2(pnl.grossPurchTaxable)))
+            rows.add(listOf("COGS", "Less: Purchase Returns / DN", r2(-pnl.purchReturnsTaxable)))
+            if (abs(pnl.netPurchFreight) > 0.01) rows.add(listOf("COGS", "Add: Freight / Packing Paid", r2(pnl.netPurchFreight)))
+            if (pnl.mfgOverhead > 0.01) rows.add(listOf("COGS", "Add: BOM Mfg Overhead", r2(pnl.mfgOverhead)))
+            rows.add(listOf("COGS", "Less: Closing Stock", r2(-pnl.closingStockVal)))
+            rows.add(listOf("COGS", "Cost of Goods Sold (COGS)", r2(pnl.cogs)))
+            rows.add(listOf("Gross Result", "Gross Profit / (Loss)", r2(pnl.grossProfit)))
+            if (abs(pnl.roundOffNet) > 0.01) rows.add(listOf("Indirect", "Round Off (Net)", r2(pnl.roundOffNet)))
+            if (abs(pnl.assetGainLoss) > 0.01) rows.add(listOf("Indirect", "Asset Sale Gain / (Loss)", r2(pnl.assetGainLoss)))
+            rows.add(listOf("Indirect Exp", "Operating Expenses", r2(-pnl.operatingExpenses)))
+            if (pnl.loanInterestExpense > 0.01) rows.add(listOf("Indirect Exp", "Loan Interest Expense", r2(-pnl.loanInterestExpense)))
+            rows.add(listOf("Net Result", "Net Profit / (Loss)", r2(pnl.netProfit)))
+            val fn = buildString {
+                append("Taxable (Excl. GST) Trading P&L: Gross Profit = Net Sales - (Opening Stock + Net Purchases + Direct Costs - Closing Stock). Loan Principal & Asset Purchases are excluded from expenses.")
+                if (pnl.legacyEmiPrincipalExcluded > 0.01) append(" Legacy EMI ₹%.0f excluded (no interest split).".format(pnl.legacyEmiPrincipalExcluded))
+            }
+            base(
+                kpis = listOf(
+                    ReportKpi("Net Sales", rs(pnl.netSalesTaxable), "#1565C0"),
+                    ReportKpi("Gross Profit", rs(pnl.grossProfit), if (pnl.grossProfit >= 0) "#15803D" else "#E53935"),
+                    ReportKpi("Net Profit", rs(pnl.netProfit), if (pnl.netProfit >= 0) "#15803D" else "#E53935")
+                ),
+                headers = listOf("Group", "Particulars", "Amount (₹)"),
+                rows = rows,
+                totals = listOf("Final", "Net Profit / (Loss)", r2(pnl.netProfit)),
+                weights = listOf(1.1f, 2.5f, 1.3f),
+                numCols = setOf(2),
+                footnote = fn
+            )
+        }
+
+        "cashflow" -> {
+            var runBal = 0.0
+            var totIn = 0.0
+            var totOut = 0.0
+            val rows = mutableListOf<List<String>>()
+            rangedTxns.forEach { t ->
+                val impact = calcCashImpact(t)
+                if (impact != 0.0 || isCashAdjustTxn(t)) {
+                    if (impact >= 0) totIn += impact else totOut += -impact
+                    runBal += impact
+                    rows.add(listOf(
+                        t.date, t.type, t.partyName.ifBlank { t.type },
+                        if (impact > 0) r2(impact) else "-",
+                        if (impact < 0) r2(-impact) else "-",
+                        r2(runBal)
+                    ))
+                }
+            }
+            base(
+                kpis = listOf(ReportKpi("Cash In", rs(totIn), "#15803D"), ReportKpi("Cash Out", rs(totOut), "#E53935"), ReportKpi("Net Flow", rs(totIn - totOut), if (totIn >= totOut) "#15803D" else "#E53935")),
+                headers = listOf("Date", "Type", "Party / Note", "Cash In", "Cash Out", "Running Cash"),
+                rows = rows,
+                totals = listOf("Total", "${rows.size}", "", r2(totIn), r2(totOut), r2(runBal)),
+                weights = listOf(1.0f, 1.1f, 1.8f, 1.0f, 1.0f, 1.1f),
+                numCols = setOf(3, 4, 5)
+            )
+        }
+
+        "balance_sheet" -> {
+            val asOn = filter.toDate
+            val asOnTxns = txns.filter { asOn.isBlank() || it.date <= asOn }
+            val recv = parties.sumOf { p -> AccountingEngine.partyBalanceAsOn(p, asOn, txns).let { if (it > 0) it else 0.0 } }
+            val pay = parties.sumOf { p -> AccountingEngine.partyBalanceAsOn(p, asOn, txns).let { if (it < 0) abs(it) else 0.0 } }
+            val stockVal = AccountingEngine.computeStockValuationAsOn(asOn, inclusive = true, items = items, allTxns = txns, allProds = productions)
+            val cashBal = asOnTxns.sumOf { AccountingEngine.cashImpactOf(it) }
+            val bankNamesLower = banks.map { it.name.trim().lowercase() }.toSet()
+            val bankBal = banks.sumOf { b -> b.opening + asOnTxns.sumOf { AccountingEngine.bankImpactOf(it, b.name) } }
+            val unassignedBank = asOnTxns.sumOf { AccountingEngine.unassignedBankImpactOf(it, bankNamesLower) }
+            val fixedAssets = assets.sumOf { it.value }
+            val loanLiab = loans.sumOf { it.balance }
+            val outGst = asOnTxns.filter { it.type == "Sale" || it.type == "Sale Return" }
+                .sumOf { (if (it.type == "Sale Return") -1.0 else 1.0) * AccountingEngine.effectiveBillTaxBreakdown(it).netTax }
+            val inGst = asOnTxns.filter { it.type == "Purchase" || it.type == "Purchase Return" }
+                .sumOf { (if (it.type == "Purchase Return") -1.0 else 1.0) * AccountingEngine.effectiveBillTaxBreakdown(it).netTax }
+            val netGstLiab = (outGst - inGst).coerceAtLeast(0.0)
+            val itcAsset = (inGst - outGst).coerceAtLeast(0.0)
+            val pnl = AccountingEngine.computePnLSummary(filter.fromDate, asOn, items, txns, productions)
+            val totalAssets = recv + stockVal + cashBal + bankBal + unassignedBank + fixedAssets + itcAsset
+            val totalLiab = pay + loanLiab + netGstLiab
+            val totalEquity = totalAssets - totalLiab
+            val openingCapital = totalEquity - pnl.netProfit
+            val rows = mutableListOf(
+                listOf("Assets", "Sundry Debtors (Receivable)", r2(recv)),
+                listOf("Assets", "Closing Stock Inventory", r2(stockVal)),
+                listOf("Assets", "Cash In-Hand", r2(cashBal)),
+                listOf("Assets", "Bank Accounts (${banks.size})", r2(bankBal))
+            )
+            if (abs(unassignedBank) > 0.01) rows.add(listOf("Assets", "Unassigned / Orphaned Bank UPI", r2(unassignedBank)))
+            rows.add(listOf("Assets", "Fixed Assets (${assets.size})", r2(fixedAssets)))
+            rows.add(listOf("Assets", "Input GST Credit (ITC)", r2(itcAsset)))
+            rows.add(listOf("Liabilities", "Sundry Creditors (Payable)", r2(pay)))
+            rows.add(listOf("Liabilities", "Loans Outstanding (${loans.size})", r2(loanLiab)))
+            rows.add(listOf("Liabilities", "Net GST Payable (Net of CN/DN)", r2(netGstLiab)))
+            rows.add(listOf("Capital", "Opening Capital / Retained Equity", r2(openingCapital)))
+            rows.add(listOf("Capital", "Period Net Profit / (Loss)", r2(pnl.netProfit)))
+            rows.add(listOf("Capital", "Total Owner Equity / Net Worth", r2(totalEquity)))
+            base(
+                kpis = listOf(
+                    ReportKpi("Total Assets", rs(totalAssets), "#1565C0"),
+                    ReportKpi("Liabilities", rs(totalLiab), "#EA580C"),
+                    ReportKpi("Net Worth", rs(totalEquity), if (totalEquity >= 0) "#15803D" else "#E53935")
+                ),
+                headers = listOf("Section", "Account Head", "Amount (₹)"),
+                rows = rows,
+                totals = listOf("Balanced", "Assets = Liab + Equity", r2(totalAssets)),
+                weights = listOf(1.1f, 2.5f, 1.3f),
+                numCols = setOf(2),
+                footnote = "Computed as on ${if (asOn.isNotBlank()) formatDisplayDateSlash(asOn) else "Today"}. GST reflects both Sale/Purchase Returns. Total Liab + Equity = ₹%.2f (Diff ₹0.00).".format(totalLiab + totalEquity)
+            )
+        }
+
+        "trial_balance" -> {
+            val tb = AccountingEngine.computeTrialBalance(
+                filter.fromDate, filter.toDate, parties, items, banks, loans, assets, txns, productions
+            )
+            base(
+                kpis = listOf(
+                    ReportKpi("Total Debit", rs(tb.totalDebit), "#1565C0"),
+                    ReportKpi("Total Credit", rs(tb.totalCredit), "#15803D"),
+                    ReportKpi("Opening Diff", rs(abs(tb.rawDiff)), "#0F172A")
+                ),
+                headers = listOf("Ledger Group", "Debit (₹)", "Credit (₹)"),
+                rows = tb.entries.map { listOf(it.first, if (it.second > 0.005) r2(it.second) else "-", if (it.third > 0.005) r2(it.third) else "-") },
+                totals = listOf("Grand Total", r2(tb.totalDebit), r2(tb.totalCredit)),
+                weights = listOf(2.4f, 1.2f, 1.2f),
+                numCols = setOf(1, 2),
+                footnote = "Double-entry GST-exclusive Trial Balance. Closing Stock (Memo, outside Dr/Cr totals): ₹%.2f. Opening Diff reflects prior capital / opening balances.".format(tb.closingStockMemo)
+            )
+        }
+
+        // ---------- 2. PARTY REPORTS ----------
+        "party_statement" -> {
+            val p = partyById[filter.selectedPartyId]
+            if (p == null) {
+                base(
+                    kpis = listOf(ReportKpi("Total Debit", "₹ 0", "#1565C0"), ReportKpi("Total Credit", "₹ 0", "#15803D"), ReportKpi("Closing Balance", "₹ 0", "#0F172A")),
+                    headers = listOf("Date", "Txns Type", "Debit", "Credit", "Balance"),
+                    rows = emptyList()
+                )
+            } else {
+                val pTxnsAll = txns.filter { AccountingEngine.txnTouchesParty(it, p) }
+                    .sortedWith(compareBy<TxnEntity> { it.date }.thenBy { it.id })
+                // Exact opening balance before fromDate by reversing txns >= fromDate from live p.bal
+                val afterOrInNet = pTxnsAll
+                    .filter { filter.fromDate.isBlank() || it.date >= filter.fromDate }
+                    .sumOf { val (dr, cr) = partyDebitCreditOf(it, p.id, p.name); dr - cr }
+                val openingBal = p.bal - afterOrInNet
+                val pTxns = pTxnsAll.filter { inRange(it.date, filter.fromDate, filter.toDate) }
+                var run = openingBal
+                var totDr = 0.0
+                var totCr = 0.0
+                val rows = mutableListOf<List<String>>()
+                val openLabel = if (openingBal >= 0) "Receivable Beginning Balance" else "Payable Beginning Balance"
+                rows.add(
+                    if (filter.viewTheme == "Accounting View") {
+                        listOf(
+                            filter.fromDate.ifBlank { "-" },
+                            openLabel,
+                            if (openingBal > 0) r2(openingBal) else "-",
+                            if (openingBal < 0) r2(-openingBal) else "-",
+                            r2(openingBal)
+                        )
+                    } else {
+                        listOf(filter.fromDate.ifBlank { "-" }, openLabel, r2(openingBal), "-")
+                    }
+                )
+                pTxns.forEach { t ->
+                    val (dr, cr) = partyDebitCreditOf(t, p.id, p.name)
+                    totDr += dr; totCr += cr; run += (dr - cr)
+                    val label = "${t.type}${if (t.no.isNotBlank()) " #${t.no}" else ""}"
+                    if (filter.viewTheme == "Accounting View") {
+                        rows.add(listOf(t.date, label, if (dr > 0) r2(dr) else "-", if (cr > 0) r2(cr) else "-", r2(run)))
+                    } else {
+                        val amt = if (dr > 0) dr else -cr
+                        val prof = if (t.type == "Sale") r2(estimateTxnProfit(t, itemById)) else "-"
+                        rows.add(listOf(t.date, label, r2(amt), prof))
+                    }
+                }
+                val closing = openingBal + totDr - totCr
+                if (filter.viewTheme == "Accounting View") {
+                    base(
+                        title = "Party Statement — ${p.name}",
+                        kpis = listOf(ReportKpi("Total Debit", rs(totDr), "#0F172A"), ReportKpi("Total Credit", rs(totCr), "#0F172A"), ReportKpi("Closing balance", rs(closing), if (closing >= 0) "#15803D" else "#EA580C")),
+                        headers = listOf("Date", "Txns Type", "Debit (₹)", "Credit (₹)", "Balance (₹)"),
+                        rows = rows,
+                        totals = listOf("Closing", "${pTxns.size} txns", r2(totDr), r2(totCr), r2(closing)),
+                        weights = listOf(1.0f, 2.0f, 1.0f, 1.0f, 1.1f),
+                        numCols = setOf(2, 3, 4),
+                        extraFilter = "Party: ${p.name}"
+                    )
+                } else {
+                    val totProf = pTxns.filter { it.type == "Sale" }.sumOf { estimateTxnProfit(it, itemById) }
+                    base(
+                        title = "Party Statement — ${p.name}",
+                        kpis = listOf(ReportKpi("Total Debit", rs(totDr), "#0F172A"), ReportKpi("Total Credit", rs(totCr), "#0F172A"), ReportKpi("Closing balance", rs(closing), if (closing >= 0) "#15803D" else "#EA580C")),
+                        headers = listOf("Date", "Txns Type", "Sale Amount", "Profit/Loss"),
+                        rows = rows,
+                        totals = listOf("Total", "${pTxns.size} txns", r2(totDr - totCr), r2(totProf)),
+                        weights = listOf(1.0f, 2.2f, 1.2f, 1.1f),
+                        numCols = setOf(2, 3),
+                        extraFilter = "Party: ${p.name}"
+                    )
+                }
+            }
+        }
+
+        "party_wise_pl" -> {
+            val map = linkedMapOf<String, Triple<Double, Double, Double>>() // Party -> (Sale, Purch, Profit)
+            rangedTxns.forEach { t ->
+                if (t.partyName.isBlank()) return@forEach
+                val cur = map[t.partyName] ?: Triple(0.0, 0.0, 0.0)
+                when (t.type) {
+                    "Sale" -> map[t.partyName] = Triple(cur.first + AccountingEngine.effectiveBillTaxBreakdown(t).netTaxable, cur.second, cur.third + estimateTxnProfit(t, itemById))
+                    "Sale Return" -> map[t.partyName] = Triple(cur.first - AccountingEngine.effectiveBillTaxBreakdown(t).netTaxable, cur.second, cur.third + estimateTxnProfit(t, itemById))
+                    "Purchase" -> map[t.partyName] = Triple(cur.first, cur.second + AccountingEngine.effectiveBillTaxBreakdown(t).netTaxable, cur.third)
+                    "Purchase Return" -> map[t.partyName] = Triple(cur.first, cur.second - AccountingEngine.effectiveBillTaxBreakdown(t).netTaxable, cur.third)
+                }
+            }
+            val rows = map.entries.sortedByDescending { it.value.third }.map { (nm, v) ->
+                listOf(nm, r2(v.first), r2(v.second), r2(v.third))
+            }
+            val totSale = map.values.sumOf { it.first }
+            val totProf = map.values.sumOf { it.third }
+            base(
+                kpis = listOf(ReportKpi("Parties", "${rows.size}", "#1565C0"), ReportKpi("Total Sale", rs(totSale), "#15803D"), ReportKpi("Est. Profit", rs(totProf), if (totProf >= 0) "#15803D" else "#E53935")),
+                headers = listOf("Party Name", "Sale Amt", "Purchase Amt", "Est. Profit"),
+                rows = rows,
+                totals = listOf("Total", r2(totSale), r2(map.values.sumOf { it.second }), r2(totProf)),
+                weights = listOf(2.2f, 1.1f, 1.1f, 1.1f),
+                numCols = setOf(1, 2, 3)
+            )
+        }
+
+        "all_parties" -> {
+            val recv = parties.filter { it.bal > 0 }.sumOf { it.bal }
+            val pay = parties.filter { it.bal < 0 }.sumOf { abs(it.bal) }
+            base(
+                kpis = listOf(ReportKpi("Parties", "${parties.size}", "#1565C0"), ReportKpi("Receivable", rs(recv), "#15803D"), ReportKpi("Payable", rs(pay), "#EA580C")),
+                headers = listOf("Party Name", "Group", "Phone", "GSTIN", "Balance", "Type"),
+                rows = parties.sortedBy { it.name.lowercase() }.map { p ->
+                    listOf(p.name, p.groupName, p.phone.ifBlank { "-" }, p.gstin.ifBlank { "-" }, r2(abs(p.bal)), if (p.bal >= 0) "Receivable" else "Payable")
+                },
+                totals = listOf("Total (${parties.size})", "", "", "", r2(recv - pay), if (recv >= pay) "Net Recv" else "Net Pay"),
+                weights = listOf(2.0f, 1.0f, 1.1f, 1.4f, 1.0f, 0.9f),
+                numCols = setOf(4)
+            )
+        }
+
+        "party_by_items" -> {
+            val map = linkedMapOf<Pair<String, String>, Triple<Double, Double, Double>>() // (Party, Item) -> (SaleQty, PurchQty, Amt)
+            rangedTxns.filter { it.type == "Sale" || it.type == "Purchase" }.forEach { t ->
+                safeParseLines(t.itemsJson).forEach { l ->
+                    val k = t.partyName to l.name
+                    val c = map[k] ?: Triple(0.0, 0.0, 0.0)
+                    if (t.type == "Sale") map[k] = Triple(c.first + l.qty, c.second, c.third + l.total)
+                    else map[k] = Triple(c.first, c.second + l.qty, c.third + l.total)
+                }
+            }
+            val rows = map.entries.map { (k, v) ->
+                listOf(k.first, k.second, r0(v.first), r0(v.second), r2(v.third))
+            }
+            base(
+                kpis = listOf(ReportKpi("Rows", "${rows.size}", "#1565C0"), ReportKpi("Sale Qty", r0(map.values.sumOf { it.first }), "#15803D"), ReportKpi("Value", rs(map.values.sumOf { it.third }), "#0F172A")),
+                headers = listOf("Party", "Item", "Sale Qty", "Purch Qty", "Total Value"),
+                rows = rows,
+                totals = listOf("Total", "${rows.size}", r0(map.values.sumOf { it.first }), r0(map.values.sumOf { it.second }), r2(map.values.sumOf { it.third })),
+                weights = listOf(1.6f, 1.8f, 0.8f, 0.8f, 1.1f),
+                numCols = setOf(2, 3, 4)
+            )
+        }
+
+        "sale_purch_by_party" -> {
+            val map = linkedMapOf<String, Pair<Double, Double>>() // Party -> (Sale, Purch)
+            rangedTxns.forEach { t ->
+                if (t.partyName.isBlank()) return@forEach
+                val c = map[t.partyName] ?: (0.0 to 0.0)
+                when (t.type) {
+                    "Sale" -> map[t.partyName] = (c.first + t.total) to c.second
+                    "Sale Return" -> map[t.partyName] = (c.first - t.total) to c.second
+                    "Purchase" -> map[t.partyName] = c.first to (c.second + t.total)
+                    "Purchase Return" -> map[t.partyName] = c.first to (c.second - t.total)
+                }
+            }
+            val totS = map.values.sumOf { it.first }
+            val totP = map.values.sumOf { it.second }
+            base(
+                kpis = listOf(ReportKpi("Parties", "${map.size}", "#1565C0"), ReportKpi("Net Sale", rs(totS), "#15803D"), ReportKpi("Net Purchase", rs(totP), "#EA580C")),
+                headers = listOf("Party Name", "Net Sale", "Net Purchase", "Difference"),
+                rows = map.entries.sortedByDescending { it.value.first + it.value.second }.map { (nm, v) ->
+                    listOf(nm, r2(v.first), r2(v.second), r2(v.first - v.second))
+                },
+                totals = listOf("Total", r2(totS), r2(totP), r2(totS - totP)),
+                weights = listOf(2.2f, 1.1f, 1.1f, 1.1f),
+                numCols = setOf(1, 2, 3)
+            )
+        }
+
+        // ---------- 3. GST REPORTS ----------
+        "gstr_1" -> {
+            val sales = rangedTxns.filter { it.type == "Sale" || it.type == "Sale Return" }
+            var totTaxable = 0.0; var totTax = 0.0; var totVal = 0.0
+            val rows = mutableListOf<List<String>>()
+            sales.forEach { t ->
+                val gstin = partyById[t.partyId]?.gstin ?: ""
+                val seg = if (gstin.length >= 10) "B2B" else "B2C"
+                val ls = safeParseLines(t.itemsJson).filter { gstSlabMatches(it.gst, filter.gstSlabFilter) }
+                if (filter.gstSlabFilter != "All" && ls.isEmpty()) return@forEach
+                val sign = if (t.type == "Sale Return") -1.0 else 1.0
+                val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                val txbl = sign * ls.sumOf { it.taxable } * bd.discFactor
+                val tax = sign * ls.sumOf { it.tax } * bd.discFactor
+                val igst = if (t.isInterState) tax else 0.0
+                val cgst = if (!t.isInterState) tax / 2.0 else 0.0
+                val sgst = if (!t.isInterState) tax / 2.0 else 0.0
+                val invTotal = if (filter.gstSlabFilter == "All") sign * t.total else txbl + tax
+                totTaxable += txbl; totTax += tax; totVal += invTotal
+                rows.add(listOf(seg, gstin.ifBlank { "URD" }, t.partyName, t.no.ifBlank { "-" }, t.date, r2(txbl), r2(igst), r2(cgst), r2(sgst), r2(invTotal)))
+            }
+            base(
+                kpis = listOf(ReportKpi("Taxable Out", rs(totTaxable), "#1565C0"), ReportKpi("Output GST", rs(totTax), "#E53935"), ReportKpi("Invoice Value", rs(totVal), "#0F172A")),
+                headers = listOf("Cat", "GSTIN", "Party", "Inv No", "Date", "Taxable", "IGST", "CGST", "SGST", "Total"),
+                rows = rows,
+                totals = listOf("Tot", "", "${rows.size}", "", "", r2(totTaxable), r2(rows.sumOf { it[6].toDoubleOrNull() ?: 0.0 }), r2(rows.sumOf { it[7].toDoubleOrNull() ?: 0.0 }), r2(rows.sumOf { it[8].toDoubleOrNull() ?: 0.0 }), r2(totVal)),
+                weights = listOf(0.55f, 1.35f, 1.4f, 0.7f, 0.9f, 0.9f, 0.75f, 0.75f, 0.75f, 0.95f),
+                numCols = setOf(5, 6, 7, 8, 9)
+            )
+        }
+
+        "gstr_2" -> {
+            val purch = rangedTxns.filter { it.type == "Purchase" || it.type == "Purchase Return" }
+            var totTaxable = 0.0; var totTax = 0.0; var totVal = 0.0
+            val rows = mutableListOf<List<String>>()
+            purch.forEach { t ->
+                val gstin = partyById[t.partyId]?.gstin ?: ""
+                val ls = safeParseLines(t.itemsJson).filter { gstSlabMatches(it.gst, filter.gstSlabFilter) }
+                if (filter.gstSlabFilter != "All" && ls.isEmpty()) return@forEach
+                val sign = if (t.type == "Purchase Return") -1.0 else 1.0
+                val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                val txbl = sign * ls.sumOf { it.taxable } * bd.discFactor
+                val tax = sign * ls.sumOf { it.tax } * bd.discFactor
+                val igst = if (t.isInterState) tax else 0.0
+                val cgst = if (!t.isInterState) tax / 2.0 else 0.0
+                val sgst = if (!t.isInterState) tax / 2.0 else 0.0
+                val invVal = if (filter.gstSlabFilter == "All") sign * t.total else txbl + tax
+                totTaxable += txbl; totTax += tax; totVal += invVal
+                rows.add(listOf(gstin.ifBlank { "URD" }, t.partyName, t.no.ifBlank { "-" }, t.date, r2(txbl), r2(igst), r2(cgst), r2(sgst), r2(invVal)))
+            }
+            base(
+                kpis = listOf(ReportKpi("Taxable In", rs(totTaxable), "#1565C0"), ReportKpi("Input ITC", rs(totTax), "#15803D"), ReportKpi("Bill Value", rs(totVal), "#0F172A")),
+                headers = listOf("GSTIN", "Supplier", "Bill No", "Date", "Taxable", "IGST", "CGST", "SGST", "Total"),
+                rows = rows,
+                totals = listOf("Total", "${rows.size}", "", "", r2(totTaxable), r2(rows.sumOf { it[5].toDoubleOrNull() ?: 0.0 }), r2(rows.sumOf { it[6].toDoubleOrNull() ?: 0.0 }), r2(rows.sumOf { it[7].toDoubleOrNull() ?: 0.0 }), r2(totVal)),
+                weights = listOf(1.35f, 1.5f, 0.7f, 0.9f, 0.9f, 0.75f, 0.75f, 0.75f, 0.95f),
+                numCols = setOf(4, 5, 6, 7, 8)
+            )
+        }
+
+        "gstr_3b", "gst_report" -> {
+            val outTxns = rangedTxns.filter { it.type == "Sale" || it.type == "Sale Return" }
+            val inTxns = rangedTxns.filter { it.type == "Purchase" || it.type == "Purchase Return" }
+            fun sumGst(list: List<TxnEntity>, negType: String): Triple<Double, Double, Double> {
+                var txbl = 0.0; var igst = 0.0; var cs = 0.0
+                list.forEach { t ->
+                    val s = if (t.type == negType) -1.0 else 1.0
+                    val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                    txbl += s * bd.netTaxable
+                    val tax = s * bd.netTax
+                    if (t.isInterState) igst += tax else cs += tax
+                }
+                return Triple(txbl, igst, cs)
+            }
+            val (outTxbl, outIgst, outCs) = sumGst(outTxns, "Sale Return")
+            val (inTxbl, inIgst, inCs) = sumGst(inTxns, "Purchase Return")
+            val outTot = outIgst + outCs
+            val inTot = inIgst + inCs
+            val net = outTot - inTot
+            val rows = listOf(
+                listOf("3.1 Outward Taxable Supplies", r2(outTxbl), r2(outIgst), r2(outCs / 2.0), r2(outCs / 2.0), r2(outTot)),
+                listOf("4.0 Eligible ITC (Purchases)", r2(inTxbl), r2(inIgst), r2(inCs / 2.0), r2(inCs / 2.0), r2(inTot)),
+                listOf(if (net >= 0) "Net Tax Payable" else "Net ITC Carried Forward", "-", r2(outIgst - inIgst), r2((outCs - inCs) / 2.0), r2((outCs - inCs) / 2.0), r2(net))
+            )
+            base(
+                kpis = listOf(ReportKpi("Output GST", rs(outTot), "#E53935"), ReportKpi("Input ITC", rs(inTot), "#15803D"), ReportKpi(if (net >= 0) "Net Payable" else "Net ITC", rs(abs(net)), "#1565C0")),
+                headers = listOf("Section / Particulars", "Taxable", "IGST", "CGST", "SGST", "Total Tax"),
+                rows = rows,
+                totals = listOf("Summary", r2(outTxbl - inTxbl), r2(outIgst - inIgst), r2((outCs - inCs) / 2.0), r2((outCs - inCs) / 2.0), r2(net)),
+                weights = listOf(2.2f, 1.0f, 0.9f, 0.9f, 0.9f, 1.0f),
+                numCols = setOf(1, 2, 3, 4, 5)
+            )
+        }
+
+        "gst_txn_report" -> {
+            val list = rangedTxns.filter {
+                it.type in listOf("Sale", "Purchase", "Sale Return", "Purchase Return") &&
+                    (filter.txnTypeFilter == "All" || it.type == filter.txnTypeFilter)
+            }
+            val rows = mutableListOf<List<String>>()
+            var totTxbl = 0.0; var totTax = 0.0
+            list.forEach { t ->
+                val ls = safeParseLines(t.itemsJson).filter { gstSlabMatches(it.gst, filter.gstSlabFilter) }
+                if (ls.isEmpty()) return@forEach
+                val sign = if (t.type == "Sale Return" || t.type == "Purchase Return") -1.0 else 1.0
+                val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                val txbl = sign * ls.sumOf { it.taxable } * bd.discFactor
+                val tax = sign * ls.sumOf { it.tax } * bd.discFactor
+                totTxbl += txbl; totTax += tax
+                val igst = if (t.isInterState) tax else 0.0
+                val half = if (!t.isInterState) tax / 2.0 else 0.0
+                rows.add(listOf(t.date, t.type, t.no.ifBlank { "-" }, t.partyName, r2(txbl), r2(igst), r2(half), r2(half), r2(txbl + tax)))
+            }
+            base(
+                kpis = listOf(ReportKpi("Vouchers", "${rows.size}", "#1565C0"), ReportKpi("Taxable", rs(totTxbl), "#0F172A"), ReportKpi("Total Tax", rs(totTax), "#EA580C")),
+                headers = listOf("Date", "Type", "No", "Party", "Taxable", "IGST", "CGST", "SGST", "Total"),
+                rows = rows,
+                totals = listOf("Total", "${rows.size}", "", "", r2(totTxbl), r2(rows.sumOf { it[5].toDoubleOrNull() ?: 0.0 }), r2(rows.sumOf { it[6].toDoubleOrNull() ?: 0.0 }), r2(rows.sumOf { it[7].toDoubleOrNull() ?: 0.0 }), r2(totTxbl + totTax)),
+                weights = listOf(0.95f, 0.95f, 0.7f, 1.5f, 0.9f, 0.75f, 0.75f, 0.75f, 0.95f),
+                numCols = setOf(4, 5, 6, 7, 8)
+            )
+        }
+
+        "gstr_9" -> {
+            val sales = rangedTxns.filter { it.type == "Sale" }
+            val sRet = rangedTxns.filter { it.type == "Sale Return" }
+            val purch = rangedTxns.filter { it.type == "Purchase" }
+            val pRet = rangedTxns.filter { it.type == "Purchase Return" }
+            val sBd = sales.map { AccountingEngine.effectiveBillTaxBreakdown(it) }
+            val srBd = sRet.map { AccountingEngine.effectiveBillTaxBreakdown(it) }
+            val pBd = purch.map { AccountingEngine.effectiveBillTaxBreakdown(it) }
+            val prBd = pRet.map { AccountingEngine.effectiveBillTaxBreakdown(it) }
+            val rows = listOf(
+                listOf("Pt. II (4)", "Outward Taxable Sales", "${sales.size}", r2(sBd.sumOf { it.netTaxable }), r2(sBd.sumOf { it.netTax })),
+                listOf("Pt. II (4I)", "Less: Credit Notes (Sale Ret)", "${sRet.size}", r2(-srBd.sumOf { it.netTaxable }), r2(-srBd.sumOf { it.netTax })),
+                listOf("Pt. III (6)", "Inward Supplies (Purchases)", "${purch.size}", r2(pBd.sumOf { it.netTaxable }), r2(pBd.sumOf { it.netTax })),
+                listOf("Pt. III (7)", "Less: Debit Notes (Purch Ret)", "${pRet.size}", r2(-prBd.sumOf { it.netTaxable }), r2(-prBd.sumOf { it.netTax }))
+            )
+            val netOut = sBd.sumOf { it.netTax } - srBd.sumOf { it.netTax }
+            val netIn = pBd.sumOf { it.netTax } - prBd.sumOf { it.netTax }
+            base(
+                kpis = listOf(ReportKpi("Net Out GST", rs(netOut), "#E53935"), ReportKpi("Net ITC", rs(netIn), "#15803D"), ReportKpi("Net Liability", rs(netOut - netIn), "#1565C0")),
+                headers = listOf("Table", "Particulars", "Docs", "Taxable Value", "Total Tax"),
+                rows = rows,
+                totals = listOf("Summary", "Annual Net GST", "${sales.size + purch.size}", "", r2(netOut - netIn)),
+                weights = listOf(0.9f, 2.3f, 0.7f, 1.2f, 1.1f),
+                numCols = setOf(2, 3, 4),
+                footnote = "Select 'This FY' or 'Last FY' date preset for full annual return summary."
+            )
+        }
+
+        "sale_summary_hsn", "sac_report" -> {
+            val isSac = def.id == "sac_report"
+            data class HsnAcc(var qty: Double = 0.0, var txbl: Double = 0.0, var igst: Double = 0.0, var cs: Double = 0.0, var unit: String = "")
+            val map = linkedMapOf<Pair<String, Double>, HsnAcc>()
+            rangedTxns.filter { it.type == "Sale" || it.type == "Sale Return" }.forEach { t ->
+                val sign = if (t.type == "Sale Return") -1.0 else 1.0
+                val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                safeParseLines(t.itemsJson).forEach { l ->
+                    if (!gstSlabMatches(l.gst, filter.gstSlabFilter)) return@forEach
+                    val itm = itemById[l.itemId]
+                    val hsnVal = l.hsn.ifBlank { itm?.hsn ?: "" }.trim()
+                    val isService = (itm?.type?.equals("Service", true) == true) || hsnVal.startsWith("99")
+                    if (isSac && !isService) return@forEach
+                    val key = hsnVal.ifBlank { if (isSac) "99" else "NA" } to l.gst
+                    val acc = map.getOrPut(key) { HsnAcc(unit = l.unit) }
+                    acc.qty += sign * l.qty
+                    acc.txbl += sign * l.taxable * bd.discFactor
+                    if (t.isInterState) acc.igst += sign * l.tax * bd.discFactor else acc.cs += sign * l.tax * bd.discFactor
+                }
+            }
+            val rows = map.entries.sortedBy { it.key.first }.map { (k, a) ->
+                listOf(k.first, "%.0f%%".format(k.second), "${r0(a.qty)} ${a.unit}", r2(a.txbl), r2(a.igst), r2(a.cs / 2.0), r2(a.cs / 2.0), r2(a.igst + a.cs))
+            }
+            val totTxbl = map.values.sumOf { it.txbl }
+            val totTax = map.values.sumOf { it.igst + it.cs }
+            base(
+                kpis = listOf(ReportKpi(if (isSac) "SAC Codes" else "HSN Groups", "${rows.size}", "#1565C0"), ReportKpi("Taxable", rs(totTxbl), "#0F172A"), ReportKpi("Total Tax", rs(totTax), "#EA580C")),
+                headers = listOf(if (isSac) "SAC" else "HSN", "GST%", "Qty", "Taxable", "IGST", "CGST", "SGST", "Total Tax"),
+                rows = rows,
+                totals = listOf("Total", "", "", r2(totTxbl), r2(map.values.sumOf { it.igst }), r2(map.values.sumOf { it.cs / 2.0 }), r2(map.values.sumOf { it.cs / 2.0 }), r2(totTax)),
+                weights = listOf(1.1f, 0.7f, 0.9f, 1.0f, 0.85f, 0.85f, 0.85f, 0.95f),
+                numCols = setOf(3, 4, 5, 6, 7),
+                footnote = if (isSac) "Lists items marked as Service or having SAC codes starting with 99." else ""
+            )
+        }
+
+        // ---------- 4. ITEM / STOCK REPORTS ----------
+        "stock_summary" -> {
+            val totQty = items.sumOf { it.stock }
+            val totVal = items.sumOf { it.stock * itemCostRate(it) }
+            base(
+                kpis = listOf(ReportKpi("Total Items", "${items.size}", "#1565C0"), ReportKpi("Total Qty", r0(totQty), "#0F172A"), ReportKpi("Stock Value", rs(totVal), "#15803D")),
+                headers = listOf("Item Name", "HSN", "Stock", "Unit", "Cost/Unit", "Sale Rate", "Stock Value"),
+                rows = items.sortedBy { it.name.lowercase() }.map { itm ->
+                    val c = itemCostRate(itm)
+                    listOf(itm.name, itm.hsn.ifBlank { "-" }, r2(itm.stock), itm.unit, r2(c), r2(itm.saleRate), r2(itm.stock * c))
+                },
+                totals = listOf("Total", "${items.size}", r2(totQty), "", "", "", r2(totVal)),
+                weights = listOf(2.1f, 0.9f, 0.85f, 0.7f, 0.9f, 0.9f, 1.15f),
+                numCols = setOf(2, 4, 5, 6)
+            )
+        }
+
+        "item_by_party" -> {
+            val map = linkedMapOf<Pair<String, String>, Triple<Double, Double, Double>>() // (Item, Party) -> (SaleQty, PurchQty, Amt)
+            rangedTxns.filter { it.type == "Sale" || it.type == "Purchase" }.forEach { t ->
+                safeParseLines(t.itemsJson).forEach { l ->
+                    val k = l.name to t.partyName
+                    val c = map[k] ?: Triple(0.0, 0.0, 0.0)
+                    if (t.type == "Sale") map[k] = Triple(c.first + l.qty, c.second, c.third + l.total)
+                    else map[k] = Triple(c.first, c.second + l.qty, c.third + l.total)
+                }
+            }
+            val rows = map.entries.map { (k, v) -> listOf(k.first, k.second, r0(v.first), r0(v.second), r2(v.third)) }
+            base(
+                kpis = listOf(ReportKpi("Entries", "${rows.size}", "#1565C0"), ReportKpi("Sale Qty", r0(map.values.sumOf { it.first }), "#15803D"), ReportKpi("Amount", rs(map.values.sumOf { it.third }), "#0F172A")),
+                headers = listOf("Item", "Party", "Sale Qty", "Purch Qty", "Value"),
+                rows = rows,
+                totals = listOf("Total", "", r0(map.values.sumOf { it.first }), r0(map.values.sumOf { it.second }), r2(map.values.sumOf { it.third })),
+                weights = listOf(1.8f, 1.6f, 0.8f, 0.8f, 1.1f),
+                numCols = setOf(2, 3, 4)
+            )
+        }
+
+        "item_wise_pl" -> {
+            data class Acc(var qty: Double = 0.0, var sale: Double = 0.0, var cost: Double = 0.0)
+            val map = linkedMapOf<String, Acc>()
+            rangedTxns.filter { it.type == "Sale" || it.type == "Sale Return" }.forEach { t ->
+                val sign = if (t.type == "Sale Return") -1.0 else 1.0
+                val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                safeParseLines(t.itemsJson).forEach { l ->
+                    val acc = map.getOrPut(l.name) { Acc() }
+                    val qBase = if (l.baseQty > 0) l.baseQty else l.qty
+                    acc.qty += sign * l.qty
+                    acc.sale += sign * (l.taxable * bd.discFactor)
+                    acc.cost += sign * (itemById[l.itemId]?.purchRate ?: 0.0) * qBase
+                }
+            }
+            val rows = map.entries.sortedByDescending { it.value.sale - it.value.cost }.map { (nm, a) ->
+                val p = a.sale - a.cost
+                val m = if (a.sale > 0) p / a.sale * 100.0 else 0.0
+                listOf(nm, r0(a.qty), r2(a.sale), r2(a.cost), r2(p), "%.1f%%".format(m))
+            }
+            val totS = map.values.sumOf { it.sale }
+            val totC = map.values.sumOf { it.cost }
+            base(
+                kpis = listOf(ReportKpi("Taxable Sale", rs(totS), "#1565C0"), ReportKpi("Est. Profit", rs(totS - totC), if (totS >= totC) "#15803D" else "#E53935"), ReportKpi("Items Sold", "${rows.size}", "#0F172A")),
+                headers = listOf("Item", "Sold Qty", "Taxable Sale", "Est. Cost", "Profit", "Margin"),
+                rows = rows,
+                totals = listOf("Total", r0(map.values.sumOf { it.qty }), r2(totS), r2(totC), r2(totS - totC), if (totS > 0) "%.1f%%".format((totS - totC) / totS * 100.0) else "0%"),
+                weights = listOf(2.0f, 0.8f, 1.0f, 1.0f, 1.0f, 0.8f),
+                numCols = setOf(1, 2, 3, 4)
+            )
+        }
+
+        "low_stock_summary" -> {
+            val low = items.filter { it.stock <= 0.0 || (it.minStock > 0.0 && it.stock <= it.minStock) }
+            base(
+                kpis = listOf(ReportKpi("Low Stock Items", "${low.size}", "#E53935"), ReportKpi("Out of Stock", "${low.count { it.stock <= 0.0 }}", "#E53935"), ReportKpi("Est. Reorder Cost", rs(low.sumOf { (it.minStock - it.stock).coerceAtLeast(0.0) * itemCostRate(it) }), "#EA580C")),
+                headers = listOf("Item Name", "Stock", "Min Level", "Shortfall", "Unit", "Est. Cost"),
+                rows = low.map { itm ->
+                    val short = (itm.minStock - itm.stock).coerceAtLeast(0.0)
+                    listOf(itm.name, r2(itm.stock), r2(itm.minStock), r2(short), itm.unit, r2(short * itemCostRate(itm)))
+                },
+                totals = listOf("Total (${low.size})", "", "", "", "", r2(low.sumOf { (it.minStock - it.stock).coerceAtLeast(0.0) * itemCostRate(it) })),
+                weights = listOf(2.2f, 0.85f, 0.85f, 0.85f, 0.7f, 1.05f),
+                numCols = setOf(1, 2, 3, 5)
+            )
+        }
+
+        "item_detail" -> {
+            val rows = items.sortedBy { it.name.lowercase() }.map { itm ->
+                val sz = parseVariants(itm.variantsJson).joinToString(",") { it.name }.ifBlank { "-" }
+                listOf(itm.name, itm.hsn.ifBlank { "-" }, "%.0f%%".format(itm.gst), itm.unit, r2(itm.saleRate), r2(itm.wholeRate), r2(itm.purchRate), r2(itm.stock), sz)
+            }
+            base(
+                kpis = listOf(ReportKpi("Total Items", "${items.size}", "#1565C0"), ReportKpi("With Sizes", "${items.count { parseVariants(it.variantsJson).isNotEmpty() }}", "#0F172A"), ReportKpi("Stock Value", rs(items.sumOf { it.stock * itemCostRate(it) }), "#15803D")),
+                headers = listOf("Item", "HSN", "GST", "Unit", "Sale", "Whole", "Cost", "Stock", "Sizes"),
+                rows = rows,
+                weights = listOf(1.9f, 0.8f, 0.55f, 0.6f, 0.75f, 0.75f, 0.75f, 0.75f, 1.1f),
+                numCols = setOf(4, 5, 6, 7)
+            )
+        }
+
+        "stock_detail" -> {
+            val map = linkedMapOf<Long, Pair<Double, Double>>() // itemId -> (InQty, OutQty)
+            rangedTxns.forEach { t ->
+                if (t.type == "Stock Adjust") {
+                    AccountingEngine.parseStockAdjLink(t.note)?.let { adj ->
+                        val c = map[adj.itemId] ?: (0.0 to 0.0)
+                        if (adj.signedDelta >= 0) map[adj.itemId] = (c.first + adj.signedDelta) to c.second
+                        else map[adj.itemId] = c.first to (c.second + abs(adj.signedDelta))
+                    }
+                } else {
+                    safeParseLines(t.itemsJson).forEach { l ->
+                        if (l.itemId == 0L) return@forEach
+                        val c = map[l.itemId] ?: (0.0 to 0.0)
+                        val q = if (l.baseQty > 0) l.baseQty else l.qty
+                        when (t.type) {
+                            "Purchase", "Sale Return" -> map[l.itemId] = (c.first + q) to c.second
+                            "Sale", "Delivery Challan", "Purchase Return" -> map[l.itemId] = c.first to (c.second + q)
+                        }
+                    }
+                }
+            }
+            rangedProds.forEach { p ->
+                val c = map[p.fgId] ?: (0.0 to 0.0)
+                map[p.fgId] = (c.first + p.qtyProduced) to c.second
+                AccountingEngine.parseProdUsedList(p.note).filter { !it.isFg }.forEach { rm ->
+                    val cr = map[rm.itemId] ?: (0.0 to 0.0)
+                    map[rm.itemId] = cr.first to (cr.second + rm.qty)
+                }
+            }
+            // Reverse movements strictly AFTER toDate for exact period-end Closing Stock
+            val laterTxns = if (filter.toDate.isNotBlank()) txns.filter { it.date > filter.toDate } else emptyList()
+            val laterProds = if (filter.toDate.isNotBlank()) productions.filter { it.date > filter.toDate } else emptyList()
+            val rows = items.sortedBy { it.name.lowercase() }.map { itm ->
+                val laterNetTx = laterTxns.sumOf { AccountingEngine.signedStockMovement(it, itm.id) }
+                val laterNetPr = laterProds.sumOf { p ->
+                    var d = 0.0
+                    if (p.fgId == itm.id) d += p.qtyProduced
+                    AccountingEngine.parseProdUsedList(p.note).filter { !it.isFg && it.itemId == itm.id }.forEach { u -> d -= u.qty }
+                    d
+                }
+                val closingAsOn = itm.stock - laterNetTx - laterNetPr
+                val (inQ, outQ) = map[itm.id] ?: (0.0 to 0.0)
+                val opAsOn = closingAsOn - inQ + outQ
+                listOf(itm.name, itm.unit, r2(opAsOn), r2(inQ), r2(outQ), r2(closingAsOn))
+            }
+            val totIn = map.values.sumOf { it.first }
+            val totOut = map.values.sumOf { it.second }
+            val totCl = rows.sumOf { it[5].toDoubleOrNull() ?: 0.0 }
+            base(
+                kpis = listOf(ReportKpi("Total In", r0(totIn), "#15803D"), ReportKpi("Total Out", r0(totOut), "#E53935"), ReportKpi("Closing Qty", r0(totCl), "#1565C0")),
+                headers = listOf("Item Name", "Unit", "Opening", "In Qty", "Out Qty", "Closing Qty"),
+                rows = rows,
+                totals = listOf("Total", "", "", r2(totIn), r2(totOut), r2(totCl)),
+                weights = listOf(2.2f, 0.7f, 0.9f, 0.9f, 0.9f, 1.0f),
+                numCols = setOf(2, 3, 4, 5)
+            )
+        }
+
+        "sale_purch_by_cat" -> {
+            val map = linkedMapOf<String, Pair<Double, Double>>() // Cat -> (Sale, Purch)
+            rangedTxns.filter { it.type == "Sale" || it.type == "Purchase" }.forEach { t ->
+                safeParseLines(t.itemsJson).forEach { l ->
+                    val cat = itemCategoryOf(itemById[l.itemId])
+                    val c = map[cat] ?: (0.0 to 0.0)
+                    if (t.type == "Sale") map[cat] = (c.first + l.total) to c.second
+                    else map[cat] = c.first to (c.second + l.total)
+                }
+            }
+            val rows = map.entries.sortedByDescending { it.value.first }.map { (cat, v) ->
+                listOf(cat, r2(v.first), r2(v.second), r2(v.first - v.second))
+            }
+            base(
+                kpis = listOf(ReportKpi("Groups", "${rows.size}", "#1565C0"), ReportKpi("Total Sale", rs(map.values.sumOf { it.first }), "#15803D"), ReportKpi("Total Purch", rs(map.values.sumOf { it.second }), "#EA580C")),
+                headers = listOf("Category / HSN Group", "Sale Value", "Purchase Value", "Difference"),
+                rows = rows,
+                totals = listOf("Total", r2(map.values.sumOf { it.first }), r2(map.values.sumOf { it.second }), r2(map.values.sumOf { it.first - it.second })),
+                weights = listOf(2.0f, 1.1f, 1.1f, 1.1f),
+                numCols = setOf(1, 2, 3),
+                footnote = "Grouped automatically by Service type / 4-digit HSN prefix / unit."
+            )
+        }
+
+        "stock_by_cat" -> {
+            val map = linkedMapOf<String, Triple<Int, Double, Double>>() // Cat -> (count, qty, value)
+            items.forEach { itm ->
+                val cat = itemCategoryOf(itm)
+                val c = map[cat] ?: Triple(0, 0.0, 0.0)
+                map[cat] = Triple(c.first + 1, c.second + itm.stock, c.third + itm.stock * itemCostRate(itm))
+            }
+            base(
+                kpis = listOf(ReportKpi("Categories", "${map.size}", "#1565C0"), ReportKpi("Total Qty", r0(map.values.sumOf { it.second }), "#0F172A"), ReportKpi("Stock Value", rs(map.values.sumOf { it.third }), "#15803D")),
+                headers = listOf("Category / HSN Group", "Items", "Total Qty", "Stock Value"),
+                rows = map.entries.sortedByDescending { it.value.third }.map { (k, v) -> listOf(k, "${v.first}", r2(v.second), r2(v.third)) },
+                totals = listOf("Total", "${items.size}", r2(map.values.sumOf { it.second }), r2(map.values.sumOf { it.third })),
+                weights = listOf(2.1f, 0.8f, 1.0f, 1.2f),
+                numCols = setOf(1, 2, 3),
+                footnote = "Grouped automatically by Service type / 4-digit HSN prefix / unit."
+            )
+        }
+
+        "item_batch" -> {
+            val rows = mutableListOf<List<String>>()
+            var totQty = 0.0
+            rangedTxns.forEach { t ->
+                safeParseLines(t.itemsJson).forEach { l ->
+                    if (l.batchNo.isNotBlank() || l.mfgDate.isNotBlank()) {
+                        totQty += l.qty
+                        rows.add(listOf(t.date, "${t.type} #${t.no}", l.name, l.batchNo.ifBlank { "-" }, l.mfgDate.ifBlank { "-" }, "${r0(l.qty)} ${l.unit}", r2(l.total)))
+                    }
+                }
+            }
+            base(
+                kpis = listOf(ReportKpi("Batch Entries", "${rows.size}", "#1565C0"), ReportKpi("Total Qty", r0(totQty), "#15803D")),
+                headers = listOf("Date", "Voucher", "Item", "Batch No", "Mfg Date", "Qty", "Value"),
+                rows = rows,
+                totals = listOf("Total", "${rows.size}", "", "", "", r0(totQty), r2(rows.sumOf { it[6].toDoubleOrNull() ?: 0.0 })),
+                weights = listOf(0.95f, 1.0f, 1.6f, 1.0f, 0.95f, 0.8f, 0.95f),
+                numCols = setOf(6),
+                footnote = "Shows all billed items that include Batch No. or Mfg. Date details."
+            )
+        }
+
+        "item_serial" -> {
+            val rows = mutableListOf<List<String>>()
+            rangedTxns.forEach { t ->
+                safeParseLines(t.itemsJson).forEach { l ->
+                    val hit = listOf(l.description, l.batchNo).firstOrNull { s ->
+                        s.contains("S/N", true) || s.contains("Serial", true) || s.contains("IMEI", true)
+                    }
+                    if (hit != null) {
+                        rows.add(listOf(t.date, "${t.type} #${t.no}", l.name, hit.take(28), r2(l.total)))
+                    }
+                }
+            }
+            base(
+                kpis = listOf(ReportKpi("Serial Entries", "${rows.size}", "#1565C0")),
+                headers = listOf("Date", "Voucher", "Item", "Serial / IMEI Ref", "Amount"),
+                rows = rows,
+                weights = listOf(1.0f, 1.1f, 1.7f, 1.8f, 1.0f),
+                numCols = setOf(4),
+                footnote = "Dedicated serial columns are not stored yet; entries containing 'Serial', 'S/N', or 'IMEI' in Batch/Description appear here."
+            )
+        }
+
+        "item_wise_discount" -> {
+            data class DiscAcc(var qty: Double = 0.0, var gross: Double = 0.0, var disc: Double = 0.0)
+            val map = linkedMapOf<String, DiscAcc>()
+            rangedTxns.filter { it.type == "Sale" || it.type == "Purchase" }.forEach { t ->
+                safeParseLines(t.itemsJson).forEach { l ->
+                    if (l.discountAmt > 0.0 || l.discountPct > 0.0) {
+                        val a = map.getOrPut(l.name) { DiscAcc() }
+                        a.qty += l.qty; a.gross += l.qty * l.rate; a.disc += l.discountAmt
+                    }
+                }
+            }
+            val totD = map.values.sumOf { it.disc }
+            base(
+                kpis = listOf(ReportKpi("Items", "${map.size}", "#1565C0"), ReportKpi("Gross Value", rs(map.values.sumOf { it.gross }), "#0F172A"), ReportKpi("Total Discount", rs(totD), "#EA580C")),
+                headers = listOf("Item", "Qty", "Gross Value", "Discount (₹)", "Avg Disc %"),
+                rows = map.entries.sortedByDescending { it.value.disc }.map { (nm, a) ->
+                    val pct = if (a.gross > 0) a.disc / a.gross * 100.0 else 0.0
+                    listOf(nm, r0(a.qty), r2(a.gross), r2(a.disc), "%.1f%%".format(pct))
+                },
+                totals = listOf("Total", r0(map.values.sumOf { it.qty }), r2(map.values.sumOf { it.gross }), r2(totD), ""),
+                weights = listOf(2.1f, 0.8f, 1.1f, 1.1f, 0.9f),
+                numCols = setOf(1, 2, 3)
+            )
+        }
+
+        "manufacturing_report" -> {
+            val totQty = rangedProds.sumOf { it.qtyProduced }
+            val totCost = rangedProds.sumOf { it.totalCost }
+            base(
+                kpis = listOf(ReportKpi("Batches", "${rangedProds.size}", "#1565C0"), ReportKpi("Produced Qty", r0(totQty), "#15803D"), ReportKpi("Total Mfg Cost", rs(totCost), "#0F172A")),
+                headers = listOf("Date", "Finished Good", "Qty Produced", "Unit Cost", "Batch Cost", "Note"),
+                rows = rangedProds.map { p -> listOf(p.date, p.fgName, r2(p.qtyProduced), r2(p.unitCost), r2(p.totalCost), p.note.ifBlank { "-" }) },
+                totals = listOf("Total", "${rangedProds.size} batches", r2(totQty), "", r2(totCost), ""),
+                weights = listOf(1.0f, 1.9f, 0.95f, 0.95f, 1.0f, 1.0f),
+                numCols = setOf(2, 3, 4)
+            )
+        }
+
+        "consumption_report" -> {
+            val bomById = boms.associateBy { it.id }
+            data class RmAcc(var qty: Double = 0.0, var cost: Double = 0.0, var unit: String = "")
+            val map = linkedMapOf<String, RmAcc>()
+            rangedProds.forEach { p ->
+                val bom = bomById[p.bomId] ?: return@forEach
+                val factor = if (bom.outQty > 0) p.qtyProduced / bom.outQty else 1.0
+                parseBomMaterials(bom.materialsJson).forEach { m ->
+                    val a = map.getOrPut(m.name) { RmAcc(unit = m.unit) }
+                    val used = m.qty * factor
+                    a.qty += used; a.cost += used * m.rate
+                }
+            }
+            val totCost = map.values.sumOf { it.cost }
+            base(
+                kpis = listOf(ReportKpi("Raw Materials", "${map.size}", "#1565C0"), ReportKpi("Batches", "${rangedProds.size}", "#0F172A"), ReportKpi("Consumed Cost", rs(totCost), "#EA580C")),
+                headers = listOf("Raw Material", "Unit", "Qty Consumed", "Avg Rate", "Total Cost"),
+                rows = map.entries.sortedByDescending { it.value.cost }.map { (nm, a) ->
+                    val rate = if (a.qty > 0) a.cost / a.qty else 0.0
+                    listOf(nm, a.unit, r2(a.qty), r2(rate), r2(a.cost))
+                },
+                totals = listOf("Total", "", "", "", r2(totCost)),
+                weights = listOf(2.2f, 0.7f, 1.0f, 1.0f, 1.1f),
+                numCols = setOf(2, 3, 4)
+            )
+        }
+
+        // ---------- 5. BUSINESS STATUS ----------
+        "bank_statement" -> {
+            val targetBankName = filter.selectedBankName.ifBlank { banks.firstOrNull()?.name ?: "" }
+            val selBank = banks.find { it.name.equals(targetBankName, true) }
+            if (selBank == null) {
+                base(
+                    kpis = listOf(ReportKpi("Total In", "₹ 0", "#15803D"), ReportKpi("Total Out", "₹ 0", "#E53935"), ReportKpi("Closing Bal", "₹ 0", "#1565C0")),
+                    headers = listOf("Date", "Type", "Party / Note", "Deposit", "Withdraw", "Balance"),
+                    rows = emptyList(),
+                    footnote = "Add a bank account first to view statements."
+                )
+            } else {
+                val allBankTxns = txns.sortedWith(compareBy<TxnEntity> { it.date }.thenBy { it.id })
+                val afterNet = allBankTxns
+                    .filter { filter.fromDate.isBlank() || it.date >= filter.fromDate }
+                    .sumOf { calcBankImpact(it, selBank.name) }
+                val liveClosing = calcBankLiveBalance(selBank, txns)
+                val opBal = liveClosing - afterNet
+                var run = opBal; var totIn = 0.0; var totOut = 0.0
+                val rows = mutableListOf<List<String>>()
+                rows.add(listOf(filter.fromDate.ifBlank { "-" }, "Opening", "Beginning Balance", if (opBal > 0) r2(opBal) else "-", if (opBal < 0) r2(-opBal) else "-", r2(opBal)))
+                rangedTxns.forEach { t ->
+                    val imp = calcBankImpact(t, selBank.name)
+                    if (imp != 0.0) {
+                        if (imp > 0) totIn += imp else totOut += -imp
+                        run += imp
+                        rows.add(listOf(t.date, t.type, t.partyName.ifBlank { t.type }, if (imp > 0) r2(imp) else "-", if (imp < 0) r2(-imp) else "-", r2(run)))
+                    }
+                }
+                base(
+                    title = "Bank Statement — ${selBank.name}",
+                    kpis = listOf(ReportKpi("Total Deposit", rs(totIn), "#15803D"), ReportKpi("Total Withdraw", rs(totOut), "#E53935"), ReportKpi("Closing Bal", rs(run), if (run >= 0) "#1565C0" else "#E53935")),
+                    headers = listOf("Date", "Type", "Party / Ref", "Deposit", "Withdraw", "Balance"),
+                    rows = rows,
+                    totals = listOf("Closing", "${rows.size - 1} txns", "", r2(totIn), r2(totOut), r2(run)),
+                    weights = listOf(0.95f, 1.0f, 1.8f, 1.0f, 1.0f, 1.1f),
+                    numCols = setOf(3, 4, 5),
+                    extraFilter = "Bank: ${selBank.name}"
+                )
+            }
+        }
+
+        "discount_report" -> {
+            val rows = mutableListOf<List<String>>()
+            var totItemDisc = 0.0; var totBillDisc = 0.0
+            rangedTxns.filter { it.type in listOf("Sale", "Purchase") }.forEach { t ->
+                val iDisc = safeParseLines(t.itemsJson).sumOf { it.discountAmt }
+                val bDisc = parseTxnMeta(t.note, "").billDiscAmt
+                if (iDisc > 0.0 || bDisc > 0.0) {
+                    totItemDisc += iDisc; totBillDisc += bDisc
+                    rows.add(listOf(t.date, "${t.type} #${t.no}", t.partyName, r2(iDisc), r2(bDisc), r2(iDisc + bDisc)))
+                }
+            }
+            base(
+                kpis = listOf(ReportKpi("Item Disc", rs(totItemDisc), "#EA580C"), ReportKpi("Bill Disc", rs(totBillDisc), "#EA580C"), ReportKpi("Total Disc", rs(totItemDisc + totBillDisc), "#E53935")),
+                headers = listOf("Date", "Voucher", "Party", "Item Disc", "Bill Disc", "Total Disc"),
+                rows = rows,
+                totals = listOf("Total", "${rows.size}", "", r2(totItemDisc), r2(totBillDisc), r2(totItemDisc + totBillDisc)),
+                weights = listOf(0.95f, 1.0f, 1.8f, 1.0f, 1.0f, 1.05f),
+                numCols = setOf(3, 4, 5)
+            )
+        }
+
+        // ---------- 6. TAXES ----------
+        "gst_rate_report" -> {
+            data class RateAcc(var outTxbl: Double = 0.0, var outTax: Double = 0.0, var inTxbl: Double = 0.0, var inTax: Double = 0.0)
+            val map = sortedMapOf<Double, RateAcc>()
+            rangedTxns.filter { it.type in listOf("Sale", "Purchase", "Sale Return", "Purchase Return") }.forEach { t ->
+                val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                safeParseLines(t.itemsJson).forEach { l ->
+                    if (!gstSlabMatches(l.gst, filter.gstSlabFilter)) return@forEach
+                    val a = map.getOrPut(l.gst) { RateAcc() }
+                    when (t.type) {
+                        "Sale" -> { a.outTxbl += l.taxable * bd.discFactor; a.outTax += l.tax * bd.discFactor }
+                        "Sale Return" -> { a.outTxbl -= l.taxable * bd.discFactor; a.outTax -= l.tax * bd.discFactor }
+                        "Purchase" -> { a.inTxbl += l.taxable * bd.discFactor; a.inTax += l.tax * bd.discFactor }
+                        "Purchase Return" -> { a.inTxbl -= l.taxable * bd.discFactor; a.inTax -= l.tax * bd.discFactor }
+                    }
+                }
+            }
+            val totOut = map.values.sumOf { it.outTax }
+            val totIn = map.values.sumOf { it.inTax }
+            base(
+                kpis = listOf(ReportKpi("GST Slabs", "${map.size}", "#1565C0"), ReportKpi("Output Tax", rs(totOut), "#E53935"), ReportKpi("Input ITC", rs(totIn), "#15803D")),
+                headers = listOf("GST Slab", "Sale Taxable", "Output Tax", "Purch Taxable", "Input ITC", "Net Tax"),
+                rows = map.entries.map { (r, a) ->
+                    listOf("%.0f%%".format(r), r2(a.outTxbl), r2(a.outTax), r2(a.inTxbl), r2(a.inTax), r2(a.outTax - a.inTax))
+                },
+                totals = listOf("Total", r2(map.values.sumOf { it.outTxbl }), r2(totOut), r2(map.values.sumOf { it.inTxbl }), r2(totIn), r2(totOut - totIn)),
+                weights = listOf(0.85f, 1.05f, 1.0f, 1.05f, 1.0f, 1.0f),
+                numCols = setOf(1, 2, 3, 4, 5)
+            )
+        }
+
+        "form_27eq", "tcs_receivable", "tds_payable", "tds_receivable" -> {
+            val kw = when (def.id) {
+                "form_27eq", "tcs_receivable" -> "TCS"
+                else -> "TDS"
+            }
+            val matchTxns = rangedTxns.filter { t ->
+                val isDirOk = when (def.id) {
+                    "tds_payable" -> t.type in listOf("Purchase", "Expense", "Payment-Out")
+                    "tds_receivable", "tcs_receivable", "form_27eq" -> t.type in listOf("Sale", "Payment-In")
+                    else -> true
+                }
+                isDirOk && t.note.contains(kw, ignoreCase = true)
+            }
+            val totAmt = matchTxns.sumOf { it.total }
+            base(
+                kpis = listOf(ReportKpi("Matched Docs", "${matchTxns.size}", "#1565C0"), ReportKpi("Bill Total", rs(totAmt), "#0F172A"), ReportKpi("$kw Tracked", "₹ 0", "#64748B")),
+                headers = listOf("Date", "Type / No", "Party", "PAN/GSTIN", "Bill Value", "Note ($kw)"),
+                rows = matchTxns.map { t ->
+                    val cleanNote = parseTxnMeta(t.note, "").userNote
+                    listOf(t.date, "${t.type} #${t.no}", t.partyName, partyById[t.partyId]?.gstin?.ifBlank { "-" } ?: "-", r2(t.total), cleanNote.ifBlank { "-" })
+                },
+                totals = listOf("Total", "${matchTxns.size}", "", "", r2(totAmt), ""),
+                weights = listOf(0.95f, 1.0f, 1.5f, 1.2f, 1.0f, 1.4f),
+                numCols = setOf(4),
+                footnote = "Separate $kw deduction columns are not yet stored in the offline DB. Bills mentioning '$kw' in Note appear here for quick reference."
+            )
+        }
+
+        // ---------- 7. EXPENSE REPORTS ----------
+        "expense_txn" -> {
+            val exps = rangedTxns.filter { (it.type == "Expense" && !it.partyName.startsWith("Cash Adjust") && !it.partyName.startsWith("Bank Adjust") && !AccountingEngine.isLegacyLoanEmiExpense(it)) || (it.type == "Loan EMI" && AccountingEngine.parseLoanEmiSplit(it).interest > 0.01) }
+            val tot = exps.sumOf { if (it.type == "Loan EMI") AccountingEngine.parseLoanEmiSplit(it).interest else it.total }
+            base(
+                kpis = listOf(ReportKpi("Expenses", "${exps.size}", "#1565C0"), ReportKpi("Total Spent", rs(tot), "#E53935"), ReportKpi("Cash Spent", rs(exps.filter { it.payMode == "Cash" }.sumOf { if (it.type == "Loan EMI") AccountingEngine.parseLoanEmiSplit(it).interest else it.total }), "#EA580C")),
+                headers = listOf("Date", "Category / Title", "Mode", "Bank", "Note", "Amount"),
+                rows = exps.map { t ->
+                    listOf(t.date, if (t.type == "Loan EMI") "Loan Interest" else extractExpenseCategory(t), t.payMode, t.bankName.ifBlank { "-" }, AccountingEngine.stripInternalTags(parseTxnMeta(t.note, "").userNote).ifBlank { "-" }, r2(if (t.type == "Loan EMI") AccountingEngine.parseLoanEmiSplit(t).interest else t.total))
+                },
+                totals = listOf("Total", "${exps.size} entries", "", "", "", r2(tot)),
+                weights = listOf(0.95f, 1.6f, 0.85f, 1.0f, 1.3f, 1.0f),
+                numCols = setOf(5)
+            )
+        }
+
+        "expense_category" -> {
+            val exps = rangedTxns.filter { (it.type == "Expense" && !it.partyName.startsWith("Cash Adjust") && !it.partyName.startsWith("Bank Adjust") && !AccountingEngine.isLegacyLoanEmiExpense(it)) || (it.type == "Loan EMI" && AccountingEngine.parseLoanEmiSplit(it).interest > 0.01) }
+            val map = linkedMapOf<String, Pair<Int, Double>>()
+            exps.forEach { t ->
+                val cat = extractExpenseCategory(t)
+                val c = map[cat] ?: (0 to 0.0)
+                map[cat] = (c.first + 1) to (c.second + if (t.type == "Loan EMI") AccountingEngine.parseLoanEmiSplit(t).interest else t.total)
+            }
+            val tot = map.values.sumOf { it.second }
+            base(
+                kpis = listOf(ReportKpi("Categories", "${map.size}", "#1565C0"), ReportKpi("Total Spent", rs(tot), "#E53935")),
+                headers = listOf("Expense Category", "Entries", "Total Amount", "Share %"),
+                rows = map.entries.sortedByDescending { it.value.second }.map { (k, v) ->
+                    val share = if (tot > 0) v.second / tot * 100.0 else 0.0
+                    listOf(k, "${v.first}", r2(v.second), "%.1f%%".format(share))
+                },
+                totals = listOf("Total", "${exps.size}", r2(tot), "100%"),
+                weights = listOf(2.4f, 0.8f, 1.2f, 0.9f),
+                numCols = setOf(1, 2)
+            )
+        }
+
+        "expense_item" -> {
+            val exps = rangedTxns.filter { (it.type == "Expense" && !it.partyName.startsWith("Cash Adjust") && !it.partyName.startsWith("Bank Adjust") && !AccountingEngine.isLegacyLoanEmiExpense(it)) || (it.type == "Loan EMI" && AccountingEngine.parseLoanEmiSplit(it).interest > 0.01) }
+            val map = linkedMapOf<String, Pair<Int, Double>>()
+            exps.forEach { t ->
+                val nm = parseTxnMeta(t.note, "").userNote.ifBlank { t.partyName.ifBlank { "Misc Expense" } }
+                val c = map[nm] ?: (0 to 0.0)
+                map[nm] = (c.first + 1) to (c.second + if (t.type == "Loan EMI") AccountingEngine.parseLoanEmiSplit(t).interest else t.total)
+            }
+            val tot = map.values.sumOf { it.second }
+            base(
+                kpis = listOf(ReportKpi("Expense Items", "${map.size}", "#1565C0"), ReportKpi("Total Spent", rs(tot), "#E53935")),
+                headers = listOf("Expense Item / Detail", "Count", "Amount"),
+                rows = map.entries.sortedByDescending { it.value.second }.map { (k, v) -> listOf(k, "${v.first}", r2(v.second)) },
+                totals = listOf("Total", "${exps.size}", r2(tot)),
+                weights = listOf(2.5f, 0.8f, 1.2f),
+                numCols = setOf(1, 2)
+            )
+        }
+
+        // ---------- 8. SALE / PURCHASE ORDER REPORTS ----------
+        "order_txn" -> {
+            val orders = rangedTxns.filter { it.type == "Sale Order" || it.type == "Purchase Order" || it.type == "Quotation" }
+            val sAmt = orders.filter { it.type == "Sale Order" }.sumOf { it.total }
+            val pAmt = orders.filter { it.type == "Purchase Order" }.sumOf { it.total }
+            base(
+                kpis = listOf(ReportKpi("Orders/Quotes", "${orders.size}", "#1565C0"), ReportKpi("Sale Orders", rs(sAmt), "#15803D"), ReportKpi("Purch Orders", rs(pAmt), "#EA580C")),
+                headers = listOf("Date", "Order Type", "No", "Party", "Due Date", "Total"),
+                rows = orders.map { t -> listOf(t.date, t.type, t.no.ifBlank { "-" }, t.partyName, t.dueDate.ifBlank { "-" }, r2(t.total)) },
+                totals = listOf("Total", "${orders.size}", "", "", "", r2(orders.sumOf { it.total })),
+                weights = listOf(0.95f, 1.2f, 0.7f, 1.8f, 0.95f, 1.0f),
+                numCols = setOf(5)
+            )
+        }
+
+        "order_item" -> {
+            val orders = rangedTxns.filter { it.type == "Sale Order" || it.type == "Purchase Order" || it.type == "Quotation" }
+            val map = linkedMapOf<String, Triple<Double, Double, Double>>() // Item -> (SO Qty, PO Qty, Value)
+            orders.forEach { t ->
+                safeParseLines(t.itemsJson).forEach { l ->
+                    val c = map[l.name] ?: Triple(0.0, 0.0, 0.0)
+                    when (t.type) {
+                        "Sale Order", "Quotation" -> map[l.name] = Triple(c.first + l.qty, c.second, c.third + l.total)
+                        "Purchase Order" -> map[l.name] = Triple(c.first, c.second + l.qty, c.third + l.total)
+                    }
+                }
+            }
+            base(
+                kpis = listOf(ReportKpi("Unique Items", "${map.size}", "#1565C0"), ReportKpi("SO/Quote Qty", r0(map.values.sumOf { it.first }), "#15803D"), ReportKpi("PO Qty", r0(map.values.sumOf { it.second }), "#EA580C")),
+                headers = listOf("Item Name", "SO/Quote Qty", "PO Qty", "Total Value"),
+                rows = map.entries.map { (k, v) -> listOf(k, r0(v.first), r0(v.second), r2(v.third)) },
+                totals = listOf("Total", r0(map.values.sumOf { it.first }), r0(map.values.sumOf { it.second }), r2(map.values.sumOf { it.third })),
+                weights = listOf(2.2f, 1.0f, 0.9f, 1.1f),
+                numCols = setOf(1, 2, 3)
+            )
+        }
+
+        // ---------- 9. LOAN REPORTS ----------
+        "loan_statement" -> {
+            val selLoan = filter.selectedLoanId?.let { id -> loans.find { it.id == id } }
+            val targetLoans = if (selLoan != null) listOf(selLoan) else loans
+            val totPrincipal = targetLoans.sumOf { it.principal }
+            val totBal = targetLoans.sumOf { it.balance }
+            val emiTxns = rangedTxns.filter { t ->
+                (t.type == "Loan EMI" || t.type == "Loan Receipt" || AccountingEngine.isLegacyLoanEmiExpense(t)) &&
+                    (selLoan == null || AccountingEngine.parseLoanId(t.note) == selLoan.id || t.partyName.contains(selLoan.title, true))
+            }
+            val totEmi = emiTxns.sumOf { it.total }
+            val rows = mutableListOf<List<String>>()
+            targetLoans.forEach { l ->
+                rows.add(listOf(l.date.ifBlank { "-" }, "Loan A/C", "${l.title} (${l.lender})", "%.1f%%".format(l.rate), r2(l.principal), r2(l.balance)))
+            }
+            emiTxns.forEach { t ->
+                val tag = if (t.type == "Loan Receipt") "Disbursed" else "EMI (P+I)"
+                val detail = if (t.type == "Loan EMI") {
+                    val sp = AccountingEngine.parseLoanEmiSplit(t)
+                    "${t.partyName} [P:${r0(sp.principal)} I:${r0(sp.interest)}]"
+                } else t.partyName
+                rows.add(listOf(t.date, tag, detail, t.payMode, r2(t.total), "-"))
+            }
+            base(
+                title = if (selLoan != null) "Loan Statement — ${selLoan.title}" else "Loan Statement",
+                kpis = listOf(ReportKpi("Principal", rs(totPrincipal), "#1565C0"), ReportKpi("EMI Paid", rs(totEmi), "#15803D"), ReportKpi("Balance Due", rs(totBal), "#E53935")),
+                headers = listOf("Date", "Entry", "Loan / Lender", "Rate/Mode", "Amount", "Balance"),
+                rows = rows,
+                totals = listOf("Summary", "${targetLoans.size} loans", "${emiTxns.size} EMIs", "", r2(totEmi), r2(totBal)),
+                weights = listOf(0.95f, 0.9f, 1.9f, 0.85f, 1.0f, 1.0f),
+                numCols = setOf(4, 5),
+                extraFilter = if (selLoan != null) "Loan: ${selLoan.title}" else ""
+            )
+        }
+
+        else -> base(headers = listOf("Info"), rows = listOf(listOf("Report not found")))
+    }
+}

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.salab.accounting.data.AccountingEngine
 import com.salab.accounting.data.BomEntity
 import com.salab.accounting.data.ItemEntity
 import com.salab.accounting.data.ProductionEntity
@@ -53,10 +54,12 @@ fun ManufacturingSheet(
     onBack: () -> Unit,
     onSaveBom: (BomEntity) -> Unit,
     onDeleteBom: (BomEntity) -> Unit,
-    onProduce: (prod: ProductionEntity, itemUpdates: List<ItemEntity>) -> Unit
+    onProduceBatch: (bom: BomEntity, qtyProduced: Double, mats: List<BomMaterial>, extraOverheadBatch: Double, date: String) -> Unit,
+    onDeleteProduction: (ProductionEntity) -> Unit
 ) {
     var showAddBom by remember { mutableStateOf(false) }
     var producingBom by remember { mutableStateOf<BomEntity?>(null) }
+    var deletingProd by remember { mutableStateOf<ProductionEntity?>(null) }
     var selectedSubTab by remember { mutableStateOf("boms") }
 
     Scaffold(
@@ -133,14 +136,22 @@ fun ManufacturingSheet(
                     }
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(productions) { p ->
-                            ListCard(
-                                title = "${p.fgName} (+${p.qtyProduced})",
-                                sub = "${p.date} • Unit Cost: ₹%.2f".format(p.unitCost),
-                                amount = "₹ %.2f".format(p.totalCost),
-                                tag = "Produced",
-                                amtColor = SuccessGreen
-                            )
+                        items(productions, key = { it.id }) { p ->
+                            val oh = AccountingEngine.parseProdOverhead(p)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) {
+                                    ListCard(
+                                        title = "${p.fgName} (+${p.qtyProduced})",
+                                        sub = "${p.date} • Unit: ₹%.2f${if (oh > 0.01) " • OH: ₹%.0f".format(oh) else ""}".format(p.unitCost),
+                                        amount = "₹ %.2f".format(p.totalCost),
+                                        tag = "Produced",
+                                        amtColor = SuccessGreen
+                                    )
+                                }
+                                IconButton(onClick = { deletingProd = p }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Rollback Production", tint = SaleRed)
+                                }
+                            }
                         }
                     }
                 }
@@ -162,14 +173,30 @@ fun ManufacturingSheet(
 
     producingBom?.let { bom ->
         ProduceDialog(
-            firmId = firmId,
             bom = bom,
-            items = items,
             onDismiss = { producingBom = null },
-            onConfirm = { prod, updItems ->
-                onProduce(prod, updItems)
+            onConfirmBatch = { qty, mats, exBatch, dt ->
+                onProduceBatch(bom, qty, mats, exBatch, dt)
                 producingBom = null
             }
+        )
+    }
+
+    deletingProd?.let { prod ->
+        AlertDialog(
+            onDismissRequest = { deletingProd = null },
+            title = { Text("Delete & Rollback Batch?", fontWeight = FontWeight.Bold, color = SaleRed) },
+            text = { Text("${prod.fgName} (+${prod.qtyProduced}) reverse hoga: Finished Good stock ghatega aur saare Raw Materials wapas add ho jayenge.") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
+                    onClick = {
+                        onDeleteProduction(prod)
+                        deletingProd = null
+                    }
+                ) { Text("Rollback & Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deletingProd = null }) { Text("Cancel") } }
         )
     }
 }
@@ -283,16 +310,15 @@ fun AddBomDialog(
 
 @Composable
 fun ProduceDialog(
-    firmId: Long,
     bom: BomEntity,
-    items: List<ItemEntity>,
     onDismiss: () -> Unit,
-    onConfirm: (ProductionEntity, List<ItemEntity>) -> Unit
+    onConfirmBatch: (qtyProduced: Double, mats: List<BomMaterial>, extraOverheadBatch: Double, date: String) -> Unit
 ) {
     var qtyText by remember { mutableStateOf(bom.outQty.toString()) }
     val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
     val mats = parseBomMaterials(bom.materialsJson)
     val extras = parseBomExtras(bom.extraListJson)
+    val extraBatchSum = extras.sumOf { it.amount }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -309,9 +335,10 @@ fun ProduceDialog(
                 val q = qtyText.toDoubleOrNull() ?: 0.0
                 val factor = if (bom.outQty > 0) q / bom.outQty else 0.0
                 val rmCost = mats.sumOf { (it.qty * factor) * it.rate }
-                val exCost = extras.sumOf { it.amount * factor }
+                val exCost = extraBatchSum * factor
                 val totalCost = rmCost + exCost
-                Text("Est. Batch Cost: ₹ %.2f".format(totalCost), fontWeight = FontWeight.Bold, color = BrandBlue)
+                Text("RM Cost: ₹ %.2f  •  Overhead: ₹ %.2f".format(rmCost, exCost), fontSize = 11.5.sp, color = TextMuted)
+                Text("Total Batch Cost: ₹ %.2f".format(totalCost), fontWeight = FontWeight.Bold, color = BrandBlue)
                 if (q > 0) {
                     Text("Unit Mfg Cost: ₹ %.2f".format(totalCost / q), fontSize = 12.sp, color = SuccessGreen)
                 }
@@ -322,52 +349,7 @@ fun ProduceDialog(
                 onClick = {
                     val q = qtyText.toDoubleOrNull() ?: 0.0
                     if (q > 0) {
-                        val factor = if (bom.outQty > 0) q / bom.outQty else 1.0
-                        val rmCost = mats.sumOf { (it.qty * factor) * it.rate }
-                        val exCost = extras.sumOf { it.amount * factor }
-                        val totalCost = rmCost + exCost
-                        val unitCost = totalCost / q
-
-                        val updates = mutableListOf<ItemEntity>()
-                        // Deduct Raw Materials
-                        mats.forEach { m ->
-                            val orig = items.find { it.id == m.itemId }
-                            if (orig != null) {
-                                updates.add(orig.copy(stock = orig.stock - (m.qty * factor)))
-                            }
-                        }
-                        // Add Finished Good (Size-Wise if variantName is set) & update manufacturing cost
-                        val fgOrig = items.find { it.id == bom.fgId }
-                        if (fgOrig != null) {
-                            if (bom.variantName.isNotBlank()) {
-                                val curVars = parseVariants(fgOrig.variantsJson)
-                                val updatedVars = if (curVars.any { it.name.equals(bom.variantName, ignoreCase = true) }) {
-                                    curVars.map { v ->
-                                        if (v.name.equals(bom.variantName, ignoreCase = true)) v.copy(stock = v.stock + q) else v
-                                    }
-                                } else {
-                                    curVars + SizeVariant(name = bom.variantName, stock = q, rate = fgOrig.saleRate)
-                                }
-                                updates.add(fgOrig.copy(stock = updatedVars.sumOf { it.stock }, purchRate = unitCost, variantsJson = variantsToJson(updatedVars)))
-                            } else {
-                                updates.add(fgOrig.copy(stock = fgOrig.stock + q, purchRate = unitCost))
-                            }
-                        }
-
-                        onConfirm(
-                            ProductionEntity(
-                                id = System.currentTimeMillis(),
-                                firmId = firmId,
-                                bomId = bom.id,
-                                fgId = bom.fgId,
-                                fgName = bom.fgName,
-                                qtyProduced = q,
-                                totalCost = totalCost,
-                                unitCost = unitCost,
-                                date = today
-                            ),
-                            updates
-                        )
+                        onConfirmBatch(q, mats, extraBatchSum, today)
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
