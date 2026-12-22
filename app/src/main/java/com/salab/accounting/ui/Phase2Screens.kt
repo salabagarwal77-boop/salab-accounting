@@ -19,8 +19,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import com.salab.accounting.data.FirmEntity
 import com.salab.accounting.data.ItemEntity
+import com.salab.accounting.data.NativeExportUtils
 import com.salab.accounting.data.PartyEntity
+import com.salab.accounting.data.ProductionEntity
 import com.salab.accounting.data.TxnEntity
 import com.salab.accounting.ui.theme.*
 import java.text.SimpleDateFormat
@@ -50,6 +57,7 @@ fun AddEditPartyDialog(
     var phone by remember { mutableStateOf(existing?.phone ?: "") }
     var gstin by remember { mutableStateOf(existing?.gstin ?: "") }
     var addr by remember { mutableStateOf(existing?.addr ?: "") }
+    var shipAddr by remember { mutableStateOf(existing?.shipAddr ?: "") }
     var groupName by remember { mutableStateOf(existing?.groupName ?: "General") }
     var balText by remember { mutableStateOf(existing?.bal?.toString() ?: "0") }
     var creditLimitText by remember { mutableStateOf(existing?.creditLimit?.toString() ?: "0") }
@@ -65,7 +73,8 @@ fun AddEditPartyDialog(
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Party Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = gstin, onValueChange = { gstin = it }, label = { Text("GSTIN (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text("Address") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text("Billing Address") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = shipAddr, onValueChange = { shipAddr = it }, label = { Text("Shipping Address (Optional)") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = groupName, onValueChange = { groupName = it }, label = { Text("Group (General / Wholesale / Retail)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = balText, onValueChange = { balText = it }, label = { Text("Opening Balance (+ Get / - Give)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = creditLimitText, onValueChange = { creditLimitText = it }, label = { Text("Credit Limit (₹)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -84,7 +93,7 @@ fun AddEditPartyDialog(
                                 phone = phone.trim(),
                                 gstin = gstin.trim().uppercase(),
                                 addr = addr.trim(),
-                                shipAddr = existing?.shipAddr ?: "",
+                                shipAddr = shipAddr.trim(),
                                 state = existing?.state ?: "09-Uttar Pradesh",
                                 groupName = groupName.trim().ifBlank { "General" },
                                 bal = balText.toDoubleOrNull() ?: 0.0,
@@ -104,12 +113,14 @@ fun AddEditPartyDialog(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PartyDetailsSheet(
+    firm: FirmEntity?,
     party: PartyEntity,
     partyTxns: List<TxnEntity>,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val context = LocalContext.current
     var confirmDelete by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -122,6 +133,32 @@ fun PartyDetailsSheet(
                 },
                 title = { Text(party.name, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
                 actions = {
+                    if (firm != null) {
+                        IconButton(onClick = {
+                            val msg = "Namaste ${party.name}, ${firm.name} ki taraf se payment reminder: Aapka pending balance Rs. %.2f hai. Kripya jaldi clear karein. Dhanyavaad!".format(kotlin.math.abs(party.bal))
+                            val digits = party.phone.filter { it.isDigit() }
+                            try {
+                                if (digits.length >= 10) {
+                                    val phoneWithCode = if (digits.length == 10) "91$digits" else digits
+                                    val uri = Uri.parse("https://wa.me/$phoneWithCode?text=${Uri.encode(msg)}")
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                } else {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, msg)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Send Payment Reminder"))
+                                }
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "Share error: ${e.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        }) {
+                            Icon(Icons.Default.Send, contentDescription = "WhatsApp Reminder", tint = SuccessGreen)
+                        }
+                        IconButton(onClick = { NativeExportUtils.generatePartyLedgerPdf(context, firm, party, partyTxns) }) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = "Ledger PDF", tint = BrandBlue)
+                        }
+                    }
                     IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit", tint = BrandBlue) }
                     IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SaleRed) }
                 }
@@ -203,6 +240,8 @@ fun AddEditItemDialog(
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var hsn by remember { mutableStateOf(existing?.hsn ?: "") }
     var unit by remember { mutableStateOf(existing?.unit ?: "Box") }
+    var secUnit by remember { mutableStateOf(existing?.secUnit ?: "") }
+    var convText by remember { mutableStateOf(if ((existing?.conv ?: 0.0) > 0) existing!!.conv.toString() else "") }
     var gstText by remember { mutableStateOf(existing?.gst?.toString() ?: "5") }
     var saleRateText by remember { mutableStateOf(existing?.saleRate?.toString() ?: "0") }
     var wholeRateText by remember { mutableStateOf(existing?.wholeRate?.toString() ?: "0") }
@@ -229,8 +268,12 @@ fun AddEditItemDialog(
                     OutlinedTextField(value = gstText, onValueChange = { gstText = it }, label = { Text("GST %") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Primary Unit") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = stockText, onValueChange = { stockText = it }, label = { Text("Stock") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = secUnit, onValueChange = { secUnit = it }, label = { Text("Sec Unit (e.g. Pcs)") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = convText, onValueChange = { convText = it }, label = { Text("1 Primary = ? Sec") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = saleRateText, onValueChange = { saleRateText = it }, label = { Text("Sale Rate") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -272,8 +315,8 @@ fun AddEditItemDialog(
                                 hsn = hsn.trim(),
                                 gst = gstText.toDoubleOrNull() ?: 0.0,
                                 unit = unit.trim().ifBlank { "Pcs" },
-                                secUnit = existing?.secUnit ?: "",
-                                conv = existing?.conv ?: 0.0,
+                                secUnit = secUnit.trim(),
+                                conv = convText.toDoubleOrNull() ?: 0.0,
                                 saleRate = saleRateText.toDoubleOrNull() ?: 0.0,
                                 wholeRate = wholeRateText.toDoubleOrNull() ?: 0.0,
                                 purchRate = purchRateText.toDoubleOrNull() ?: 0.0,
@@ -332,5 +375,74 @@ fun StockAdjustDialog(
             ) { Text("Update") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+
+@Composable
+fun ItemStockHistoryDialog(
+    item: ItemEntity,
+    txns: List<TxnEntity>,
+    productions: List<ProductionEntity>,
+    onDismiss: () -> Unit
+) {
+    val historyRows = remember(item.id, txns, productions) {
+        val list = mutableListOf<Triple<String, String, String>>()
+        val lineType = object : TypeToken<List<BillLine>>() {}.type
+        txns.forEach { t ->
+            val lines: List<BillLine> = try { Gson().fromJson(t.itemsJson, lineType) ?: emptyList() } catch (_: Exception) { emptyList() }
+            lines.filter { it.itemId == item.id }.forEach { l ->
+                val sign = when (t.type) {
+                    "Sale", "Delivery Challan", "Purchase Return" -> "-"
+                    "Purchase", "Sale Return" -> "+"
+                    else -> ""
+                }
+                list.add(Triple(t.date, "${t.type} #${t.no} • ${t.partyName}", "$sign${l.qty} ${l.unit}"))
+            }
+            if (t.type == "Godown Transfer" && t.note.startsWith(item.name)) {
+                list.add(Triple(t.date, "Godown: ${t.partyName}", "${t.total} ${item.unit}"))
+            }
+        }
+        productions.filter { it.fgId == item.id }.forEach { p ->
+            list.add(Triple(p.date, "Produced (BOM)", "+${p.qtyProduced} ${item.unit}"))
+        }
+        list.sortedByDescending { it.first }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Stock Ledger: ${item.name}", fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Current Stock: ${item.stock} ${item.unit}", fontWeight = FontWeight.SemiBold, color = BrandBlue)
+                if (historyRows.isEmpty()) {
+                    Text("Abhi is item ka koi movement history nahi hai.", color = TextMuted, fontSize = 12.sp)
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(historyRows) { (dt, desc, qtyStr) ->
+                            Surface(color = BgLight, shape = RoundedCornerShape(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(desc, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextDark)
+                                        Text(dt, fontSize = 10.sp, color = TextMuted)
+                                    }
+                                    Text(
+                                        qtyStr,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (qtyStr.startsWith("-")) SaleRed else SuccessGreen
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
 }

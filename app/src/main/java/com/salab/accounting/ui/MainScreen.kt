@@ -23,6 +23,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +39,16 @@ fun MainScreen(db: AppDatabase) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dao = db.dao()
+
+    var savedPin by remember { mutableStateOf(AppPrefs.getPin(context)) }
+    var isUnlocked by remember { mutableStateOf(savedPin.isBlank()) }
+    var showPinDialog by remember { mutableStateOf(false) }
+    var dismissBackupBanner by remember { mutableStateOf(false) }
+
+    if (!isUnlocked && savedPin.isNotBlank()) {
+        PinLockScreen(expectedPin = savedPin, onUnlocked = { isUnlocked = true })
+        return
+    }
 
     val firms by dao.observeFirms().collectAsState(initial = emptyList())
     var activeFirmId by remember { mutableStateOf<Long?>(null) }
@@ -72,6 +84,8 @@ fun MainScreen(db: AppDatabase) {
     var selectedTab by remember { mutableStateOf("parties") }
     var searchQuery by remember { mutableStateOf("") }
     var partyFilter by remember { mutableStateOf("all") } // all, recv, pay
+    var txnTypeFilter by remember { mutableStateOf("All") }
+    var txnDateFilter by remember { mutableStateOf("All") } // All, Today, Month
     var sortByAZ by remember { mutableStateOf(true) }
 
     var showAddFirmDialog by remember { mutableStateOf(false) }
@@ -91,6 +105,11 @@ fun MainScreen(db: AppDatabase) {
     var showBankingDesk by remember { mutableStateOf(false) }
     var showFirmSettings by remember { mutableStateOf(false) }
     var editingTxn by remember { mutableStateOf<TxnEntity?>(null) }
+    var showDeskCrud by remember { mutableStateOf(false) }
+    var matrixItem by remember { mutableStateOf<ItemEntity?>(null) }
+    var justSavedTxn by remember { mutableStateOf<TxnEntity?>(null) }
+    var editingInvoiceTxn by remember { mutableStateOf<TxnEntity?>(null) }
+    var historyItem by remember { mutableStateOf<ItemEntity?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
     val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -118,6 +137,7 @@ fun MainScreen(db: AppDatabase) {
     viewingParty?.let { p ->
         val latestParty = parties.find { it.id == p.id } ?: p
         PartyDetailsSheet(
+            firm = activeFirm,
             party = latestParty,
             partyTxns = txns.filter { it.partyId == latestParty.id },
             onBack = { viewingParty = null },
@@ -132,15 +152,21 @@ fun MainScreen(db: AppDatabase) {
         )
     }
 
-    if (invoiceSheetType != null && activeFirmId != null) {
+    if (invoiceSheetType != null && activeFirm != null) {
         val nextNo = (txns.count { it.type == invoiceSheetType } + 1).toString()
         InvoiceEntrySheet(
-            firmId = activeFirmId!!,
+            firm = activeFirm,
             type = invoiceSheetType!!,
             nextNo = nextNo,
             parties = parties,
             items = items,
-            onBack = { invoiceSheetType = null },
+            txns = txns,
+            editingTxn = editingInvoiceTxn,
+            onBack = { invoiceSheetType = null; editingInvoiceTxn = null },
+            onQuickAddParty = { newP ->
+                scope.launch(Dispatchers.IO) { dao.insertParty(newP) }
+                Toast.makeText(context, "Party Added: ${newP.name}", Toast.LENGTH_SHORT).show()
+            },
             onSave = { txn, partyUpd, itemUpds ->
                 scope.launch(Dispatchers.IO) {
                     dao.insertTxn(txn)
@@ -148,7 +174,9 @@ fun MainScreen(db: AppDatabase) {
                     if (itemUpds.isNotEmpty()) dao.insertItems(itemUpds)
                 }
                 invoiceSheetType = null
+                editingInvoiceTxn = null
                 selectedTab = "txns"
+                justSavedTxn = txn
                 Toast.makeText(context, "${txn.type} Bill #${txn.no} Saved!", Toast.LENGTH_SHORT).show()
             }
         )
@@ -182,13 +210,29 @@ fun MainScreen(db: AppDatabase) {
             boms = boms,
             banks = banks,
             productions = productions,
+            cheques = cheques,
+            loans = loans,
+            assets = assets,
+            godowns = godowns,
             onBack = { showReports = false }
         )
     }
 
     editingTxn?.let { t ->
         if (activeFirm != null) {
-            TransactionDetailEditSheet(firm = activeFirm, txn = t, dao = dao, onBack = { editingTxn = null })
+            val pShip = parties.find { it.id == t.partyId }?.shipAddr ?: ""
+            TransactionDetailEditSheet(
+                firm = activeFirm,
+                txn = t,
+                dao = dao,
+                partyShipAddr = pShip,
+                onEditFullItems = {
+                    editingInvoiceTxn = t
+                    invoiceSheetType = t.type
+                    editingTxn = null
+                },
+                onBack = { editingTxn = null }
+            )
         }
     }
     if (showRateCardEditor && activeFirm != null) {
@@ -197,6 +241,19 @@ fun MainScreen(db: AppDatabase) {
             items = items,
             onBack = { showRateCardEditor = false },
             onSaveItem = { upd -> scope.launch(Dispatchers.IO) { dao.insertItem(upd) } }
+        )
+    }
+    if (showDeskCrud && activeFirmId != null) {
+        DeskCrudManagerSheet(
+            firmId = activeFirmId!!,
+            banks = banks,
+            cheques = cheques,
+            loans = loans,
+            assets = assets,
+            godowns = godowns,
+            items = items,
+            dao = dao,
+            onBack = { showDeskCrud = false }
         )
     }
     if (showBankingDesk && activeFirmId != null) {
@@ -214,12 +271,26 @@ fun MainScreen(db: AppDatabase) {
         )
     }
 
-    if (viewingParty == null && invoiceSheetType == null && !showManufacturing && !showReports && !showRateCardEditor && !showBankingDesk && editingTxn == null) {
+    if (viewingParty == null && invoiceSheetType == null && !showManufacturing && !showReports && !showRateCardEditor && !showBankingDesk && !showDeskCrud && editingTxn == null) {
         val totGet = parties.filter { it.bal > 0 }.sumOf { it.bal }
         val totGive = parties.filter { it.bal < 0 }.sumOf { kotlin.math.abs(it.bal) }
         val curMonth = SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date())
+        val todayDateStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
         val monthSale = txns.filter { it.type == "Sale" && it.date.startsWith(curMonth) }.sumOf { it.total }
+        val todaySale = txns.filter { it.type == "Sale" && it.date == todayDateStr }.sumOf { it.total }
         val allSale = txns.filter { it.type == "Sale" }.sumOf { it.total }
+        val pendingRecvCount = parties.count { it.bal > 0 }
+        val topItemName = remember(txns) {
+            val counts = mutableMapOf<String, Double>()
+            txns.filter { it.type == "Sale" }.forEach { t ->
+                try {
+                    val tType = object : TypeToken<List<BillLine>>() {}.type
+                    val ls: List<BillLine> = Gson().fromJson(t.itemsJson, tType) ?: emptyList()
+                    ls.forEach { l -> counts[l.name] = (counts[l.name] ?: 0.0) + l.qty }
+                } catch (_: Exception) {}
+            }
+            counts.maxByOrNull { it.value }?.key?.take(14) ?: "-"
+        }
 
         ModalNavigationDrawer(
             drawerState = drawerState,
@@ -320,6 +391,18 @@ fun MainScreen(db: AppDatabase) {
                         icon = { Icon(Icons.Default.AccountBalance, null) },
                         selected = false,
                         onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) showBankingDesk = true }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("Cheques / Loans / Godowns") },
+                        icon = { Icon(Icons.Default.Warehouse, null) },
+                        selected = false,
+                        onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) showDeskCrud = true }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("App Lock (PIN)") },
+                        icon = { Icon(Icons.Default.Lock, null) },
+                        selected = false,
+                        onClick = { scope.launch { drawerState.close() }; showPinDialog = true }
                     )
                     NavigationDrawerItem(
                         label = { Text("Firm Settings") },
@@ -469,6 +552,60 @@ fun MainScreen(db: AppDatabase) {
                         )
                     }
 
+                    // Auto-Backup Reminder Banner (Phase 10)
+                    if (activeFirm != null && !dismissBackupBanner && AppPrefs.isBackupDue(context, txns.size)) {
+                        Surface(
+                            color = BrandBlueLight,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Backup pending! Save local JSON", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BrandBlue, modifier = Modifier.weight(1f))
+                                TextButton(onClick = {
+                                    NativeExportUtils.exportJsonBackup(context, listOf(activeFirm), parties, items, txns, boms, banks, productions, cheques, loans, assets, godowns)
+                                    dismissBackupBanner = true
+                                }) { Text("Backup", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                IconButton(onClick = { dismissBackupBanner = true }, modifier = Modifier.size(24.dp)) {
+                                    Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = TextMuted, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+
+                    // Sale Analytics Strip (Phase 9)
+                    if (activeFirm != null) {
+                        Surface(
+                            color = CardWhite,
+                            shape = RoundedCornerShape(12.dp),
+                            shadowElevation = 1.dp,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text("Today's Sale", fontSize = 10.sp, color = TextMuted)
+                                    Text("₹ %.0f".format(todaySale), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Pending Parties", fontSize = 10.sp, color = TextMuted)
+                                    Text("$pendingRecvCount Due", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = WarningOrange)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("Top Item", fontSize = 10.sp, color = TextMuted)
+                                    Text(topItemName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+
                     // Tabs
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -508,6 +645,24 @@ fun MainScreen(db: AppDatabase) {
                             TextButton(onClick = { sortByAZ = !sortByAZ }) {
                                 Text(if (sortByAZ) "A-Z" else "Latest", fontSize = 12.sp, color = BrandBlue)
                             }
+                        }
+                    } else if (selectedTab == "txns" && activeFirm != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf("All", "Sale", "Purchase", "Payment-In", "Expense").forEach { tf ->
+                                FilterChip(selected = txnTypeFilter == tf, onClick = { txnTypeFilter = tf }, label = { Text(if (tf == "Payment-In") "Pay-In" else tf, fontSize = 11.sp) })
+                            }
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = {
+                                txnDateFilter = when (txnDateFilter) {
+                                    "All" -> "Month"
+                                    "Month" -> "Today"
+                                    else -> "All"
+                                }
+                            }) { Text(txnDateFilter, fontSize = 11.sp, color = BrandBlue) }
                         }
                     } else {
                         Spacer(Modifier.height(8.dp))
@@ -564,22 +719,37 @@ fun MainScreen(db: AppDatabase) {
                                     val filtered = items.filter { it.name.contains(searchQuery, ignoreCase = true) }
                                     items(filtered) { it ->
                                         val varsCount = parseVariants(it.variantsJson).size
-                                        Box(modifier = Modifier.clickable { adjustingItem = it }) {
-                                            ListCard(
-                                                title = it.name,
-                                                sub = "Sale: ₹${it.saleRate} | GST: ${it.gst}%${if (varsCount > 0) " | $varsCount Sizes" else ""}",
-                                                amount = "${it.stock} ${it.unit}",
-                                                tag = if (it.stock <= it.minStock && it.minStock > 0) "Low Stock" else "Tap to Adjust",
-                                                amtColor = if (it.stock <= it.minStock && it.minStock > 0) SaleRed else SuccessGreen
-                                            )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(modifier = Modifier.weight(1f).clickable { if (varsCount > 0) matrixItem = it else adjustingItem = it }) {
+                                                ListCard(
+                                                    title = it.name,
+                                                    sub = "Sale: ₹${it.saleRate} | GST: ${it.gst}%${if (varsCount > 0) " | $varsCount Sizes" else ""}",
+                                                    amount = "${it.stock} ${it.unit}",
+                                                    tag = if (it.stock <= it.minStock && it.minStock > 0) "Low Stock" else "Tap to Adjust",
+                                                    amtColor = if (it.stock <= it.minStock && it.minStock > 0) SaleRed else SuccessGreen
+                                                )
+                                            }
+                                            IconButton(onClick = { historyItem = it }) {
+                                                Icon(Icons.Default.History, contentDescription = "Stock History", tint = BrandBlue)
+                                            }
                                         }
                                     }
                                 }
                                 else -> {
-                                    val filtered = txns.filter {
-                                        it.partyName.contains(searchQuery, ignoreCase = true) ||
-                                            it.no.contains(searchQuery, ignoreCase = true)
-                                    }
+                                    val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                                    val filtered = txns
+                                        .filter {
+                                            it.partyName.contains(searchQuery, ignoreCase = true) ||
+                                                it.no.contains(searchQuery, ignoreCase = true)
+                                        }
+                                        .filter { txnTypeFilter == "All" || it.type == txnTypeFilter }
+                                        .filter {
+                                            when (txnDateFilter) {
+                                                "Today" -> it.date == todayStr
+                                                "Month" -> it.date.startsWith(curMonth)
+                                                else -> true
+                                            }
+                                        }
                                     items(filtered) { t ->
                                         Box(modifier = Modifier.clickable { editingTxn = t }) {
                                             ListCard(
@@ -600,6 +770,16 @@ fun MainScreen(db: AppDatabase) {
         }
     }
 
+    if (showPinDialog) {
+        AppPinSettingsDialog(
+            currentPin = savedPin,
+            onDismiss = { showPinDialog = false },
+            onSaved = { newPin ->
+                savedPin = newPin
+                showPinDialog = false
+            }
+        )
+    }
     if (showFirmSettings && activeFirm != null) {
         FirmSettingsDialog(
             firm = activeFirm,
@@ -666,6 +846,24 @@ fun MainScreen(db: AppDatabase) {
         )
     }
 
+    matrixItem?.let { item ->
+        SizeStockMatrixDialog(
+            item = item,
+            onDismiss = { matrixItem = null },
+            onSave = { upd ->
+                scope.launch(Dispatchers.IO) { dao.insertItem(upd) }
+                matrixItem = null
+            }
+        )
+    }
+    historyItem?.let { item ->
+        ItemStockHistoryDialog(
+            item = item,
+            txns = txns,
+            productions = productions,
+            onDismiss = { historyItem = null }
+        )
+    }
     adjustingItem?.let { item ->
         StockAdjustDialog(
             item = item,
@@ -675,6 +873,29 @@ fun MainScreen(db: AppDatabase) {
                 adjustingItem = null
             }
         )
+    }
+
+    justSavedTxn?.let { saved ->
+        if (activeFirm != null) {
+            AlertDialog(
+                onDismissRequest = { justSavedTxn = null },
+                title = { Text("${saved.type} #${saved.no} Saved!", fontWeight = FontWeight.Bold) },
+                text = { Text("Total: ₹ %.2f | Party: ${saved.partyName}\nAbhi invoice share karna chahte hain?".format(saved.total)) },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = {
+                            NativeExportUtils.generateThermalReceiptPdf(context, activeFirm, saved)
+                            justSavedTxn = null
+                        }) { Text("80mm") }
+                        Button(onClick = {
+                            NativeExportUtils.generateInvoicePdf(context, activeFirm, saved, true)
+                            justSavedTxn = null
+                        }) { Text("A4 PDF") }
+                    }
+                },
+                dismissButton = { TextButton(onClick = { justSavedTxn = null }) { Text("Done") } }
+            )
+        }
     }
 
     if (paymentDialogType != null && activeFirmId != null) {

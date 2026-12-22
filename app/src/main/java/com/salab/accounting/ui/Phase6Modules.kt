@@ -89,6 +89,8 @@ fun TransactionDetailEditSheet(
     firm: FirmEntity,
     txn: TxnEntity,
     dao: AppDao,
+    partyShipAddr: String = "",
+    onEditFullItems: (() -> Unit)? = null,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -101,6 +103,8 @@ fun TransactionDetailEditSheet(
     var payMode by remember { mutableStateOf(txn.payMode) }
     var note by remember { mutableStateOf(txn.note) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var includeBankSign by remember { mutableStateOf(true) }
+    var pdfTemplate by remember { mutableStateOf("Classic") }
 
     suspend fun rollbackTxn(old: TxnEntity) {
         val party = if (old.partyId != 0L) dao.getPartyById(old.partyId) else null
@@ -141,7 +145,10 @@ fun TransactionDetailEditSheet(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
                 title = { Text("${txn.type} #${txn.no}", fontWeight = FontWeight.Bold) },
                 actions = {
-                    IconButton(onClick = { NativeExportUtils.generateInvoicePdf(context, firm, txn) }) {
+                    IconButton(onClick = { NativeExportUtils.generateThermalReceiptPdf(context, firm, txn) }) {
+                        Icon(Icons.Default.Receipt, contentDescription = "Thermal 80mm", tint = SuccessGreen)
+                    }
+                    IconButton(onClick = { NativeExportUtils.generateInvoicePdf(context, firm, txn, includeBankSign, partyShipAddr, pdfTemplate) }) {
                         Icon(Icons.Default.PictureAsPdf, contentDescription = "PDF", tint = BrandBlue)
                     }
                     IconButton(onClick = { confirmDelete = true }) {
@@ -170,6 +177,43 @@ fun TransactionDetailEditSheet(
                         }
                     }
                     OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note / Reference") }, modifier = Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = includeBankSign, onClick = { includeBankSign = !includeBankSign }, label = { Text(if (includeBankSign) "Bank/Sign ON" else "Clean PDF", fontSize = 11.sp) })
+                        listOf("Classic", "Tally", "Compact").forEach { tpl ->
+                            FilterChip(selected = pdfTemplate == tpl, onClick = { pdfTemplate = tpl }, label = { Text(tpl, fontSize = 10.sp) })
+                        }
+                    }
+                }
+            }
+
+            if (onEditFullItems != null && txn.type in listOf("Sale", "Purchase", "Sale Return", "Purchase Return", "Delivery Challan")) {
+                OutlinedButton(
+                    onClick = onEditFullItems,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Edit, null, tint = BrandBlue)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Edit Bill Items / Qty / Sizes", fontWeight = FontWeight.Bold, color = BrandBlue)
+                }
+            }
+
+            if (txn.type == "Delivery Challan" || txn.type == "Quotation") {
+                OutlinedButton(
+                    onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            val convertedNo = if (firm.invPrefix.isNotBlank()) "${firm.invPrefix}${txn.no}" else txn.no
+                            dao.insertTxn(txn.copy(type = "Sale", no = convertedNo, note = (txn.note + " [Converted from ${txn.type}]").trim()))
+                        }
+                        Toast.makeText(context, "Converted to Sale Invoice!", Toast.LENGTH_SHORT).show()
+                        onBack()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.SwapHoriz, null, tint = SuccessGreen)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Convert to Sale Invoice", fontWeight = FontWeight.Bold, color = SuccessGreen)
                 }
             }
 
@@ -369,6 +413,7 @@ fun BankingCashDeskSheet(
     var showAddBank by remember { mutableStateOf(false) }
     var showCashAdjust by remember { mutableStateOf(false) }
     var showTransfer by remember { mutableStateOf(false) }
+    var showBankTransfer by remember { mutableStateOf(false) }
 
     val cashBalance = txns.filter { it.payMode == "Cash" }.sumOf {
         when (it.type) {
@@ -400,7 +445,7 @@ fun BankingCashDeskSheet(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(onClick = { showCashAdjust = true }) { Text("Adjust") }
-                        Button(onClick = { showTransfer = true }) { Text("Transfer") }
+                        Button(onClick = { if (banks.isNotEmpty()) showBankTransfer = true else showTransfer = true }) { Text("Transfer") }
                     }
                 }
             }
@@ -414,7 +459,17 @@ fun BankingCashDeskSheet(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (tab) {
                     "banks" -> items(banks) { b ->
-                        ListCard(title = b.name, sub = "A/C: ${b.ac.ifBlank { "-" }} • IFSC: ${b.ifsc.ifBlank { "-" }}", amount = "₹ %.2f".format(b.opening), tag = "Opening", amtColor = BrandBlue)
+                        val bankNet = txns.filter { it.payMode == "Bank / UPI" || it.bankName.equals(b.name, ignoreCase = true) }.sumOf { t ->
+                            when {
+                                t.type == "Bank Transfer" && t.partyName.endsWith("→ ${b.name}") -> t.total
+                                t.type == "Bank Transfer" && t.partyName.startsWith("${b.name} →") -> -t.total
+                                t.bankName.equals(b.name, ignoreCase = true) && (t.type == "Sale" || t.type == "Payment-In") -> t.paidAmt
+                                t.bankName.equals(b.name, ignoreCase = true) && (t.type == "Purchase" || t.type == "Payment-Out" || t.type == "Expense") -> -t.paidAmt
+                                else -> 0.0
+                            }
+                        }
+                        val liveBal = b.opening + bankNet
+                        ListCard(title = b.name, sub = "A/C: ${b.ac.ifBlank { "-" }} • Op: ₹%.0f".format(b.opening), amount = "₹ %.2f".format(liveBal), tag = "Live Bal", amtColor = if (liveBal >= 0) SuccessGreen else SaleRed)
                     }
                     "cheques" -> items(cheques) { c ->
                         ListCard(title = "${c.partyName} (${c.type})", sub = "Chq #${c.chequeNo} • ${c.date}", amount = "₹ %.2f".format(c.amount), tag = c.status, amtColor = WarningOrange)
@@ -497,6 +552,54 @@ fun BankingCashDeskSheet(
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showCashAdjust = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showBankTransfer && banks.isNotEmpty()) {
+        var targetBank by remember { mutableStateOf(banks.first()) }
+        var isDeposit by remember { mutableStateOf(true) }
+        var amtText by remember { mutableStateOf("") }
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+        AlertDialog(
+            onDismissRequest = { showBankTransfer = false },
+            title = { Text("Cash ↔ Bank Transfer") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = isDeposit, onClick = { isDeposit = true }, label = { Text("Cash → Bank") })
+                        FilterChip(selected = !isDeposit, onClick = { isDeposit = false }, label = { Text("Bank → Cash") })
+                    }
+                    Text("Bank: ${targetBank.name}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                    OutlinedTextField(value = amtText, onValueChange = { amtText = it }, label = { Text("Amount (₹)") }, singleLine = true)
+                    if (parties.size >= 2) {
+                        TextButton(onClick = { showBankTransfer = false; showTransfer = true }) { Text("Or Party-to-Party Transfer →", fontSize = 11.sp) }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val amt = amtText.toDoubleOrNull() ?: 0.0
+                    if (amt > 0) {
+                        scope.launch(Dispatchers.IO) {
+                            dao.insertTxn(
+                                TxnEntity(
+                                    id = System.currentTimeMillis(),
+                                    firmId = firmId,
+                                    type = "Bank Transfer",
+                                    date = today,
+                                    partyName = if (isDeposit) "Cash → ${targetBank.name}" else "${targetBank.name} → Cash",
+                                    total = amt,
+                                    paidAmt = amt,
+                                    payMode = "Cash",
+                                    bankName = targetBank.name
+                                )
+                            )
+                        }
+                        showBankTransfer = false
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showBankTransfer = false }) { Text("Cancel") } }
         )
     }
 

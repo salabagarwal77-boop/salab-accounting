@@ -333,10 +333,22 @@ fun ProduceDialog(
                                 updates.add(orig.copy(stock = orig.stock - (m.qty * factor)))
                             }
                         }
-                        // Add Finished Good & update manufacturing cost
+                        // Add Finished Good (Size-Wise if variantName is set) & update manufacturing cost
                         val fgOrig = items.find { it.id == bom.fgId }
                         if (fgOrig != null) {
-                            updates.add(fgOrig.copy(stock = fgOrig.stock + q, purchRate = unitCost))
+                            if (bom.variantName.isNotBlank()) {
+                                val curVars = parseVariants(fgOrig.variantsJson)
+                                val updatedVars = if (curVars.any { it.name.equals(bom.variantName, ignoreCase = true) }) {
+                                    curVars.map { v ->
+                                        if (v.name.equals(bom.variantName, ignoreCase = true)) v.copy(stock = v.stock + q) else v
+                                    }
+                                } else {
+                                    curVars + SizeVariant(name = bom.variantName, stock = q, rate = fgOrig.saleRate)
+                                }
+                                updates.add(fgOrig.copy(stock = updatedVars.sumOf { it.stock }, purchRate = unitCost, variantsJson = variantsToJson(updatedVars)))
+                            } else {
+                                updates.add(fgOrig.copy(stock = fgOrig.stock + q, purchRate = unitCost))
+                            }
                         }
 
                         onConfirm(
