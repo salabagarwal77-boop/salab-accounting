@@ -6,6 +6,9 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.salab.accounting.ui.AppPrefs
+import com.salab.accounting.ui.FirmPrefixes
+import com.salab.accounting.ui.ItemExtraMeta
+import com.salab.accounting.ui.PartyExtraMeta
 import com.salab.accounting.ui.calcBankLiveBalance
 import com.salab.accounting.ui.calcTotalCashBalance
 import java.io.File
@@ -168,6 +171,15 @@ object JsonBackupImporter {
             if (context != null) {
                 if (logoB64.isNotBlank()) FirmMediaStore.saveImageFromBase64(context, logoB64, newFirmId, "logo")
                 if (signB64.isNotBlank()) FirmMediaStore.saveImageFromBase64(context, signB64, newFirmId, "sign")
+                if (root.has("firmPrefixes") && root.get("firmPrefixes").isJsonObject) {
+                    val fpObj = root.getAsJsonObject("firmPrefixes")
+                    if (fpObj.has(oldFirmId.toString()) && fpObj.get(oldFirmId.toString()).isJsonObject) {
+                        try {
+                            val fp = Gson().fromJson(fpObj.getAsJsonObject(oldFirmId.toString()), FirmPrefixes::class.java)
+                            if (fp != null) AppPrefs.setFirmPrefixes(context, newFirmId, fp)
+                        } catch (_: Exception) {}
+                    }
+                }
             }
         }
         dao.insertFirms(newFirms)
@@ -200,6 +212,21 @@ object JsonBackupImporter {
             )
         }
         if (parties.isNotEmpty()) dao.insertParties(parties)
+        // Restore partyMeta (Aadhaar / PAN / invoice print toggles) with remapped partyIds
+        if (context != null && root.has("partyMeta") && root.get("partyMeta").isJsonObject) {
+            val pmObj = root.getAsJsonObject("partyMeta")
+            val mg = Gson()
+            pmObj.entrySet().forEach { (oldKey, el) ->
+                val oldPid = oldKey.toLongOrNull() ?: return@forEach
+                val newPid = partyIdMap[oldPid] ?: return@forEach
+                if (el.isJsonObject) {
+                    try {
+                        val meta = mg.fromJson(el, PartyExtraMeta::class.java)
+                        if (meta != null) AppPrefs.setPartyMeta(context, newPid, meta)
+                    } catch (_: Exception) {}
+                }
+            }
+        }
 
         // 3. Items (remap id + firmId)
         val itemIdMap = mutableMapOf<Long, Long>()
@@ -232,6 +259,21 @@ object JsonBackupImporter {
             )
         }
         if (items.isNotEmpty()) dao.insertItems(items)
+        // Restore itemMeta (Description / Batch tracking / Tax inclusive flags) with remapped itemIds
+        if (context != null && root.has("itemMeta") && root.get("itemMeta").isJsonObject) {
+            val imObj = root.getAsJsonObject("itemMeta")
+            val mg = Gson()
+            imObj.entrySet().forEach { (oldKey, el) ->
+                val oldIid = oldKey.toLongOrNull() ?: return@forEach
+                val newIid = itemIdMap[oldIid] ?: return@forEach
+                if (el.isJsonObject) {
+                    try {
+                        val meta = mg.fromJson(el, ItemExtraMeta::class.java)
+                        if (meta != null) AppPrefs.setItemMeta(context, newIid, meta)
+                    } catch (_: Exception) {}
+                }
+            }
+        }
 
         // Helper to remap JSON array of objects containing "itemId"
         val gson = Gson()
@@ -600,6 +642,8 @@ object JsonBackupImporter {
 
     suspend fun deleteFirmCompletely(firm: FirmEntity, dao: AppDao, context: Context) {
         val fid = firm.id
+        dao.getPartiesForFirm(fid).forEach { AppPrefs.clearPartyMeta(context, it.id) }
+        dao.getItemsForFirm(fid).forEach { AppPrefs.clearItemMeta(context, it.id) }
         dao.deletePartiesByFirm(fid)
         dao.deleteItemsByFirm(fid)
         dao.deleteTxnsByFirm(fid)
