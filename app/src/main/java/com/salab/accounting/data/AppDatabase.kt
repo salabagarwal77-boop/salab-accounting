@@ -13,9 +13,13 @@ import androidx.room.RoomDatabase
         TxnEntity::class,
         BomEntity::class,
         BankEntity::class,
-        ProductionEntity::class
+        ProductionEntity::class,
+        ChequeEntity::class,
+        LoanEntity::class,
+        AssetEntity::class,
+        GodownEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

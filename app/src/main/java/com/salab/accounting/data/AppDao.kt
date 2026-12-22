@@ -85,4 +85,35 @@ interface AppDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProductions(prods: List<ProductionEntity>)
+
+    // Cheques
+    @Query("SELECT * FROM cheques WHERE firmId = :firmId ORDER BY id DESC")
+    fun observeCheques(firmId: Long): Flow<List<ChequeEntity>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertCheque(c: ChequeEntity)
+    @Delete suspend fun deleteCheque(c: ChequeEntity)
+
+    // Loans
+    @Query("SELECT * FROM loans WHERE firmId = :firmId ORDER BY id DESC")
+    fun observeLoans(firmId: Long): Flow<List<LoanEntity>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertLoan(l: LoanEntity)
+    @Delete suspend fun deleteLoan(l: LoanEntity)
+
+    // Assets
+    @Query("SELECT * FROM assets WHERE firmId = :firmId ORDER BY id DESC")
+    fun observeAssets(firmId: Long): Flow<List<AssetEntity>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertAsset(a: AssetEntity)
+    @Delete suspend fun deleteAsset(a: AssetEntity)
+
+    // Godowns
+    @Query("SELECT * FROM godowns WHERE firmId = :firmId ORDER BY name ASC")
+    fun observeGodowns(firmId: Long): Flow<List<GodownEntity>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertGodown(g: GodownEntity)
+    @Delete suspend fun deleteGodown(g: GodownEntity)
+
+    // Firm delete/update helpers
+    @Delete suspend fun deleteBank(b: BankEntity)
+    @Query("SELECT * FROM parties WHERE id = :partyId LIMIT 1")
+    suspend fun getPartyById(partyId: Long): PartyEntity?
+    @Query("SELECT * FROM items WHERE id = :itemId LIMIT 1")
+    suspend fun getItemById(itemId: Long): ItemEntity?
 }

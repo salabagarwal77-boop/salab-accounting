@@ -109,3 +109,46 @@ data class ProductionEntity(
     val date: String,
     val note: String = ""
 )
+
+@Entity(tableName = "cheques")
+data class ChequeEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val partyName: String,
+    val bankName: String = "",
+    val chequeNo: String = "",
+    val amount: Double = 0.0,
+    val date: String = "",
+    val type: String = "Received",
+    val status: String = "Pending"
+)
+
+@Entity(tableName = "loans")
+data class LoanEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val title: String,
+    val lender: String = "",
+    val principal: Double = 0.0,
+    val balance: Double = 0.0,
+    val rate: Double = 0.0,
+    val date: String = ""
+)
+
+@Entity(tableName = "assets")
+data class AssetEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val name: String,
+    val category: String = "Equipment",
+    val value: Double = 0.0,
+    val date: String = ""
+)
+
+@Entity(tableName = "godowns")
+data class GodownEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val name: String,
+    val location: String = ""
+)
