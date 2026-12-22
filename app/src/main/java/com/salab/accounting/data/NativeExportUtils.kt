@@ -369,9 +369,7 @@ object NativeExportUtils {
 
     fun generateRateCardPdf(context: Context, firm: FirmEntity, items: List<ItemEntity>, isWholesale: Boolean) {
         val pdf = PdfDocument()
-        val accentHex = when (template) { "Tally" -> "#1E293B"; "Compact" -> "#0F766E"; else -> "#1565C0" }
-        val headerBgHex = when (template) { "Tally" -> "#E2E8F0"; "Compact" -> "#CCFBF1"; else -> "#E3F2FD" }
-        val titlePaint = Paint().apply { color = Color.parseColor(accentHex); textSize = if (template == "Compact") 15f else 18f; isFakeBoldText = true }
+        val titlePaint = Paint().apply { color = Color.parseColor("#1565C0"); textSize = 18f; isFakeBoldText = true }
         val boldPaint = Paint().apply { color = Color.BLACK; textSize = 12f; isFakeBoldText = true }
         val textPaint = Paint().apply { color = Color.DKGRAY; textSize = 11f }
 
@@ -417,9 +415,7 @@ object NativeExportUtils {
 
     fun generatePartyLedgerPdf(context: Context, firm: FirmEntity, party: PartyEntity, txns: List<TxnEntity>) {
         val pdf = PdfDocument()
-        val accentHex = when (template) { "Tally" -> "#1E293B"; "Compact" -> "#0F766E"; else -> "#1565C0" }
-        val headerBgHex = when (template) { "Tally" -> "#E2E8F0"; "Compact" -> "#CCFBF1"; else -> "#E3F2FD" }
-        val titlePaint = Paint().apply { color = Color.parseColor(accentHex); textSize = if (template == "Compact") 15f else 18f; isFakeBoldText = true }
+        val titlePaint = Paint().apply { color = Color.parseColor("#1565C0"); textSize = 18f; isFakeBoldText = true }
         val boldPaint = Paint().apply { color = Color.BLACK; textSize = 12f; isFakeBoldText = true }
         val textPaint = Paint().apply { color = Color.DKGRAY; textSize = 11f }
         val linePaint = Paint().apply { color = Color.LTGRAY; strokeWidth = 1f }
