@@ -60,6 +60,14 @@ fun MainScreen(db: AppDatabase) {
         .collectAsState(initial = emptyList())
     val banks by (activeFirmId?.let { dao.observeBanks(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
         .collectAsState(initial = emptyList())
+    val cheques by (activeFirmId?.let { dao.observeCheques(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsState(initial = emptyList())
+    val loans by (activeFirmId?.let { dao.observeLoans(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsState(initial = emptyList())
+    val assets by (activeFirmId?.let { dao.observeAssets(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsState(initial = emptyList())
+    val godowns by (activeFirmId?.let { dao.observeGodowns(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsState(initial = emptyList())
 
     var selectedTab by remember { mutableStateOf("parties") }
     var searchQuery by remember { mutableStateOf("") }
@@ -79,6 +87,10 @@ fun MainScreen(db: AppDatabase) {
     var invoiceSheetType by remember { mutableStateOf<String?>(null) }
     var showManufacturing by remember { mutableStateOf(false) }
     var showReports by remember { mutableStateOf(false) }
+    var showRateCardEditor by remember { mutableStateOf(false) }
+    var showBankingDesk by remember { mutableStateOf(false) }
+    var showFirmSettings by remember { mutableStateOf(false) }
+    var editingTxn by remember { mutableStateOf<TxnEntity?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
     val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -174,7 +186,35 @@ fun MainScreen(db: AppDatabase) {
         )
     }
 
-    if (viewingParty == null && invoiceSheetType == null && !showManufacturing && !showReports) {
+    editingTxn?.let { t ->
+        if (activeFirm != null) {
+            TransactionDetailEditSheet(firm = activeFirm, txn = t, dao = dao, onBack = { editingTxn = null })
+        }
+    }
+    if (showRateCardEditor && activeFirm != null) {
+        RateCardEditorSheet(
+            firm = activeFirm,
+            items = items,
+            onBack = { showRateCardEditor = false },
+            onSaveItem = { upd -> scope.launch(Dispatchers.IO) { dao.insertItem(upd) } }
+        )
+    }
+    if (showBankingDesk && activeFirmId != null) {
+        BankingCashDeskSheet(
+            firmId = activeFirmId!!,
+            banks = banks,
+            txns = txns,
+            parties = parties,
+            cheques = cheques,
+            loans = loans,
+            assets = assets,
+            godowns = godowns,
+            dao = dao,
+            onBack = { showBankingDesk = false }
+        )
+    }
+
+    if (viewingParty == null && invoiceSheetType == null && !showManufacturing && !showReports && !showRateCardEditor && !showBankingDesk && editingTxn == null) {
         val totGet = parties.filter { it.bal > 0 }.sumOf { it.bal }
         val totGive = parties.filter { it.bal < 0 }.sumOf { kotlin.math.abs(it.bal) }
         val curMonth = SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date())
@@ -250,6 +290,42 @@ fun MainScreen(db: AppDatabase) {
                             scope.launch { drawerState.close() }
                             if (activeFirmId != null) showManufacturing = true
                         }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("Sale Return") },
+                        icon = { Icon(Icons.Default.AssignmentReturn, null) },
+                        selected = false,
+                        onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) invoiceSheetType = "Sale Return" }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("Purchase Return") },
+                        icon = { Icon(Icons.Default.Undo, null) },
+                        selected = false,
+                        onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) invoiceSheetType = "Purchase Return" }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("Quotation / Challan") },
+                        icon = { Icon(Icons.Default.Description, null) },
+                        selected = false,
+                        onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) invoiceSheetType = "Delivery Challan" }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("Rate Card Editor") },
+                        icon = { Icon(Icons.Default.PriceChange, null) },
+                        selected = false,
+                        onClick = { scope.launch { drawerState.close() }; if (activeFirm != null) showRateCardEditor = true }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("Bank, Cash & Desk") },
+                        icon = { Icon(Icons.Default.AccountBalance, null) },
+                        selected = false,
+                        onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) showBankingDesk = true }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("Firm Settings") },
+                        icon = { Icon(Icons.Default.Settings, null) },
+                        selected = false,
+                        onClick = { scope.launch { drawerState.close() }; if (activeFirm != null) showFirmSettings = true }
                     )
                     NavigationDrawerItem(
                         label = { Text("Reports, PDF & Backup") },
@@ -505,16 +581,12 @@ fun MainScreen(db: AppDatabase) {
                                             it.no.contains(searchQuery, ignoreCase = true)
                                     }
                                     items(filtered) { t ->
-                                        Box(modifier = Modifier.clickable {
-                                            if (activeFirm != null) {
-                                                NativeExportUtils.generateInvoicePdf(context, activeFirm, t)
-                                            }
-                                        }) {
+                                        Box(modifier = Modifier.clickable { editingTxn = t }) {
                                             ListCard(
                                                 title = t.partyName.ifBlank { t.type },
                                                 sub = "${t.type} ${if (t.no.isNotBlank()) "#${t.no}" else ""} • ${t.date}",
                                                 amount = "₹ %.2f".format(t.total),
-                                                tag = "Tap for PDF",
+                                                tag = "Edit / PDF",
                                                 amtColor = BrandBlue
                                             )
                                         }
@@ -528,6 +600,16 @@ fun MainScreen(db: AppDatabase) {
         }
     }
 
+    if (showFirmSettings && activeFirm != null) {
+        FirmSettingsDialog(
+            firm = activeFirm,
+            onDismiss = { showFirmSettings = false },
+            onSave = { upd ->
+                scope.launch(Dispatchers.IO) { dao.insertFirm(upd) }
+                showFirmSettings = false
+            }
+        )
+    }
     if (showAddFirmDialog) {
         var name by remember { mutableStateOf("") }
         var gstin by remember { mutableStateOf("") }
