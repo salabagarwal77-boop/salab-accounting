@@ -75,7 +75,8 @@ object JsonBackupImporter {
                     purchRate = o.optDouble("purchRate", 0.0),
                     stock = o.optDouble("stock", 0.0),
                     minStock = o.optDouble("minStock", 0.0),
-                    variantsJson = o.get("variants")?.toString() ?: "[]"
+                    variantsJson = o.get("variants")?.toString() ?: o.optString("variantsJson", "[]"),
+                    godownStocksJson = o.optString("godownStocksJson", "{}")
                 )
             )
         }
@@ -98,7 +99,13 @@ object JsonBackupImporter {
                     balDue = o.optDouble("balDue", 0.0),
                     payMode = o.optString("payMode", "Cash"),
                     note = o.optString("note"),
-                    itemsJson = o.get("items")?.toString() ?: "[]"
+                    itemsJson = o.get("items")?.toString() ?: o.optString("itemsJson", "[]"),
+                    dueDate = o.optString("dueDate"),
+                    transport = o.optString("transport"),
+                    extraCharge = o.optDouble("extraCharge", 0.0),
+                    roundOff = o.optDouble("roundOff", 0.0),
+                    isInterState = if (o.has("isInterState") && !o.get("isInterState").isJsonNull) try { o.get("isInterState").asBoolean } catch (_: Exception) { false } else false,
+                    bankName = o.optString("bankName")
                 )
             )
         }
@@ -121,6 +128,89 @@ object JsonBackupImporter {
             )
         }
         if (boms.isNotEmpty()) dao.insertBoms(boms)
+
+        val banks = mutableListOf<BankEntity>()
+        root.getAsJsonArray("banks")?.forEach { el ->
+            val o = el.asJsonObject
+            banks.add(
+                BankEntity(
+                    id = o.optLong("id", System.currentTimeMillis()),
+                    firmId = o.optLong("firmId", firms.firstOrNull()?.id ?: 0L),
+                    name = o.optString("name", "Bank"),
+                    ac = o.optString("ac"),
+                    ifsc = o.optString("ifsc"),
+                    opening = o.optDouble("opening", 0.0)
+                )
+            )
+        }
+        if (banks.isNotEmpty()) dao.insertBanks(banks)
+
+        val cheques = mutableListOf<ChequeEntity>()
+        root.getAsJsonArray("cheques")?.forEach { el ->
+            val o = el.asJsonObject
+            cheques.add(
+                ChequeEntity(
+                    id = o.optLong("id", System.currentTimeMillis()),
+                    firmId = o.optLong("firmId", firms.firstOrNull()?.id ?: 0L),
+                    partyName = o.optString("partyName"),
+                    bankName = o.optString("bankName"),
+                    chequeNo = o.optString("chequeNo"),
+                    amount = o.optDouble("amount", 0.0),
+                    date = o.optString("date"),
+                    type = o.optString("type", "Received"),
+                    status = o.optString("status", "Pending")
+                )
+            )
+        }
+        cheques.forEach { dao.insertCheque(it) }
+
+        val loans = mutableListOf<LoanEntity>()
+        root.getAsJsonArray("loans")?.forEach { el ->
+            val o = el.asJsonObject
+            loans.add(
+                LoanEntity(
+                    id = o.optLong("id", System.currentTimeMillis()),
+                    firmId = o.optLong("firmId", firms.firstOrNull()?.id ?: 0L),
+                    title = o.optString("title"),
+                    lender = o.optString("lender"),
+                    principal = o.optDouble("principal", 0.0),
+                    balance = o.optDouble("balance", 0.0),
+                    rate = o.optDouble("rate", 0.0),
+                    date = o.optString("date")
+                )
+            )
+        }
+        loans.forEach { dao.insertLoan(it) }
+
+        val assets = mutableListOf<AssetEntity>()
+        root.getAsJsonArray("assets")?.forEach { el ->
+            val o = el.asJsonObject
+            assets.add(
+                AssetEntity(
+                    id = o.optLong("id", System.currentTimeMillis()),
+                    firmId = o.optLong("firmId", firms.firstOrNull()?.id ?: 0L),
+                    name = o.optString("name"),
+                    category = o.optString("category", "Equipment"),
+                    value = o.optDouble("value", 0.0),
+                    date = o.optString("date")
+                )
+            )
+        }
+        assets.forEach { dao.insertAsset(it) }
+
+        val godowns = mutableListOf<GodownEntity>()
+        root.getAsJsonArray("godowns")?.forEach { el ->
+            val o = el.asJsonObject
+            godowns.add(
+                GodownEntity(
+                    id = o.optLong("id", System.currentTimeMillis()),
+                    firmId = o.optLong("firmId", firms.firstOrNull()?.id ?: 0L),
+                    name = o.optString("name"),
+                    location = o.optString("location")
+                )
+            )
+        }
+        godowns.forEach { dao.insertGodown(it) }
 
         return ImportSummary(firms.size, parties.size, items.size, txns.size, boms.size, firms.firstOrNull()?.id)
     }

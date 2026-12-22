@@ -54,7 +54,8 @@ data class ItemEntity(
     val purchRate: Double = 0.0,
     val stock: Double = 0.0,
     val minStock: Double = 0.0,
-    val variantsJson: String = "[]"
+    val variantsJson: String = "[]",
+    val godownStocksJson: String = "{}"
 )
 
 @Entity(tableName = "transactions")
@@ -71,7 +72,13 @@ data class TxnEntity(
     val balDue: Double = 0.0,
     val payMode: String = "Cash",
     val note: String = "",
-    val itemsJson: String = "[]"
+    val itemsJson: String = "[]",
+    val dueDate: String = "",
+    val transport: String = "",
+    val extraCharge: Double = 0.0,
+    val roundOff: Double = 0.0,
+    val isInterState: Boolean = false,
+    val bankName: String = ""
 )
 
 @Entity(tableName = "boms")
