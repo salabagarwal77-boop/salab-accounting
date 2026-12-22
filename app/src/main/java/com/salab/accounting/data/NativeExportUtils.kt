@@ -58,18 +58,18 @@ object NativeExportUtils {
         shareFile(context, file, "application/json", "Save / Share JSON Backup")
     }
 
-    fun exportCsvReport(context: Context, fileName: String, header: List<String>, rows: List<List<String>>) {
+        fun exportCsvReport(context: Context, fileName: String, header: List<String>, rows: List<List<String>>) {
         val sb = StringBuilder()
-        sb.appendLine(header.joinToString(",") { ""${it.replace(""", """")}"" })
+        sb.appendLine(header.joinToString(",") { "\"${it.replace("\"", "\"\"")}\"" })
         rows.forEach { r ->
-            sb.appendLine(r.joinToString(",") { ""${it.replace(""", """")}"" })
+            sb.appendLine(r.joinToString(",") { "\"${it.replace("\"", "\"\"")}\"" })
         }
         val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val file = File(context.cacheDir, safeName)
         file.writeText(sb.toString(), Charsets.UTF_8)
         shareFile(context, file, "text/csv", "Save / Share CSV")
-    }
-
+        }
+        
     fun generateInvoicePdf(context: Context, firm: FirmEntity, txn: TxnEntity) {
         val pdf = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create() // Standard A4 in points
