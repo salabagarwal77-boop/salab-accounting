@@ -181,7 +181,7 @@ fun PartyDetailsSheet(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete Party?") },
-            text = { Text(""${party.name}" ko delete karna chahte hain?") },
+            text = { Text("\"${party.name}\" ko delete karna chahte hain?") },
             confirmButton = {
                 Button(
                     onClick = { confirmDelete = false; onDelete() },
