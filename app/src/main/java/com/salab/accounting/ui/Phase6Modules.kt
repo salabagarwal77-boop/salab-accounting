@@ -2,6 +2,7 @@ package com.salab.accounting.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
@@ -143,7 +145,7 @@ fun TransactionDetailEditSheet(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-                title = { Text("${txn.type} #${txn.no}", fontWeight = FontWeight.Bold) },
+                title = { Text("${txn.type} #${txn.no}", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
                     IconButton(onClick = { NativeExportUtils.generateThermalReceiptPdf(context, firm, txn) }) {
                         Icon(Icons.Default.Receipt, contentDescription = "Thermal 80mm", tint = SuccessGreen)
@@ -171,13 +173,13 @@ fun TransactionDetailEditSheet(
                         OutlinedTextField(value = totalText, onValueChange = { totalText = it }, label = { Text("Total (₹)") }, singleLine = true, modifier = Modifier.weight(1f))
                         OutlinedTextField(value = paidText, onValueChange = { paidText = it }, label = { Text("Paid (₹)") }, singleLine = true, modifier = Modifier.weight(1f))
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("Cash", "Bank / UPI", "Cheque").forEach { m ->
                             FilterChip(selected = payMode == m, onClick = { payMode = m }, label = { Text(m, fontSize = 11.sp) })
                         }
                     }
                     OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note / Reference") }, modifier = Modifier.fillMaxWidth())
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(selected = includeBankSign, onClick = { includeBankSign = !includeBankSign }, label = { Text(if (includeBankSign) "Bank/Sign ON" else "Clean PDF", fontSize = 11.sp) })
                         listOf("Classic", "Tally", "Compact").forEach { tpl ->
                             FilterChip(selected = pdfTemplate == tpl, onClick = { pdfTemplate = tpl }, label = { Text(tpl, fontSize = 10.sp) })
@@ -310,7 +312,7 @@ fun RateCardEditorSheet(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-                title = { Text("Rate Card Editor", fontWeight = FontWeight.Bold) },
+                title = { Text("Rate Card Editor", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
                     IconButton(onClick = { NativeExportUtils.generateRateCardPdf(context, firm, filtered, wholesaleMode) }) {
                         Icon(Icons.Default.PictureAsPdf, contentDescription = "PDF", tint = BrandBlue)
@@ -320,7 +322,7 @@ fun RateCardEditorSheet(
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(selected = wholesaleMode, onClick = { wholesaleMode = true }, label = { Text("Wholesale PDF") })
                 FilterChip(selected = !wholesaleMode, onClick = { wholesaleMode = false }, label = { Text("Retail PDF") })
                 Spacer(Modifier.weight(1f))
@@ -342,8 +344,8 @@ fun RateCardEditorSheet(
                         modifier = Modifier.fillMaxWidth().clickable { editingItem = it }
                     ) {
                         Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(it.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(it.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("Unit: ${it.unit} • GST: ${it.gst}% • HSN: ${it.hsn.ifBlank { "-" }}", fontSize = 11.sp, color = TextMuted)
                             }
                             Column(horizontalAlignment = Alignment.End) {
@@ -429,7 +431,7 @@ fun BankingCashDeskSheet(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-                title = { Text("Bank, Cash & Desk", fontWeight = FontWeight.Bold) },
+                title = { Text("Bank, Cash & Desk", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
                     TextButton(onClick = { showAddBank = true }) { Text("+ Bank", color = BrandBlue, fontWeight = FontWeight.Bold) }
                 }
@@ -439,9 +441,9 @@ fun BankingCashDeskSheet(
         Column(modifier = Modifier.padding(padding).fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp) {
                 Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text("Cash in Hand (Est.)", fontSize = 12.sp, color = TextMuted)
-                        Text("₹ %.2f".format(cashBalance), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = SuccessGreen)
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Cash in Hand (Est.)", fontSize = 12.sp, color = TextMuted, maxLines = 1)
+                        Text("₹ %.2f".format(cashBalance), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = SuccessGreen, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(onClick = { showCashAdjust = true }) { Text("Adjust") }
@@ -450,7 +452,7 @@ fun BankingCashDeskSheet(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("banks" to "Banks", "cheques" to "Cheques", "loans" to "Loans", "godowns" to "Godowns").forEach { (k, lbl) ->
                     FilterChip(selected = tab == k, onClick = { tab = k }, label = { Text(lbl, fontSize = 11.sp) })
                 }
@@ -493,7 +495,7 @@ fun BankingCashDeskSheet(
             onDismissRequest = { showAddBank = false },
             title = { Text("Add Bank Account") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = bName, onValueChange = { bName = it }, label = { Text("Bank Name *") })
                     OutlinedTextField(value = ac, onValueChange = { ac = it }, label = { Text("Account No") })
                     OutlinedTextField(value = opening, onValueChange = { opening = it }, label = { Text("Opening Balance") })
@@ -521,8 +523,8 @@ fun BankingCashDeskSheet(
             onDismissRequest = { showCashAdjust = false },
             title = { Text("Adjust Cash Balance") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = isAdd, onClick = { isAdd = true }, label = { Text("+ Add Cash") })
                         FilterChip(selected = !isAdd, onClick = { isAdd = false }, label = { Text("- Reduce") })
                     }
@@ -564,8 +566,8 @@ fun BankingCashDeskSheet(
             onDismissRequest = { showBankTransfer = false },
             title = { Text("Cash ↔ Bank Transfer") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(selected = isDeposit, onClick = { isDeposit = true }, label = { Text("Cash → Bank") })
                         FilterChip(selected = !isDeposit, onClick = { isDeposit = false }, label = { Text("Bank → Cash") })
                     }

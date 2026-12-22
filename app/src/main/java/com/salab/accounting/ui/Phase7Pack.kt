@@ -1,6 +1,9 @@
 package com.salab.accounting.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -12,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
@@ -55,7 +59,7 @@ fun SizeStockMatrixDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("${v.name}: ${v.stock}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text("${v.name}: ${v.stock}", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 6.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     SmallFloatingActionButton(onClick = {
                                         varStocks[idx] = v.copy(stock = (v.stock - 1.0).coerceAtLeast(0.0))
@@ -128,7 +132,7 @@ fun DeskCrudManagerSheet(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-                title = { Text("Cheques, Loans, Assets & Godowns", fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+                title = { Text("Cheques, Loans & Godowns", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
                     if (section == "godowns" && godowns.size >= 2 && items.isNotEmpty()) {
                         TextButton(onClick = { showGodownTransfer = true }) {
@@ -143,7 +147,7 @@ fun DeskCrudManagerSheet(
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("cheques" to "Cheques", "loans" to "Loans", "assets" to "Assets", "godowns" to "Godowns").forEach { (k, lbl) ->
                     FilterChip(selected = section == k, onClick = { section = k }, label = { Text(lbl, fontSize = 11.sp) })
                 }
@@ -233,7 +237,7 @@ fun DeskCrudManagerSheet(
             onDismissRequest = { showDialog = false },
             title = { Text("Add ${section.replaceFirstChar { it.uppercase() }}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     when (section) {
                         "cheques" -> {
                             OutlinedTextField(value = f1, onValueChange = { f1 = it }, label = { Text("Party Name *") })
@@ -297,7 +301,7 @@ fun DeskCrudManagerSheet(
             onDismissRequest = { showGodownTransfer = false },
             title = { Text("Godown Stock Transfer", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ExposedDropdownMenuBox(expanded = itemExp, onExpandedChange = { itemExp = !itemExp }) {
                         OutlinedTextField(
                             value = "${selItem.name} (Stk: ${selItem.stock})",

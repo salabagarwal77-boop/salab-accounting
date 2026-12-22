@@ -1,6 +1,7 @@
 package com.salab.accounting.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -15,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
@@ -65,7 +67,7 @@ fun PaymentEntryDialog(
         onDismissRequest = onDismiss,
         title = { Text(type, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (type != "Expense") {
                     ExposedDropdownMenuBox(
                         expanded = partyExpanded,
@@ -102,7 +104,7 @@ fun PaymentEntryDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Cash", "Bank / UPI", "Cheque").forEach { m ->
                         FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m, fontSize = 11.sp) })
                     }
@@ -220,7 +222,7 @@ fun InvoiceEntrySheet(
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
                 },
-                title = { Text("$type Invoice", fontWeight = FontWeight.Bold) },
+                title = { Text("$type Invoice", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
                     TextButton(onClick = { showMetaFields = !showMetaFields }) {
                         Text(if (showMetaFields) "Hide Extra" else "Date/LR+", fontSize = 12.sp, color = BrandBlue)
@@ -235,10 +237,10 @@ fun InvoiceEntrySheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text("Total: ₹ %.2f".format(roundedTotal), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = TextDark)
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Total: ₹ %.2f".format(roundedTotal), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val gstLabel = if (isInterState) "IGST: ₹%.2f".format(taxTotal) else "C+S GST: ₹%.2f".format(taxTotal)
-                        Text("$gstLabel | Due: ₹%.2f".format(balDue), fontSize = 11.sp, color = TextMuted)
+                        Text("$gstLabel | Due: ₹%.2f".format(balDue), fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = {
@@ -309,90 +311,131 @@ fun InvoiceEntrySheet(
             }
         }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize().padding(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = invNo, onValueChange = { invNo = it }, label = { Text("Bill No") }, singleLine = true, modifier = Modifier.weight(1f))
-                FilterChip(
-                    selected = isGstIncl,
-                    onClick = { isGstIncl = !isGstIncl },
-                    label = { Text(if (isGstIncl) "GST Incl" else "GST Excl", fontSize = 11.sp) }
+        val creditExceeded = selectedParty != null && selectedParty!!.creditLimit > 0 && type == "Sale" && (selectedParty!!.bal + balDue) > selectedParty!!.creditLimit
+        LazyColumn(
+            modifier = Modifier.padding(padding).fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item {
+                OutlinedTextField(
+                    value = invNo,
+                    onValueChange = { invNo = it },
+                    label = { Text("Bill No") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
-                if (type.startsWith("Sale") || type == "Delivery Challan") {
+            }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     FilterChip(
-                        selected = isWholesaleRate,
-                        onClick = { isWholesaleRate = !isWholesaleRate },
-                        label = { Text(if (isWholesaleRate) "Wholesale" else "Retail", fontSize = 11.sp) }
+                        selected = isGstIncl,
+                        onClick = { isGstIncl = !isGstIncl },
+                        label = { Text(if (isGstIncl) "GST Incl" else "GST Excl", fontSize = 11.sp) }
+                    )
+                    if (type.startsWith("Sale") || type == "Delivery Challan") {
+                        FilterChip(
+                            selected = isWholesaleRate,
+                            onClick = { isWholesaleRate = !isWholesaleRate },
+                            label = { Text(if (isWholesaleRate) "Wholesale" else "Retail", fontSize = 11.sp) }
+                        )
+                    }
+                    FilterChip(
+                        selected = autoRoundOff,
+                        onClick = { autoRoundOff = !autoRoundOff },
+                        label = { Text(if (autoRoundOff) "Round-Off ON" else "Exact", fontSize = 11.sp) }
                     )
                 }
             }
 
             if (showMetaFields) {
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = billDate, onValueChange = { billDate = it }, label = { Text("Bill Date") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = dueDate, onValueChange = { dueDate = it }, label = { Text("Due Date") }, singleLine = true, modifier = Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = transport, onValueChange = { transport = it }, label = { Text("Transport / LR / E-Way") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note") }, singleLine = true, modifier = Modifier.weight(1f))
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                ExposedDropdownMenuBox(
-                    expanded = partyExpanded,
-                    onExpandedChange = { partyExpanded = !partyExpanded },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    OutlinedTextField(
-                        value = selectedParty?.name ?: "Select Party",
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Party / Customer * (${if (isInterState) "IGST" else "CGST+SGST"})") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = partyExpanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(expanded = partyExpanded, onDismissRequest = { partyExpanded = false }) {
-                        parties.forEach { p ->
-                            DropdownMenuItem(text = { Text("${p.name} (${p.state.take(2)})") }, onClick = { selectedParty = p; partyExpanded = false })
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = billDate, onValueChange = { billDate = it }, label = { Text("Bill Date") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = dueDate, onValueChange = { dueDate = it }, label = { Text("Due Date") }, singleLine = true, modifier = Modifier.weight(1f))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = transport, onValueChange = { transport = it }, label = { Text("Transport / LR") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note") }, singleLine = true, modifier = Modifier.weight(1f))
                         }
                     }
                 }
-                IconButton(onClick = { showQuickPartyDialog = true }) {
-                    Icon(Icons.Default.PersonAdd, contentDescription = "Quick Add Party", tint = BrandBlue)
+            }
+
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ExposedDropdownMenuBox(
+                        expanded = partyExpanded,
+                        onExpandedChange = { partyExpanded = !partyExpanded },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        OutlinedTextField(
+                            value = selectedParty?.name ?: "Select Party",
+                            onValueChange = {},
+                            readOnly = true,
+                            singleLine = true,
+                            label = { Text("Party * (${if (isInterState) "IGST" else "CGST+SGST"})", maxLines = 1) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = partyExpanded) },
+                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = partyExpanded, onDismissRequest = { partyExpanded = false }) {
+                            parties.forEach { p ->
+                                DropdownMenuItem(text = { Text("${p.name} (${p.state.take(2)})", maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = { selectedParty = p; partyExpanded = false })
+                            }
+                        }
+                    }
+                    IconButton(onClick = { showQuickPartyDialog = true }) {
+                        Icon(Icons.Default.PersonAdd, contentDescription = "Quick Add Party", tint = BrandBlue)
+                    }
                 }
             }
 
-            val creditExceeded = selectedParty != null && selectedParty!!.creditLimit > 0 && type == "Sale" && (selectedParty!!.bal + balDue) > selectedParty!!.creditLimit
             if (creditExceeded) {
-                Spacer(Modifier.height(6.dp))
-                Surface(color = Color(0xFFFEE2E2), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        "Credit Limit Alert: New balance ₹%.0f exceeds limit ₹%.0f!".format(selectedParty!!.bal + balDue, selectedParty!!.creditLimit),
-                        color = SaleRed,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(8.dp)
-                    )
+                item {
+                    Surface(color = Color(0xFFFEE2E2), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            "Credit Limit Alert: New balance ₹%.0f exceeds limit ₹%.0f!".format(selectedParty!!.bal + balDue, selectedParty!!.creditLimit),
+                            color = SaleRed,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("BILLED ITEMS (${lines.size}) • Tap item to edit", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
-                Button(
-                    onClick = { editingLineIndex = null; showAddLine = true },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Add Item", fontSize = 12.sp)
+                    Text("ITEMS (${lines.size}) • Tap to edit", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Button(
+                        onClick = { editingLineIndex = null; showAddLine = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add Item", fontSize = 12.sp)
+                    }
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+
+            if (lines.isEmpty()) {
+                item {
+                    Surface(color = CardWhite, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Box(modifier = Modifier.padding(20.dp), contentAlignment = Alignment.Center) {
+                            Text("Abhi koi item add nahi hai — 'Add Item' tap karein", fontSize = 12.sp, color = TextMuted)
+                        }
+                    }
+                }
+            } else {
                 itemsIndexed(lines) { idx, l ->
                     Surface(
                         color = CardWhite,
@@ -404,14 +447,14 @@ fun InvoiceEntrySheet(
                         }
                     ) {
                         Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(l.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                Text(l.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val discText = if (l.discountPct > 0) " • Disc ${l.discountPct}%" else ""
-                                Text("${l.qty} ${l.unit} x ₹${l.rate} (GST ${l.gst}%$discText)", fontSize = 11.sp, color = TextMuted)
+                                Text("${l.qty} ${l.unit} x ₹${l.rate} (GST ${l.gst}%$discText)", fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("₹ %.2f".format(l.total), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                IconButton(onClick = { lines.removeAt(idx) }) {
+                                Text("₹ %.2f".format(l.total), fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, softWrap = false)
+                                IconButton(modifier = Modifier.size(34.dp), onClick = { lines.removeAt(idx) }) {
                                     Icon(Icons.Default.Delete, null, tint = SaleRed, modifier = Modifier.size(18.dp))
                                 }
                             }
@@ -420,26 +463,33 @@ fun InvoiceEntrySheet(
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            item {
                 OutlinedTextField(
                     value = extraChargeText,
                     onValueChange = { extraChargeText = it },
-                    label = { Text("Packing/Freight (₹)") },
+                    label = { Text("Packing / Freight Charge (₹)") },
                     singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                FilterChip(
-                    selected = autoRoundOff,
-                    onClick = { autoRoundOff = !autoRoundOff },
-                    label = { Text(if (autoRoundOff) "Round-Off ON" else "Exact", fontSize = 11.sp) }
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = paidText, onValueChange = { paidText = it }, label = { Text("Received / Paid (₹)") }, singleLine = true, modifier = Modifier.weight(1f))
-                FilterChip(selected = payMode == "Cash", onClick = { payMode = "Cash" }, label = { Text("Cash") })
-                FilterChip(selected = payMode == "Bank / UPI", onClick = { payMode = "Bank / UPI" }, label = { Text("Bank") })
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = paidText,
+                        onValueChange = { paidText = it },
+                        label = { Text("Received / Paid (₹)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("Cash", "Bank / UPI", "Cheque").forEach { m ->
+                            FilterChip(selected = payMode == m, onClick = { payMode = m }, label = { Text(m, fontSize = 11.sp) })
+                        }
+                    }
+                }
             }
         }
     }

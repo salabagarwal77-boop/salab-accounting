@@ -6,7 +6,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -21,6 +24,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
@@ -110,6 +116,7 @@ fun MainScreen(db: AppDatabase) {
     var justSavedTxn by remember { mutableStateOf<TxnEntity?>(null) }
     var editingInvoiceTxn by remember { mutableStateOf<TxnEntity?>(null) }
     var historyItem by remember { mutableStateOf<ItemEntity?>(null) }
+    var showQuickAddSheet by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
     val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -296,6 +303,12 @@ fun MainScreen(db: AppDatabase) {
             drawerState = drawerState,
             drawerContent = {
                 ModalDrawerSheet(modifier = Modifier.width(290.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = 24.dp)
+                    ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -307,12 +320,16 @@ fun MainScreen(db: AppDatabase) {
                                 text = activeFirm?.name ?: "No Firm Added",
                                 color = Color.White,
                                 fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = activeFirm?.gstin?.ifBlank { activeFirm.state } ?: "Tap below to add or import",
                                 color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 12.sp
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -321,6 +338,7 @@ fun MainScreen(db: AppDatabase) {
                         label = { Text("Add New Firm") },
                         icon = { Icon(Icons.Default.Business, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = {
                             scope.launch { drawerState.close() }
                             showAddFirmDialog = true
@@ -330,6 +348,7 @@ fun MainScreen(db: AppDatabase) {
                         label = { Text("Add Purchase Bill") },
                         icon = { Icon(Icons.Default.ShoppingCart, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = {
                             scope.launch { drawerState.close() }
                             if (activeFirmId != null) invoiceSheetType = "Purchase"
@@ -339,6 +358,7 @@ fun MainScreen(db: AppDatabase) {
                         label = { Text("Payment-Out") },
                         icon = { Icon(Icons.Default.ArrowUpward, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = {
                             scope.launch { drawerState.close() }
                             if (activeFirmId != null) paymentDialogType = "Payment-Out"
@@ -348,6 +368,7 @@ fun MainScreen(db: AppDatabase) {
                         label = { Text("Add Expense") },
                         icon = { Icon(Icons.Default.ReceiptLong, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = {
                             scope.launch { drawerState.close() }
                             if (activeFirmId != null) paymentDialogType = "Expense"
@@ -357,6 +378,7 @@ fun MainScreen(db: AppDatabase) {
                         label = { Text("Manufacturing & BOM") },
                         icon = { Icon(Icons.Default.PrecisionManufacturing, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = {
                             scope.launch { drawerState.close() }
                             if (activeFirmId != null) showManufacturing = true
@@ -366,54 +388,63 @@ fun MainScreen(db: AppDatabase) {
                         label = { Text("Sale Return") },
                         icon = { Icon(Icons.Default.AssignmentReturn, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) invoiceSheetType = "Sale Return" }
                     )
                     NavigationDrawerItem(
                         label = { Text("Purchase Return") },
                         icon = { Icon(Icons.Default.Undo, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) invoiceSheetType = "Purchase Return" }
                     )
                     NavigationDrawerItem(
                         label = { Text("Quotation / Challan") },
                         icon = { Icon(Icons.Default.Description, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) invoiceSheetType = "Delivery Challan" }
                     )
                     NavigationDrawerItem(
                         label = { Text("Rate Card Editor") },
                         icon = { Icon(Icons.Default.PriceChange, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = { scope.launch { drawerState.close() }; if (activeFirm != null) showRateCardEditor = true }
                     )
                     NavigationDrawerItem(
                         label = { Text("Bank, Cash & Desk") },
                         icon = { Icon(Icons.Default.AccountBalance, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) showBankingDesk = true }
                     )
                     NavigationDrawerItem(
                         label = { Text("Cheques / Loans / Godowns") },
                         icon = { Icon(Icons.Default.Warehouse, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = { scope.launch { drawerState.close() }; if (activeFirmId != null) showDeskCrud = true }
                     )
                     NavigationDrawerItem(
                         label = { Text("App Lock (PIN)") },
                         icon = { Icon(Icons.Default.Lock, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = { scope.launch { drawerState.close() }; showPinDialog = true }
                     )
                     NavigationDrawerItem(
                         label = { Text("Firm Settings") },
                         icon = { Icon(Icons.Default.Settings, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = { scope.launch { drawerState.close() }; if (activeFirm != null) showFirmSettings = true }
                     )
                     NavigationDrawerItem(
                         label = { Text("Reports, PDF & Backup") },
                         icon = { Icon(Icons.Default.Assessment, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = {
                             scope.launch { drawerState.close() }
                             if (activeFirm != null) showReports = true
@@ -423,6 +454,7 @@ fun MainScreen(db: AppDatabase) {
                         label = { Text("Import JSON Backup") },
                         icon = { Icon(Icons.Default.CloudDownload, null) },
                         selected = false,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                         onClick = {
                             scope.launch { drawerState.close() }
                             backupPicker.launch("*/*")
@@ -438,13 +470,15 @@ fun MainScreen(db: AppDatabase) {
                     )
                     firms.forEach { f ->
                         NavigationDrawerItem(
-                            label = { Text(f.name) },
+                            label = { Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             selected = f.id == activeFirmId,
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).height(46.dp),
                             onClick = {
                                 activeFirmId = f.id
                                 scope.launch { drawerState.close() }
                             }
                         )
+                    }
                     }
                 }
             }
@@ -467,12 +501,16 @@ fun MainScreen(db: AppDatabase) {
                                 Text(
                                     text = activeFirm?.name ?: "ADD YOUR FIRM",
                                     fontSize = 16.sp,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = activeFirm?.gstin?.ifBlank { activeFirm.state } ?: "Salab Accounting: GST & BOM",
                                     fontSize = 11.sp,
-                                    color = TextMuted
+                                    color = TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         },
@@ -496,181 +534,72 @@ fun MainScreen(db: AppDatabase) {
                                 onClick = { if (activeFirmId != null) paymentDialogType = "Payment-In" else showAddFirmDialog = true },
                                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                                 shape = RoundedCornerShape(24.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Take Payment", fontWeight = FontWeight.Bold)
+                                Text("Take Payment", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(46.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(BrandBlueLight)
+                                    .background(BrandBlue)
                                     .clickable {
                                         if (activeFirmId == null) {
                                             showAddFirmDialog = true
-                                        } else if (selectedTab == "items") {
-                                            editingItem = null; showItemDialog = true
                                         } else {
-                                            editingParty = null; showPartyDialog = true
+                                            showQuickAddSheet = true
                                         }
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = "Add", tint = BrandBlue)
+                                Icon(Icons.Default.Add, contentDescription = "Quick Add Menu", tint = Color.White, modifier = Modifier.size(26.dp))
                             }
                             Button(
                                 onClick = { if (activeFirmId != null) invoiceSheetType = "Sale" else showAddFirmDialog = true },
                                 colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
                                 shape = RoundedCornerShape(24.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Add Sale", fontWeight = FontWeight.Bold)
+                                Text("Add Sale", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
                 }
             ) { padding ->
                 Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-                    // Summary Cards
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        SummaryCard(
-                            title = "You'll Get",
-                            value = "₹ %.0f".format(totGet),
-                            sub = "You'll Give: ₹ %.0f".format(totGive),
-                            subColor = WarningOrange,
-                            modifier = Modifier.weight(1f).clickable { selectedTab = "parties" }
-                        )
-                        SummaryCard(
-                            title = "Sale (This Month)",
-                            value = "₹ %.0f".format(monthSale),
-                            sub = "Total: ₹ %.0f".format(allSale),
-                            subColor = TextMuted,
-                            modifier = Modifier.weight(1f).clickable { selectedTab = "txns" }
-                        )
-                    }
-
-                    // Auto-Backup Reminder Banner (Phase 10)
-                    if (activeFirm != null && !dismissBackupBanner && AppPrefs.isBackupDue(context, txns.size)) {
-                        Surface(
-                            color = BrandBlueLight,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Backup pending! Save local JSON", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BrandBlue, modifier = Modifier.weight(1f))
-                                TextButton(onClick = {
-                                    NativeExportUtils.exportJsonBackup(context, listOf(activeFirm), parties, items, txns, boms, banks, productions, cheques, loans, assets, godowns)
-                                    dismissBackupBanner = true
-                                }) { Text("Backup", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                IconButton(onClick = { dismissBackupBanner = true }, modifier = Modifier.size(24.dp)) {
-                                    Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = TextMuted, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                    }
-
-                    // Sale Analytics Strip (Phase 9)
+                    // Compact Tabs + Search pinned so switching/typing never loses focus
                     if (activeFirm != null) {
-                        Surface(
-                            color = CardWhite,
-                            shape = RoundedCornerShape(12.dp),
-                            shadowElevation = 1.dp,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
-                        ) {
-                            Row(
+                        Surface(color = Color.White, shadowElevation = 1.dp) {
+                            Column(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column {
-                                    Text("Today's Sale", fontSize = 10.sp, color = TextMuted)
-                                    Text("₹ %.0f".format(todaySale), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    TabPill("Parties", selectedTab == "parties", Modifier.weight(1f)) { selectedTab = "parties" }
+                                    TabPill("Transactions", selectedTab == "txns", Modifier.weight(1f)) { selectedTab = "txns" }
+                                    TabPill("Items", selectedTab == "items", Modifier.weight(1f)) { selectedTab = "items" }
                                 }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("Pending Parties", fontSize = 10.sp, color = TextMuted)
-                                    Text("$pendingRecvCount Due", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = WarningOrange)
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text("Top Item", fontSize = 10.sp, color = TextMuted)
-                                    Text(topItemName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
-                                }
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = { Text("Search ${selectedTab}...", maxLines = 1) },
+                                    leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
                     }
 
-                    // Tabs
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        TabPill("Parties", selectedTab == "parties", Modifier.weight(1f)) { selectedTab = "parties" }
-                        TabPill("Transactions", selectedTab == "txns", Modifier.weight(1f)) { selectedTab = "txns" }
-                        TabPill("Items", selectedTab == "items", Modifier.weight(1f)) { selectedTab = "items" }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    // Search Bar
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search ${selectedTab}...") },
-                        leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                    )
-
-                    // Party Filter & Sort Chips (Phase 2)
-                    if (selectedTab == "parties" && activeFirm != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FilterChip(selected = partyFilter == "all", onClick = { partyFilter = "all" }, label = { Text("All") })
-                            FilterChip(selected = partyFilter == "recv", onClick = { partyFilter = "recv" }, label = { Text("Get") })
-                            FilterChip(selected = partyFilter == "pay", onClick = { partyFilter = "pay" }, label = { Text("Give") })
-                            Spacer(Modifier.weight(1f))
-                            TextButton(onClick = { sortByAZ = !sortByAZ }) {
-                                Text(if (sortByAZ) "A-Z" else "Latest", fontSize = 12.sp, color = BrandBlue)
-                            }
-                        }
-                    } else if (selectedTab == "txns" && activeFirm != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            listOf("All", "Sale", "Purchase", "Payment-In", "Expense").forEach { tf ->
-                                FilterChip(selected = txnTypeFilter == tf, onClick = { txnTypeFilter = tf }, label = { Text(if (tf == "Payment-In") "Pay-In" else tf, fontSize = 11.sp) })
-                            }
-                            Spacer(Modifier.weight(1f))
-                            TextButton(onClick = {
-                                txnDateFilter = when (txnDateFilter) {
-                                    "All" -> "Month"
-                                    "Month" -> "Today"
-                                    else -> "All"
-                                }
-                            }) { Text(txnDateFilter, fontSize = 11.sp, color = BrandBlue) }
-                        }
-                    } else {
-                        Spacer(Modifier.height(8.dp))
-                    }
-
-                    // Main List
+                    // Main scrollable screen (Summary Cards + Banner + Analytics + Filters + List all slide smoothly up/down)
                     if (activeFirm == null) {
-                        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("Abhi koi firm add nahi hai", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                 Spacer(Modifier.height(10.dp))
@@ -685,9 +614,131 @@ fun MainScreen(db: AppDatabase) {
                         }
                     } else {
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            item {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    SummaryCard(
+                                        title = "You'll Get",
+                                        value = "₹ %.0f".format(totGet),
+                                        sub = "You'll Give: ₹ %.0f".format(totGive),
+                                        subColor = WarningOrange,
+                                        modifier = Modifier.weight(1f).clickable { selectedTab = "parties" }
+                                    )
+                                    SummaryCard(
+                                        title = "Sale (This Month)",
+                                        value = "₹ %.0f".format(monthSale),
+                                        sub = "Total: ₹ %.0f".format(allSale),
+                                        subColor = TextMuted,
+                                        modifier = Modifier.weight(1f).clickable { selectedTab = "txns" }
+                                    )
+                                }
+                            }
+
+                            if (!dismissBackupBanner && AppPrefs.isBackupDue(context, txns.size)) {
+                                item {
+                                    Surface(
+                                        color = BrandBlueLight,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("Backup pending! Save local JSON", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            TextButton(onClick = {
+                                                NativeExportUtils.exportJsonBackup(context, listOf(activeFirm), parties, items, txns, boms, banks, productions, cheques, loans, assets, godowns)
+                                                dismissBackupBanner = true
+                                            }) { Text("Backup", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                            IconButton(onClick = { dismissBackupBanner = true }, modifier = Modifier.size(28.dp)) {
+                                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = TextMuted, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            item {
+                                Surface(
+                                    color = CardWhite,
+                                    shape = RoundedCornerShape(12.dp),
+                                    shadowElevation = 1.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Today's Sale", fontSize = 10.sp, color = TextMuted, maxLines = 1)
+                                            Text("₹ %.0f".format(todaySale), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SuccessGreen, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text("Pending Parties", fontSize = 10.sp, color = TextMuted, maxLines = 1)
+                                            Text("$pendingRecvCount Due", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = WarningOrange, maxLines = 1)
+                                        }
+                                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                            Text("Top Item", fontSize = 10.sp, color = TextMuted, maxLines = 1)
+                                            Text(topItemName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (selectedTab == "parties") {
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            FilterChip(selected = partyFilter == "all", onClick = { partyFilter = "all" }, label = { Text("All", fontSize = 11.sp) })
+                                            FilterChip(selected = partyFilter == "recv", onClick = { partyFilter = "recv" }, label = { Text("Get", fontSize = 11.sp) })
+                                            FilterChip(selected = partyFilter == "pay", onClick = { partyFilter = "pay" }, label = { Text("Give", fontSize = 11.sp) })
+                                        }
+                                        TextButton(onClick = { sortByAZ = !sortByAZ }) {
+                                            Text(if (sortByAZ) "A-Z" else "Latest", fontSize = 12.sp, color = BrandBlue, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            } else if (selectedTab == "txns") {
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            listOf("All", "Sale", "Purchase", "Payment-In", "Expense", "Sale Return").forEach { tf ->
+                                                FilterChip(
+                                                    selected = txnTypeFilter == tf,
+                                                    onClick = { txnTypeFilter = tf },
+                                                    label = { Text(if (tf == "Payment-In") "Pay-In" else if (tf == "Sale Return") "Return" else tf, fontSize = 11.sp) }
+                                                )
+                                            }
+                                        }
+                                        TextButton(onClick = {
+                                            txnDateFilter = when (txnDateFilter) {
+                                                "All" -> "Month"
+                                                "Month" -> "Today"
+                                                else -> "All"
+                                            }
+                                        }) { Text(txnDateFilter, fontSize = 11.sp, color = BrandBlue, fontWeight = FontWeight.Bold) }
+                                    }
+                                }
+                            }
                             when (selectedTab) {
                                 "parties" -> {
                                     val filtered = parties
@@ -768,6 +819,33 @@ fun MainScreen(db: AppDatabase) {
                 }
             }
         }
+    }
+
+
+    if (showQuickAddSheet && activeFirm != null) {
+        QuickAddBottomSheet(
+            onDismiss = { showQuickAddSheet = false },
+            onAction = { action ->
+                showQuickAddSheet = false
+                when (action) {
+                    "sale" -> invoiceSheetType = "Sale"
+                    "pay_in" -> paymentDialogType = "Payment-In"
+                    "sale_ret" -> invoiceSheetType = "Sale Return"
+                    "challan" -> invoiceSheetType = "Delivery Challan"
+                    "rate_card" -> showRateCardEditor = true
+                    "purchase" -> invoiceSheetType = "Purchase"
+                    "pay_out" -> paymentDialogType = "Payment-Out"
+                    "purch_ret" -> invoiceSheetType = "Purchase Return"
+                    "expense" -> paymentDialogType = "Expense"
+                    "add_party" -> { editingParty = null; showPartyDialog = true }
+                    "add_item" -> { editingItem = null; showItemDialog = true }
+                    "bom" -> showManufacturing = true
+                    "bank" -> showBankingDesk = true
+                    "godown" -> showDeskCrud = true
+                    "reports" -> showReports = true
+                }
+            }
+        )
     }
 
     if (showPinDialog) {
@@ -926,11 +1004,11 @@ fun SummaryCard(title: String, value: String, sub: String, subColor: Color, modi
         shadowElevation = 2.dp
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Text(title, fontSize = 12.sp, color = TextMuted, fontWeight = FontWeight.SemiBold)
+            Text(title, fontSize = 12.sp, color = TextMuted, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
-            Text(value, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = TextDark)
+            Text(value, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(2.dp))
-            Text(sub, fontSize = 11.sp, color = subColor, fontWeight = FontWeight.Medium)
+            Text(sub, fontSize = 11.sp, color = subColor, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -948,7 +1026,9 @@ fun TabPill(label: String, active: Boolean, modifier: Modifier = Modifier, onCli
                 label,
                 fontSize = 13.sp,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                color = if (active) BrandBlue else TextMuted
+                color = if (active) BrandBlue else TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -967,13 +1047,140 @@ fun ListCard(title: String, sub: String, amount: String, tag: String, amtColor: 
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                Text(sub, fontSize = 11.sp, color = TextMuted)
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(sub, fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(amount, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = amtColor)
-                Text(tag, fontSize = 11.sp, color = TextMuted)
+                Text(amount, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = amtColor, maxLines = 1, softWrap = false)
+                Text(tag, fontSize = 11.sp, color = TextMuted, maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+
+private data class QuickAction(val key: String, val label: String, val icon: ImageVector, val tint: Color)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickAddBottomSheet(
+    onDismiss: () -> Unit,
+    onAction: (String) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color.White
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Quick Add — Daily Actions", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = TextDark)
+                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted)
+                }
+            }
+
+            QuickActionSection(
+                title = "SALES & INCOME",
+                actions = listOf(
+                    QuickAction("sale", "Add Sale", Icons.Default.Receipt, SaleRed),
+                    QuickAction("pay_in", "Payment-In", Icons.Default.ArrowDownward, SuccessGreen),
+                    QuickAction("sale_ret", "Sale Return", Icons.Default.AssignmentReturn, WarningOrange),
+                    QuickAction("challan", "Quotation / Challan", Icons.Default.Description, BrandBlue),
+                    QuickAction("rate_card", "Rate Card Editor", Icons.Default.PriceChange, BrandBlue)
+                ),
+                onAction = onAction
+            )
+
+            QuickActionSection(
+                title = "PURCHASE & EXPENSE",
+                actions = listOf(
+                    QuickAction("purchase", "Add Purchase", Icons.Default.ShoppingCart, BrandBlue),
+                    QuickAction("pay_out", "Payment-Out", Icons.Default.ArrowUpward, SaleRed),
+                    QuickAction("purch_ret", "Purchase Return", Icons.Default.Undo, WarningOrange),
+                    QuickAction("expense", "Add Expense", Icons.Default.ReceiptLong, WarningOrange)
+                ),
+                onAction = onAction
+            )
+
+            QuickActionSection(
+                title = "MASTERS, STOCK & DESK",
+                actions = listOf(
+                    QuickAction("add_party", "Add Party", Icons.Default.PersonAdd, BrandBlue),
+                    QuickAction("add_item", "Add Item", Icons.Default.Add, SuccessGreen),
+                    QuickAction("bom", "Mfg / BOM", Icons.Default.PrecisionManufacturing, BrandBlue),
+                    QuickAction("bank", "Bank & Cash", Icons.Default.AccountBalance, SuccessGreen),
+                    QuickAction("godown", "Cheques / Godown", Icons.Default.Warehouse, BrandBlue),
+                    QuickAction("reports", "Reports / PDF", Icons.Default.Assessment, BrandBlue)
+                ),
+                onAction = onAction
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickActionSection(
+    title: String,
+    actions: List<QuickAction>,
+    onAction: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextMuted)
+        actions.chunked(3).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rowItems.forEach { act ->
+                    Surface(
+                        color = BgLight,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).clickable { onAction(act.key) }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(act.tint.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(act.icon, contentDescription = act.label, tint = act.tint, modifier = Modifier.size(20.dp))
+                            }
+                            Text(
+                                act.label,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextDark,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                lineHeight = 13.sp,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                repeat(3 - rowItems.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
             }
         }
     }

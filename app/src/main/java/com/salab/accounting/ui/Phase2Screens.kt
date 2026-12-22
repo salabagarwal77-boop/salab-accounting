@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
@@ -131,84 +132,128 @@ fun PartyDetailsSheet(
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
                 },
-                title = { Text(party.name, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+                title = {
+                    Text(
+                        party.name,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 actions = {
                     if (firm != null) {
-                        IconButton(onClick = {
-                            val msg = "Namaste ${party.name}, ${firm.name} ki taraf se payment reminder: Aapka pending balance Rs. %.2f hai. Kripya jaldi clear karein. Dhanyavaad!".format(kotlin.math.abs(party.bal))
-                            val digits = party.phone.filter { it.isDigit() }
-                            try {
-                                if (digits.length >= 10) {
-                                    val phoneWithCode = if (digits.length == 10) "91$digits" else digits
-                                    val uri = Uri.parse("https://wa.me/$phoneWithCode?text=${Uri.encode(msg)}")
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                                } else {
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, msg)
+                        IconButton(
+                            modifier = Modifier.size(38.dp),
+                            onClick = {
+                                val msg = "Namaste ${party.name}, ${firm.name} ki taraf se payment reminder: Aapka pending balance Rs. %.2f hai. Kripya jaldi clear karein. Dhanyavaad!".format(kotlin.math.abs(party.bal))
+                                val digits = party.phone.filter { it.isDigit() }
+                                try {
+                                    if (digits.length >= 10) {
+                                        val phoneWithCode = if (digits.length == 10) "91$digits" else digits
+                                        val uri = Uri.parse("https://wa.me/$phoneWithCode?text=${Uri.encode(msg)}")
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                    } else {
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, msg)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Send Payment Reminder"))
                                     }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Send Payment Reminder"))
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Share error: ${e.message}", Toast.LENGTH_SHORT).show()
                                 }
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Share error: ${e.message}", Toast.LENGTH_SHORT).show()
                             }
-                        }) {
-                            Icon(Icons.Default.Send, contentDescription = "WhatsApp Reminder", tint = SuccessGreen)
+                        ) {
+                            Icon(Icons.Default.Send, contentDescription = "WhatsApp Reminder", tint = SuccessGreen, modifier = Modifier.size(20.dp))
                         }
-                        IconButton(onClick = { NativeExportUtils.generatePartyLedgerPdf(context, firm, party, partyTxns) }) {
-                            Icon(Icons.Default.PictureAsPdf, contentDescription = "Ledger PDF", tint = BrandBlue)
+                        IconButton(
+                            modifier = Modifier.size(38.dp),
+                            onClick = { NativeExportUtils.generatePartyLedgerPdf(context, firm, party, partyTxns) }
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = "Ledger PDF", tint = BrandBlue, modifier = Modifier.size(20.dp))
                         }
                     }
-                    IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit", tint = BrandBlue) }
-                    IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SaleRed) }
+                    IconButton(modifier = Modifier.size(38.dp), onClick = onEdit) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit", tint = BrandBlue, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(modifier = Modifier.size(38.dp), onClick = { confirmDelete = true }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SaleRed, modifier = Modifier.size(20.dp))
+                    }
                 }
             )
         }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize().padding(12.dp)) {
-            Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
-                            Text(party.groupName, fontSize = 12.sp, color = BrandBlue, fontWeight = FontWeight.SemiBold)
-                            if (party.phone.isNotBlank()) Text("Ph: ${party.phone}", fontSize = 13.sp, color = TextDark)
-                            if (party.gstin.isNotBlank()) Text("GSTIN: ${party.gstin}", fontSize = 12.sp, color = TextMuted)
-                            if (party.addr.isNotBlank()) Text(party.addr, fontSize = 12.sp, color = TextMuted)
+        LazyColumn(
+            modifier = Modifier.padding(padding).fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(party.groupName, fontSize = 12.sp, color = BrandBlue, fontWeight = FontWeight.SemiBold)
+                                if (party.phone.isNotBlank()) Text("Ph: ${party.phone}", fontSize = 13.sp, color = TextDark)
+                                if (party.gstin.isNotBlank()) Text("GSTIN: ${party.gstin}", fontSize = 12.sp, color = TextMuted)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    if (party.bal >= 0) "You'll Get" else "You'll Give",
+                                    fontSize = 11.sp,
+                                    color = if (party.bal >= 0) SuccessGreen else WarningOrange,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    "₹ %.2f".format(kotlin.math.abs(party.bal)),
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (party.bal >= 0) SuccessGreen else WarningOrange,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                if (party.bal >= 0) "You'll Get" else "You'll Give",
-                                fontSize = 11.sp,
-                                color = if (party.bal >= 0) SuccessGreen else WarningOrange
-                            )
-                            Text(
-                                "₹ %.2f".format(kotlin.math.abs(party.bal)),
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (party.bal >= 0) SuccessGreen else WarningOrange
-                            )
+                        if (party.addr.isNotBlank()) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            Text(party.addr, fontSize = 12.sp, color = TextMuted, lineHeight = 16.sp)
+                        }
+                        if (party.shipAddr.isNotBlank()) {
+                            Text("Ship: ${party.shipAddr}", fontSize = 11.sp, color = TextMuted, lineHeight = 15.sp)
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            Text("LEDGER TRANSACTIONS (${partyTxns.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextMuted)
-            Spacer(Modifier.height(6.dp))
+            item {
+                Text(
+                    "LEDGER TRANSACTIONS (${partyTxns.size})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextMuted,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
             if (partyTxns.isEmpty()) {
-                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text("Is party ka abhi koi transaction nahi hai", color = TextMuted, fontSize = 13.sp)
+                item {
+                    Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+                        Text("Is party ka abhi koi transaction nahi hai", color = TextMuted, fontSize = 13.sp)
+                    }
                 }
             } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(partyTxns) { t ->
-                        ListCard(
-                            title = "${t.type} ${if (t.no.isNotBlank()) "#${t.no}" else ""}",
-                            sub = "${t.date} • ${t.payMode}",
-                            amount = "₹ %.2f".format(t.total),
-                            tag = if (t.balDue > 0) "Due: ₹%.0f".format(t.balDue) else "Paid",
-                            amtColor = if (t.balDue > 0) WarningOrange else SuccessGreen
-                        )
-                    }
+                items(partyTxns) { t ->
+                    ListCard(
+                        title = "${t.type} ${if (t.no.isNotBlank()) "#${t.no}" else ""}",
+                        sub = "${t.date} • ${t.payMode}",
+                        amount = "₹ %.2f".format(t.total),
+                        tag = if (t.balDue > 0) "Due: ₹%.0f".format(t.balDue) else "Paid",
+                        amtColor = if (t.balDue > 0) WarningOrange else SuccessGreen
+                    )
                 }
             }
         }
