@@ -41,7 +41,7 @@ import java.util.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(db: AppDatabase) {
+fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dao = db.dao()
@@ -73,6 +73,11 @@ fun MainScreen(db: AppDatabase) {
     LaunchedEffect(activeFirmId) {
         activeFirmId?.let { AppPrefs.setActiveFirmId(context, it) }
     }
+    LaunchedEffect(selectedTab, showSettingsHub) {
+        if (!showSettingsHub && selectedTab == "items" && !AppPrefs.getItemSettings(context).enableItem) {
+            selectedTab = "parties"
+        }
+    }
 
     // Silent Auto Backup trigger on app launch when interval elapsed
     LaunchedEffect(firms.size) {
@@ -84,6 +89,7 @@ fun MainScreen(db: AppDatabase) {
     }
 
     val activeFirm = firms.find { it.id == activeFirmId }
+    val itemCfgMain = AppPrefs.getItemSettings(context)
     val parties by (activeFirmId?.let { dao.observeParties(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
         .collectAsState(initial = emptyList())
     val items by (activeFirmId?.let { dao.observeItems(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
@@ -118,8 +124,17 @@ fun MainScreen(db: AppDatabase) {
     var viewingParty by remember { mutableStateOf<PartyEntity?>(null) }
 
     var showItemDialog by remember { mutableStateOf(false) }
+    var showItemEditor by remember { mutableStateOf(false) }
+    var viewingItem by remember { mutableStateOf<ItemEntity?>(null) }
     var editingItem by remember { mutableStateOf<ItemEntity?>(null) }
     var adjustingItem by remember { mutableStateOf<ItemEntity?>(null) }
+    var adjustingVariantName by remember { mutableStateOf("") }
+    var itemFilter by remember { mutableStateOf("All") }
+    var mfgDirectFgId by remember { mutableStateOf<Long?>(null) }
+    var mfgDirectVariant by remember { mutableStateOf("") }
+    var mfgStartInProduce by remember { mutableStateOf(false) }
+    var mfgStartInBomEditor by remember { mutableStateOf(false) }
+    var mfgEditingProd by remember { mutableStateOf<ProductionEntity?>(null) }
 
     var paymentDialogType by remember { mutableStateOf<String?>(null) }
     var invoiceSheetType by remember { mutableStateOf<String?>(null) }
@@ -197,6 +212,7 @@ fun MainScreen(db: AppDatabase) {
                 showPartyDialog = true
             },
             onDelete = {
+                AppPrefs.clearPartyMeta(context, latestParty.id)
                 scope.launch(Dispatchers.IO) { dao.deleteParty(latestParty) }
                 viewingParty = null
             },
@@ -271,7 +287,7 @@ fun MainScreen(db: AppDatabase) {
             onConvertTxn = { target, destType ->
                 val convDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
                 scope.launch(Dispatchers.IO) {
-                    AccountingEngine.convertTransaction(db, activeFirm, target, destType, convDate)
+                    AccountingEngine.convertTransaction(db, activeFirm, target, destType, convDate, AppPrefs.getFirmPrefixes(context, activeFirm.id).prefixFor(destType))
                 }
                 invoiceSheetType = null
                 editingInvoiceTxn = null
@@ -283,6 +299,26 @@ fun MainScreen(db: AppDatabase) {
                 scope.launch(Dispatchers.IO) {
                     if (prevEdit != null) AccountingEngine.replaceTransaction(db, prevEdit, txn)
                     else AccountingEngine.saveNewTransaction(db, txn)
+                    if (prevEdit == null && txn.type == "Sale" && itemCfgMain.updateSalePriceFromTxn) {
+                        AccountingEngine.safeParseBillLines(txn.itemsJson).forEach { line ->
+                            val isPrimaryUnit = line.baseQty <= 0.0 || kotlin.math.abs(line.baseQty - line.qty) < 0.001
+                            if (isPrimaryUnit && line.itemId != 0L && line.rate > 0.0) {
+                                dao.getItemById(line.itemId)?.let { curItem ->
+                                    if (line.variantName.isNotBlank()) {
+                                        val updVars = parseVariants(curItem.variantsJson).map { v ->
+                                            if (v.name.equals(line.variantName, true)) {
+                                                if (itemCfgMain.wholesalePriceEnabled && v.wholeRate > 0.0) v.copy(wholeRate = line.rate) else v.copy(rate = line.rate)
+                                            } else v
+                                        }
+                                        dao.insertItem(curItem.copy(variantsJson = variantsToJson(updVars)))
+                                    } else {
+                                        val upd = if (itemCfgMain.wholesalePriceEnabled && curItem.wholeRate > 0.0) curItem.copy(wholeRate = line.rate) else curItem.copy(saleRate = line.rate)
+                                        dao.insertItem(upd)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 invoiceSheetType = null
                 editingInvoiceTxn = null
@@ -295,20 +331,180 @@ fun MainScreen(db: AppDatabase) {
         )
     }
 
+    if (viewingItem != null && activeFirm != null && !showItemEditor && !showManufacturing && invoiceSheetType == null && editingTxn == null) {
+        val latestItem = items.find { it.id == viewingItem!!.id } ?: viewingItem!!
+        ItemDetailsSheet(
+            firm = activeFirm,
+            item = latestItem,
+            boms = boms,
+            txns = txns,
+            productions = productions,
+            onBack = { viewingItem = null },
+            onEditItem = {
+                editingItem = latestItem
+                showItemEditor = true
+            },
+            onOpenSizeMatrix = {
+                matrixItem = latestItem
+            },
+            onAdjustStock = { vName ->
+                adjustingVariantName = vName
+                adjustingItem = latestItem
+            },
+            onManufacture = { vName ->
+                mfgDirectFgId = latestItem.id
+                mfgDirectVariant = vName
+                mfgStartInProduce = true
+                mfgStartInBomEditor = false
+                mfgEditingProd = null
+                showManufacturing = true
+            },
+            onOpenTxn = { t ->
+                if (t.type in INVOICE_VOUCHER_TYPES) {
+                    editingInvoiceTxn = t
+                    startInvoiceInViewMode = true
+                    initialPartyForVoucher = null
+                    invoiceSheetType = t.type
+                } else {
+                    editingTxn = t
+                }
+            },
+            onEditProduction = { p ->
+                mfgDirectFgId = p.fgId
+                mfgDirectVariant = AccountingEngine.parseProdVariant(p)
+                mfgStartInProduce = false
+                mfgStartInBomEditor = false
+                mfgEditingProd = p
+                showManufacturing = true
+            },
+            onDeleteItem = {
+                AppPrefs.clearItemMeta(context, latestItem.id)
+                scope.launch(Dispatchers.IO) { dao.deleteItem(latestItem) }
+                viewingItem = null
+                Toast.makeText(context, "Item Deleted", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    if (showItemEditor && activeFirmId != null && !showManufacturing) {
+        ItemEditorScreen(
+            firmId = activeFirmId!!,
+            existing = editingItem,
+            boms = boms,
+            onBack = {
+                showItemEditor = false
+                editingItem = null
+            },
+            onOpenBomEditor = { savedItm, vName ->
+                showItemEditor = false
+                editingItem = savedItm
+                viewingItem = savedItm
+                mfgDirectFgId = savedItm.id
+                mfgDirectVariant = vName
+                mfgStartInProduce = false
+                mfgStartInBomEditor = true
+                mfgEditingProd = null
+                showManufacturing = true
+            },
+            onDelete = editingItem?.let { delItm ->
+                {
+                    AppPrefs.clearItemMeta(context, delItm.id)
+                    scope.launch(Dispatchers.IO) { dao.deleteItem(delItm) }
+                    showItemEditor = false
+                    editingItem = null
+                    if (viewingItem?.id == delItm.id) viewingItem = null
+                    Toast.makeText(context, "Item Deleted", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onSave = { updatedItem, renamedVariantMap ->
+                val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                val orig = editingItem
+                scope.launch(Dispatchers.IO) {
+                    AccountingEngine.saveItemWithVariantAudit(db, activeFirmId!!, orig, updatedItem, dt, renamedVariantMap)
+                }
+                if (viewingItem?.id == updatedItem.id) viewingItem = updatedItem
+                showItemEditor = false
+                editingItem = null
+                Toast.makeText(context, if (orig == null) "Item Added!" else "Item Updated!", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
     if (showManufacturing && activeFirmId != null) {
         ManufacturingSheet(
             firmId = activeFirmId!!,
             items = items,
             boms = boms,
             productions = productions,
-            onBack = { showManufacturing = false },
+            banks = banks,
+            initialFgItemId = mfgDirectFgId,
+            initialVariantName = mfgDirectVariant,
+            startInProduce = mfgStartInProduce,
+            startInBomEditor = mfgStartInBomEditor,
+            initialEditingProd = mfgEditingProd,
+            onBack = {
+                showManufacturing = false
+                mfgDirectFgId = null
+                mfgDirectVariant = ""
+                mfgStartInProduce = false
+                mfgStartInBomEditor = false
+                mfgEditingProd = null
+            },
             onSaveBom = { bom -> scope.launch(Dispatchers.IO) { dao.insertBom(bom) } },
             onDeleteBom = { bom -> scope.launch(Dispatchers.IO) { dao.deleteBom(bom) } },
-            onProduceBatch = { bom, qty, mats, exBatch, dt ->
+            onProduceBatch = { bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoUpdateBom ->
                 scope.launch(Dispatchers.IO) {
-                    AccountingEngine.applyBomProduction(db, activeFirmId!!, bom, qty, mats, exBatch, dt)
+                    AccountingEngine.applyBomProduction(
+                        db = db,
+                        firmId = activeFirmId!!,
+                        bom = bom,
+                        qtyToProduce = qty,
+                        mats = matsBatch,
+                        extraOverheadBatch = extrasBatch.sumOf { it.amount },
+                        date = dt,
+                        variantNameOverride = vName,
+                        extraCosts = extrasBatch,
+                        alreadyScaledForBatch = true,
+                        payMode = payMode,
+                        bankName = bankName,
+                        userNote = note
+                    )
+                    if (alsoUpdateBom && bom.id != 0L) {
+                        val f = if (qty > 0.0) bom.outQty / qty else 1.0
+                        val normMats = matsBatch.map { m -> m.copy(qty = m.qty * f) }
+                        val normExtras = extrasBatch.map { e -> e.copy(amount = e.amount * f) }
+                        dao.insertBom(
+                            bom.copy(
+                                variantName = vName,
+                                materialsJson = Gson().toJson(normMats),
+                                extraListJson = Gson().toJson(normExtras)
+                            )
+                        )
+                    }
                 }
-                Toast.makeText(context, "Produced $qty ${bom.fgName}!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    "Produced $qty ${bom.fgName}${if (vName.isNotBlank()) " ($vName)" else ""}!",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onUpdateProduction = { oldProd, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note ->
+                scope.launch(Dispatchers.IO) {
+                    AccountingEngine.replaceProductionBatch(
+                        db = db,
+                        oldProd = oldProd,
+                        firmId = activeFirmId!!,
+                        bom = bom,
+                        qtyToProduce = qty,
+                        matsBatch = matsBatch,
+                        extrasBatch = extrasBatch,
+                        date = dt,
+                        variantName = vName,
+                        payMode = payMode,
+                        bankName = bankName,
+                        userNote = note
+                    )
+                }
             },
             onDeleteProduction = { prod ->
                 scope.launch(Dispatchers.IO) {
@@ -338,13 +534,15 @@ fun MainScreen(db: AppDatabase) {
 
     editingTxn?.let { t ->
         if (activeFirm != null) {
-            val pShip = parties.find { it.id == t.partyId }?.shipAddr ?: ""
+            val pObj = parties.find { it.id == t.partyId }
+            val pShip = pObj?.shipAddr ?: ""
             TransactionDetailEditSheet(
                 firm = activeFirm,
                 txn = t,
                 dao = dao,
                 banks = banks,
                 partyShipAddr = pShip,
+                party = pObj,
                 onEditFullItems = {
                     editingInvoiceTxn = t
                     startInvoiceInViewMode = false
@@ -416,7 +614,7 @@ fun MainScreen(db: AppDatabase) {
             onOpenCash = { showDashboard = false; openCashAdjustOnStart = false; showCashInHand = true },
             onOpenBanks = { showDashboard = false; openAddBankOnStart = false; showBankAccounts = true },
             onOpenReports = { showDashboard = false; showReports = true },
-            onOpenBom = { showDashboard = false; showManufacturing = true }
+            onOpenBom = { showDashboard = false; mfgDirectFgId = null; mfgDirectVariant = ""; mfgStartInProduce = false; mfgStartInBomEditor = false; mfgEditingProd = null; showManufacturing = true }
         )
     }
     if (showCashInHand && activeFirm != null) {
@@ -442,7 +640,7 @@ fun MainScreen(db: AppDatabase) {
         )
     }
 
-    if (viewingParty == null && invoiceSheetType == null && !showManufacturing && !showReports && !showRateCardEditor && !showBankingDesk && !showDeskCrud && !showDashboard && !showCashInHand && !showBankAccounts && editingTxn == null) {
+    if (viewingParty == null && viewingItem == null && !showItemEditor && invoiceSheetType == null && !showManufacturing && !showReports && !showRateCardEditor && !showBankingDesk && !showDeskCrud && !showDashboard && !showCashInHand && !showBankAccounts && !showSettingsHub && editingTxn == null) {
         val totGet = parties.filter { it.bal > 0 }.sumOf { it.bal }
         val totGive = parties.filter { it.bal < 0 }.sumOf { kotlin.math.abs(it.bal) }
         val curMonth = SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date())
@@ -483,7 +681,7 @@ fun MainScreen(db: AppDatabase) {
                             "parties_give" -> { selectedTab = "parties"; partyFilter = "pay" }
                             "add_party" -> if (activeFirmId != null) { editingParty = null; showPartyDialog = true } else showAddFirmDialog = true
                             "items_all" -> { selectedTab = "items" }
-                            "add_item" -> if (activeFirmId != null) { editingItem = null; showItemDialog = true } else showAddFirmDialog = true
+                            "add_item" -> if (activeFirmId != null) { editingItem = null; showItemEditor = true } else showAddFirmDialog = true
                             "dashboard" -> if (activeFirm != null) showDashboard = true else showAddFirmDialog = true
                             "reports" -> if (activeFirm != null) showReports = true else showAddFirmDialog = true
                             "sale" -> if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Sale" } else showAddFirmDialog = true
@@ -493,6 +691,10 @@ fun MainScreen(db: AppDatabase) {
                             "sale_ret" -> if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Sale Return" } else showAddFirmDialog = true
                             "txns_sale_ret" -> { selectedTab = "txns"; txnTypeFilter = "Sale Return" }
                             "quotation" -> if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Quotation" } else showAddFirmDialog = true
+                            "proforma" -> if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Proforma Invoice" } else showAddFirmDialog = true
+                            "txns_proforma" -> { selectedTab = "txns"; txnTypeFilter = "Proforma Invoice" }
+                            "other_income" -> if (activeFirmId != null) paymentDialogType = "Other Income" else showAddFirmDialog = true
+                            "txns_other_income" -> { selectedTab = "txns"; txnTypeFilter = "Other Income" }
                             "txns_quote" -> { selectedTab = "txns"; txnTypeFilter = "Quotation" }
                             "sale_order" -> if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Sale Order" } else showAddFirmDialog = true
                             "txns_sale_order" -> { selectedTab = "txns"; txnTypeFilter = "Sale Order" }
@@ -508,7 +710,7 @@ fun MainScreen(db: AppDatabase) {
                             "txns_purch_order" -> { selectedTab = "txns"; txnTypeFilter = "Purchase Order" }
                             "expense" -> if (activeFirmId != null) paymentDialogType = "Expense" else showAddFirmDialog = true
                             "txns_expense" -> { selectedTab = "txns"; txnTypeFilter = "Expense" }
-                            "bom" -> if (activeFirmId != null) showManufacturing = true else showAddFirmDialog = true
+                            "bom" -> if (activeFirmId != null) { mfgDirectFgId = null; mfgDirectVariant = ""; mfgStartInProduce = false; mfgStartInBomEditor = false; mfgEditingProd = null; showManufacturing = true } else showAddFirmDialog = true
                             "banks" -> if (activeFirm != null) { openAddBankOnStart = false; showBankAccounts = true } else showAddFirmDialog = true
                             "add_bank" -> if (activeFirm != null) { openAddBankOnStart = true; showBankAccounts = true } else showAddFirmDialog = true
                             "cash" -> if (activeFirm != null) { openCashAdjustOnStart = false; showCashInHand = true } else showAddFirmDialog = true
@@ -662,7 +864,9 @@ fun MainScreen(db: AppDatabase) {
                                 ) {
                                     TabPill("Parties", selectedTab == "parties", Modifier.weight(1f)) { selectedTab = "parties" }
                                     TabPill("Transactions", selectedTab == "txns", Modifier.weight(1f)) { selectedTab = "txns" }
-                                    TabPill("Items", selectedTab == "items", Modifier.weight(1f)) { selectedTab = "items" }
+                                    if (itemCfgMain.enableItem) {
+                                        TabPill("Items", selectedTab == "items", Modifier.weight(1f)) { selectedTab = "items" }
+                                    }
                                 }
                                 OutlinedTextField(
                                     value = searchQuery,
@@ -801,11 +1005,11 @@ fun MainScreen(db: AppDatabase) {
                                             modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            listOf("All", "Sale", "Purchase", "Payment-In", "Payment-Out", "Expense", "Sale Return", "Purchase Return", "Quotation", "Sale Order", "Purchase Order", "Cash Adjust", "Bank Adjust", "Bank Transfer", "Transfer", "Loan Receipt", "Loan EMI", "Asset Purchase", "Asset Sale", "Stock Adjust", "Godown Transfer").forEach { tf ->
+                                            listOf("All", "Sale", "Purchase", "Payment-In", "Payment-Out", "Expense", "Sale Return", "Purchase Return", "Quotation", "Proforma Invoice", "Sale Order", "Purchase Order", "Other Income", "Cash Adjust", "Bank Adjust", "Bank Transfer", "Transfer", "Loan Receipt", "Loan EMI", "Asset Purchase", "Asset Sale", "Stock Adjust", "Godown Transfer", "Mfg Overhead").forEach { tf ->
                                                 FilterChip(
                                                     selected = txnTypeFilter == tf,
                                                     onClick = { txnTypeFilter = tf },
-                                                    label = { Text(when (tf) { "Payment-In" -> "Pay-In"; "Payment-Out" -> "Pay-Out"; "Sale Return" -> "S-Ret"; "Purchase Return" -> "P-Ret"; "Cash Adjust" -> "Cash Adj"; "Bank Adjust" -> "Bank Adj"; "Bank Transfer" -> "B-Xfer"; "Transfer" -> "P-Xfer"; "Loan Receipt" -> "Loan In"; "Asset Purchase" -> "Asset Buy"; "Asset Sale" -> "Asset Sell"; "Stock Adjust" -> "Stk Adj"; "Godown Transfer" -> "Gdn Xfer"; else -> tf }, fontSize = 11.sp) }
+                                                    label = { Text(when (tf) { "Payment-In" -> "Pay-In"; "Payment-Out" -> "Pay-Out"; "Sale Return" -> "S-Ret"; "Purchase Return" -> "P-Ret"; "Cash Adjust" -> "Cash Adj"; "Bank Adjust" -> "Bank Adj"; "Bank Transfer" -> "B-Xfer"; "Transfer" -> "P-Xfer"; "Loan Receipt" -> "Loan In"; "Asset Purchase" -> "Asset Buy"; "Asset Sale" -> "Asset Sell"; "Stock Adjust" -> "Stk Adj"; "Godown Transfer" -> "Gdn Xfer"; "Mfg Overhead" -> "Mfg OH"; else -> tf }, fontSize = 11.sp) }
                                                 )
                                             }
                                         }
@@ -834,11 +1038,19 @@ fun MainScreen(db: AppDatabase) {
                                             if (sortByAZ) list.sortedBy { it.name.lowercase() }
                                             else list.sortedByDescending { it.id }
                                         }
+                                    val ptyCfgMain = AppPrefs.getPartySettings(context)
                                     items(filtered) { p ->
+                                        val pMetaRow = if (ptyCfgMain.loyaltyPointsEnabled) AppPrefs.getPartyMeta(context, p.id) else null
+                                        val pts = if (pMetaRow != null) AccountingEngine.computePartyLoyaltyPoints(p.id, pMetaRow.openingLoyaltyPoints, ptyCfgMain.loyaltyPointsPer100, txns) else 0.0
+                                        val subParts = buildList {
+                                            if (ptyCfgMain.partyGroupingEnabled && p.groupName.isNotBlank()) add(p.groupName)
+                                            add(p.phone.ifBlank { p.state })
+                                            if (ptyCfgMain.loyaltyPointsEnabled && pts > 0.0) add("${"%.0f".format(pts)} pts")
+                                        }.joinToString(" • ")
                                         Box(modifier = Modifier.clickable { viewingParty = p }) {
                                             ListCard(
                                                 title = p.name.uppercase(),
-                                                sub = "${p.groupName} • ${p.phone.ifBlank { p.state }}",
+                                                sub = subParts,
                                                 amount = "₹ %.2f".format(kotlin.math.abs(p.bal)),
                                                 tag = if (p.bal >= 0) "You'll Get" else "You'll Give",
                                                 amtColor = if (p.bal >= 0) SuccessGreen else WarningOrange
@@ -847,21 +1059,151 @@ fun MainScreen(db: AppDatabase) {
                                     }
                                 }
                                 "items" -> {
-                                    val filtered = items.filter { it.name.contains(searchQuery, ignoreCase = true) }
-                                    items(filtered) { it ->
-                                        val varsCount = parseVariants(it.variantsJson).size
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(modifier = Modifier.weight(1f).clickable { if (varsCount > 0) matrixItem = it else adjustingItem = it }) {
-                                                ListCard(
-                                                    title = it.name,
-                                                    sub = "Sale: ₹${it.saleRate} | GST: ${it.gst}%${if (varsCount > 0) " | $varsCount Sizes" else ""}",
-                                                    amount = "${it.stock} ${it.unit}",
-                                                    tag = if (it.stock <= it.minStock && it.minStock > 0) "Low Stock" else "Tap to Adjust",
-                                                    amtColor = if (it.stock <= it.minStock && it.minStock > 0) SaleRed else SuccessGreen
+                                    item {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                listOf("All", "Variants", "Low Stock", "Goods", "Services").forEach { f ->
+                                                    FilterChip(
+                                                        selected = itemFilter == f,
+                                                        onClick = { itemFilter = f },
+                                                        label = { Text(f, fontSize = 11.sp) }
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                color = BrandBlueLight,
+                                                shape = RoundedCornerShape(20.dp),
+                                                modifier = Modifier.clickable {
+                                                    editingItem = null
+                                                    showItemEditor = true
+                                                }
+                                            ) {
+                                                Text(
+                                                    "+ New Item",
+                                                    color = BrandBlue,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.5.sp,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                                                 )
                                             }
-                                            IconButton(onClick = { historyItem = it }) {
-                                                Icon(Icons.Default.History, contentDescription = "Stock History", tint = BrandBlue)
+                                        }
+                                    }
+                                    val filtered = items
+                                        .filter { it.name.contains(searchQuery, ignoreCase = true) || it.hsn.contains(searchQuery, ignoreCase = true) }
+                                        .filter { itm ->
+                                            when (itemFilter) {
+                                                "Variants" -> parseVariants(itm.variantsJson).isNotEmpty()
+                                                "Low Stock" -> itm.stock <= 0.0 || (itm.minStock > 0.0 && itm.stock <= itm.minStock)
+                                                "Goods" -> itm.type != "Service"
+                                                "Services" -> itm.type == "Service"
+                                                else -> true
+                                            }
+                                        }
+                                    items(filtered, key = { it.id }) { itm ->
+                                        val vars = remember(itm.variantsJson) { parseVariants(itm.variantsJson) }
+                                        val mfgCost = remember(itm.id, itm.purchRate, boms) {
+                                            AccountingEngine.computeItemBomMfgCost(itm, boms, "")
+                                        }
+                                        val isLow = itm.stock <= 0.0 || (itm.minStock > 0.0 && itm.stock <= itm.minStock)
+                                        Surface(
+                                            color = CardWhite,
+                                            shape = RoundedCornerShape(14.dp),
+                                            shadowElevation = 1.dp,
+                                            modifier = Modifier.fillMaxWidth().clickable { viewingItem = itm }
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        itm.name.uppercase(),
+                                                        fontSize = 14.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = TextDark,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                                    )
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        if (vars.isNotEmpty()) {
+                                                            Surface(color = BrandBlueLight, shape = RoundedCornerShape(6.dp)) {
+                                                                Text(
+                                                                    "${vars.size} Sizes",
+                                                                    fontSize = 10.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = BrandBlue,
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                        Surface(color = Color(0xFFF1F5F9), shape = RoundedCornerShape(6.dp)) {
+                                                            Text(
+                                                                itm.type.uppercase(),
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = Color(0xFF475569),
+                                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                            )
+                                                        }
+                                                        IconButton(
+                                                            modifier = Modifier.size(28.dp),
+                                                            onClick = { editingItem = itm; showItemEditor = true }
+                                                        ) {
+                                                            Icon(Icons.Default.Edit, contentDescription = "Edit Item", tint = BrandBlue, modifier = Modifier.size(18.dp))
+                                                        }
+                                                    }
+                                                }
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text("Sale Price", fontSize = 11.sp, color = TextMuted)
+                                                        Text("₹ %.0f".format(itm.saleRate), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                                    }
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text("Purchase Price", fontSize = 11.sp, color = TextMuted)
+                                                        Text("₹ %.0f".format(itm.purchRate), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                                    }
+                                                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                                        Text("In Stock", fontSize = 11.sp, color = TextMuted)
+                                                        Text(
+                                                            "%.1f".format(itm.stock),
+                                                            fontSize = 14.5.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = if (isLow) SaleRed else SuccessGreen
+                                                        )
+                                                    }
+                                                }
+                                                if (mfgCost > 0.0) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Column {
+                                                            Text("MFG. Cost", fontSize = 10.5.sp, color = TextMuted)
+                                                            Text("₹ %.2f".format(mfgCost), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                                        }
+                                                        if (vars.isNotEmpty()) {
+                                                            Text(
+                                                                "Tap for variants & history →",
+                                                                fontSize = 10.5.sp,
+                                                                color = BrandBlue,
+                                                                fontWeight = FontWeight.Medium
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -927,12 +1269,14 @@ fun MainScreen(db: AppDatabase) {
                     "purch_ret" -> { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Purchase Return" }
                     "expense" -> paymentDialogType = "Expense"
                     "add_party" -> { editingParty = null; showPartyDialog = true }
-                    "add_item" -> { editingItem = null; showItemDialog = true }
-                    "bom" -> showManufacturing = true
+                    "add_item" -> { editingItem = null; showItemEditor = true }
+                    "bom" -> { mfgDirectFgId = null; mfgDirectVariant = ""; mfgStartInProduce = false; mfgStartInBomEditor = false; mfgEditingProd = null; showManufacturing = true }
                     "bank" -> { openAddBankOnStart = false; showBankAccounts = true }
                     "cash" -> { openCashAdjustOnStart = false; showCashInHand = true }
                     "cash_adjust" -> { openCashAdjustOnStart = true; showCashInHand = true }
                     "quotation" -> { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Quotation" }
+                    "proforma" -> { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Proforma Invoice" }
+                    "other_income" -> paymentDialogType = "Other Income"
                     "dashboard" -> showDashboard = true
                     "godown" -> showDeskCrud = true
                     "reports" -> showReports = true
@@ -1072,14 +1416,23 @@ fun MainScreen(db: AppDatabase) {
     }
 
     if (showSettingsHub) {
-        SettingsHubDialog(
+        SettingsHubScreen(
+            firms = firms,
+            activeFirmId = activeFirmId,
             pinEnabled = savedPin.isNotBlank(),
+            onBack = { showSettingsHub = false },
             onFirmSettings = {
-                showSettingsHub = false
                 if (activeFirm != null) { editingFirmTarget = activeFirm; showFirmSettings = true }
+                else { showSettingsHub = false; showAddFirmDialog = true }
             },
-            onPinSettings = { showSettingsHub = false; showPinDialog = true },
-            onDismiss = { showSettingsHub = false }
+            onManageCompanies = { showCompanySwitcher = true },
+            onBackupSettings = { showAutoBackupDialog = true },
+            onPinSettings = { showPinDialog = true },
+            onBulkTaxUpdate = {
+                if (items.isNotEmpty()) showBulkTax = true
+                else Toast.makeText(context, "Pehle items add karein", Toast.LENGTH_SHORT).show()
+            },
+            onThemeChanged = onThemeChanged
         )
     }
     if (showCalculator) {
@@ -1304,14 +1657,27 @@ fun MainScreen(db: AppDatabase) {
     adjustingItem?.let { item ->
         StockAdjustDialog(
             item = item,
-            onDismiss = { adjustingItem = null },
+            initialVariantName = adjustingVariantName,
+            onDismiss = { adjustingItem = null; adjustingVariantName = "" },
+            onAdjustVariant = { vName, signedDelta, reason ->
+                val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                if (activeFirmId != null && kotlin.math.abs(signedDelta) > 0.0001) {
+                    scope.launch(Dispatchers.IO) {
+                        AccountingEngine.applyManualStockAdjust(db, activeFirmId!!, item, vName, signedDelta, dt, reason)
+                    }
+                    Toast.makeText(context, "Stock Adjusted${if (vName.isNotBlank()) " ($vName)" else ""}!", Toast.LENGTH_SHORT).show()
+                }
+                adjustingItem = null
+                adjustingVariantName = ""
+            },
             onAdjust = { updated ->
                 val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
                 val delta = updated.stock - item.stock
                 if (activeFirmId != null && kotlin.math.abs(delta) > 0.0001) {
-                    scope.launch(Dispatchers.IO) { AccountingEngine.applyManualStockAdjust(db, activeFirmId!!, item, "", delta, dt, "Manual Stock Adjust") }
+                    scope.launch(Dispatchers.IO) { AccountingEngine.applyManualStockAdjust(db, activeFirmId!!, item, adjustingVariantName, delta, dt, "Manual Stock Adjust") }
                 }
                 adjustingItem = null
+                adjustingVariantName = ""
             }
         )
     }
@@ -1325,11 +1691,11 @@ fun MainScreen(db: AppDatabase) {
                 confirmButton = {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(onClick = {
-                            NativeExportUtils.generateThermalReceiptPdf(context, activeFirm, saved, banks.find { it.id == AppPrefs.getPrintingBankId(context, activeFirm.id) })
+                            NativeExportUtils.generateThermalReceiptPdf(context, activeFirm, saved, banks.find { it.id == AppPrefs.getPrintingBankId(context, activeFirm.id) }, parties.find { it.id == saved.partyId })
                             justSavedTxn = null
                         }) { Text("80mm") }
                         Button(onClick = {
-                            NativeExportUtils.generateInvoicePdf(context, activeFirm, saved, true, parties.find { it.id == saved.partyId }?.shipAddr ?: "", "Classic", banks.find { it.id == AppPrefs.getPrintingBankId(context, activeFirm.id) })
+                            NativeExportUtils.shareOrPrintInvoice(context, activeFirm, saved, parties.find { it.id == saved.partyId }, banks.find { it.id == AppPrefs.getPrintingBankId(context, activeFirm.id) })
                             justSavedTxn = null
                         }) { Text("A4 PDF") }
                     }
@@ -1458,17 +1824,18 @@ private fun QuickAddBottomSheet(
                 }
             }
 
-            QuickActionSection(
-                title = "SALES & INCOME",
-                actions = listOf(
-                    QuickAction("sale", "Add Sale", Icons.Default.Receipt, SaleRed),
-                    QuickAction("pay_in", "Payment-In", Icons.Default.ArrowDownward, SuccessGreen),
-                    QuickAction("sale_ret", "Sale Return", Icons.Default.AssignmentReturn, WarningOrange),
-                    QuickAction("challan", "Quotation / Challan", Icons.Default.Description, BrandBlue),
-                    QuickAction("rate_card", "Rate Card Editor", Icons.Default.PriceChange, BrandBlue)
-                ),
-                onAction = onAction
-            )
+            val qCtx = LocalContext.current
+            val gsQuick = AppPrefs.getGeneralSettings(qCtx)
+            val salesActions = buildList {
+                add(QuickAction("sale", "Add Sale", Icons.Default.Receipt, SaleRed))
+                add(QuickAction("pay_in", "Payment-In", Icons.Default.ArrowDownward, SuccessGreen))
+                add(QuickAction("sale_ret", "Sale Return", Icons.Default.AssignmentReturn, WarningOrange))
+                if (gsQuick.enableEstimate || gsQuick.enableDeliveryChallan) add(QuickAction("challan", "Quotation / Challan", Icons.Default.Description, BrandBlue))
+                if (gsQuick.enableProformaInvoice) add(QuickAction("proforma", "Proforma Invoice", Icons.Default.RequestQuote, BrandBlue))
+                if (gsQuick.enableOtherIncome) add(QuickAction("other_income", "Other Income", Icons.Default.TrendingUp, SuccessGreen))
+                add(QuickAction("rate_card", "Rate Card Editor", Icons.Default.PriceChange, BrandBlue))
+            }
+            QuickActionSection(title = "SALES & INCOME", actions = salesActions, onAction = onAction)
 
             QuickActionSection(
                 title = "PURCHASE & EXPENSE",
@@ -1481,17 +1848,18 @@ private fun QuickAddBottomSheet(
                 onAction = onAction
             )
 
+            val itmQuick = AppPrefs.getItemSettings(qCtx)
             QuickActionSection(
                 title = "MASTERS, STOCK & DESK",
-                actions = listOf(
-                    QuickAction("add_party", "Add Party", Icons.Default.PersonAdd, BrandBlue),
-                    QuickAction("add_item", "Add Item", Icons.Default.Add, SuccessGreen),
-                    QuickAction("bom", "Mfg / BOM", Icons.Default.PrecisionManufacturing, BrandBlue),
-                    QuickAction("bank", "Bank Accounts", Icons.Default.AccountBalance, BrandBlue),
-                    QuickAction("cash_adjust", "Cash Adjust", Icons.Default.Payments, SuccessGreen),
-                    QuickAction("godown", "Cheques / Godown", Icons.Default.Warehouse, BrandBlue),
-                    QuickAction("reports", "Reports / PDF", Icons.Default.Assessment, BrandBlue)
-                ),
+                actions = buildList {
+                    add(QuickAction("add_party", "Add Party", Icons.Default.PersonAdd, BrandBlue))
+                    if (itmQuick.enableItem) add(QuickAction("add_item", "Add Item", Icons.Default.Add, SuccessGreen))
+                    if (itmQuick.manufacturingEnabled) add(QuickAction("bom", "Mfg / BOM", Icons.Default.PrecisionManufacturing, BrandBlue))
+                    add(QuickAction("bank", "Bank Accounts", Icons.Default.AccountBalance, BrandBlue))
+                    add(QuickAction("cash_adjust", "Cash Adjust", Icons.Default.Payments, SuccessGreen))
+                    add(QuickAction("godown", "Cheques / Godown", Icons.Default.Warehouse, BrandBlue))
+                    add(QuickAction("reports", "Reports / PDF", Icons.Default.Assessment, BrandBlue))
+                },
                 onAction = onAction
             )
         }

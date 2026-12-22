@@ -1,14 +1,20 @@
 package com.salab.accounting.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -18,29 +24,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
-import android.content.Intent
-import android.net.Uri
-import android.widget.Toast
-import androidx.compose.ui.platform.LocalContext
-import com.salab.accounting.data.AccountingEngine
-import com.salab.accounting.data.BankEntity
-import com.salab.accounting.data.FirmEntity
-import com.salab.accounting.data.ItemEntity
-import com.salab.accounting.data.NativeExportUtils
-import com.salab.accounting.data.PartyEntity
-import com.salab.accounting.data.ProductionEntity
-import com.salab.accounting.data.TxnEntity
+import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlin.math.abs
 
-data class SizeVariant(val name: String, val stock: Double = 0.0, val rate: Double = 0.0)
+data class SizeVariant(
+    val name: String,
+    val stock: Double = 0.0,
+    val rate: Double = 0.0,
+    val wholeRate: Double = 0.0,
+    val remark: String? = null
+)
 
 fun parseVariants(json: String): List<SizeVariant> {
     return try {
@@ -53,6 +58,14 @@ fun parseVariants(json: String): List<SizeVariant> {
 
 fun variantsToJson(list: List<SizeVariant>): String = Gson().toJson(list)
 
+private fun fmtItemNum(v: Double): String =
+    if (v % 1.0 == 0.0) "%.0f".format(Locale.US, v) else "%.2f".format(Locale.US, v)
+
+private fun fmtItemStock1(v: Double): String =
+    if (v % 1.0 == 0.0) "%.1f".format(Locale.US, v) else "%.2f".format(Locale.US, v)
+
+// ---------- ADD / EDIT PARTY DIALOG (WITH PHONE / PAN / AADHAAR & INVOICE PRINT TOGGLES!) ----------
+
 @Composable
 fun AddEditPartyDialog(
     firmId: Long,
@@ -60,14 +73,30 @@ fun AddEditPartyDialog(
     onDismiss: () -> Unit,
     onSave: (PartyEntity) -> Unit
 ) {
-    var name by remember { mutableStateOf(existing?.name ?: "") }
-    var phone by remember { mutableStateOf(existing?.phone ?: "") }
-    var gstin by remember { mutableStateOf(existing?.gstin ?: "") }
-    var addr by remember { mutableStateOf(existing?.addr ?: "") }
-    var shipAddr by remember { mutableStateOf(existing?.shipAddr ?: "") }
-    var groupName by remember { mutableStateOf(existing?.groupName ?: "General") }
-    var balText by remember { mutableStateOf(existing?.bal?.toString() ?: "0") }
-    var creditLimitText by remember { mutableStateOf(existing?.creditLimit?.toString() ?: "0") }
+    val context = LocalContext.current
+    val ptyCfg = remember { AppPrefs.getPartySettings(context) }
+    val existingMeta = remember(existing?.id) {
+        existing?.let { AppPrefs.getPartyMeta(context, it.id) } ?: PartyExtraMeta()
+    }
+
+    var name by remember(existing?.id) { mutableStateOf(existing?.name ?: "") }
+    var phone by remember(existing?.id) { mutableStateOf(existing?.phone ?: "") }
+    var showPhoneOnInv by remember(existing?.id) { mutableStateOf(existingMeta.showPhoneOnInv) }
+    var gstin by remember(existing?.id) { mutableStateOf(existing?.gstin ?: "") }
+    var pan by remember(existing?.id) { mutableStateOf(existingMeta.pan) }
+    var showPanOnInv by remember(existing?.id) { mutableStateOf(if (existing == null) ptyCfg.field2ShowInPrint else existingMeta.showPanOnInv) }
+    var aadhar by remember(existing?.id) { mutableStateOf(existingMeta.aadhar) }
+    var showAadharOnInv by remember(existing?.id) { mutableStateOf(if (existing == null) ptyCfg.field1ShowInPrint else existingMeta.showAadharOnInv) }
+    var extra3 by remember(existing?.id) { mutableStateOf(existingMeta.extraField3.orEmpty()) }
+    var showExtra3OnInv by remember(existing?.id) { mutableStateOf(if (existing == null) ptyCfg.field3ShowInPrint else existingMeta.showExtra3OnInv) }
+    var extraDate by remember(existing?.id) { mutableStateOf(existingMeta.extraDate.orEmpty()) }
+    var showExtraDateOnInv by remember(existing?.id) { mutableStateOf(if (existing == null) ptyCfg.dateFieldShowInPrint else existingMeta.showExtraDateOnInv) }
+    var openingLoyaltyText by remember(existing?.id) { mutableStateOf(if (existingMeta.openingLoyaltyPoints > 0.0) fmtItemNum(existingMeta.openingLoyaltyPoints) else "0") }
+    var addr by remember(existing?.id) { mutableStateOf(existing?.addr ?: "") }
+    var shipAddr by remember(existing?.id) { mutableStateOf(existing?.shipAddr ?: "") }
+    var groupName by remember(existing?.id) { mutableStateOf(existing?.groupName ?: "General") }
+    var balText by remember(existing?.id) { mutableStateOf(existing?.bal?.toString() ?: "0") }
+    var creditLimitText by remember(existing?.id) { mutableStateOf(existing?.creditLimit?.toString() ?: "0") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -77,14 +106,115 @@ fun AddEditPartyDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Party Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = gstin, onValueChange = { gstin = it }, label = { Text("GSTIN (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Party Name *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it.filter { ch -> ch.isDigit() || ch == '+' || ch == ' ' }.take(15) },
+                    label = { Text("Phone Number") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showPhoneOnInv = !showPhoneOnInv },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = showPhoneOnInv,
+                        onCheckedChange = { showPhoneOnInv = it },
+                        modifier = Modifier.size(30.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Print Phone No. on Invoice PDF", fontSize = 11.5.sp, color = TextDark)
+                }
+
+                if (ptyCfg.gstinEnabled) {
+                    OutlinedTextField(value = gstin, onValueChange = { gstin = it.uppercase().take(15) }, label = { Text("GSTIN (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+
+                if (ptyCfg.field1Enabled || ptyCfg.field2Enabled || ptyCfg.field3Enabled || ptyCfg.dateFieldEnabled) {
+                    HorizontalDivider(color = Color(0xFFE2E8F0))
+                    Text("Additional Fields", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                }
+
+                if (ptyCfg.field1Enabled) {
+                    OutlinedTextField(value = aadhar, onValueChange = { aadhar = it.take(24) }, label = { Text("${ptyCfg.field1Label} (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(modifier = Modifier.fillMaxWidth().clickable { showAadharOnInv = !showAadharOnInv }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = showAadharOnInv, onCheckedChange = { showAadharOnInv = it }, modifier = Modifier.size(30.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Print ${ptyCfg.field1Label} on Invoice", fontSize = 11.5.sp, color = TextDark)
+                    }
+                }
+
+                if (ptyCfg.field2Enabled) {
+                    OutlinedTextField(value = pan, onValueChange = { pan = it.uppercase().take(20) }, label = { Text("${ptyCfg.field2Label} (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(modifier = Modifier.fillMaxWidth().clickable { showPanOnInv = !showPanOnInv }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = showPanOnInv, onCheckedChange = { showPanOnInv = it }, modifier = Modifier.size(30.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Print ${ptyCfg.field2Label} on Invoice", fontSize = 11.5.sp, color = TextDark)
+                    }
+                }
+
+                if (ptyCfg.field3Enabled) {
+                    OutlinedTextField(value = extra3, onValueChange = { extra3 = it.take(40) }, label = { Text("${ptyCfg.field3Label} (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(modifier = Modifier.fillMaxWidth().clickable { showExtra3OnInv = !showExtra3OnInv }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = showExtra3OnInv, onCheckedChange = { showExtra3OnInv = it }, modifier = Modifier.size(30.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Print ${ptyCfg.field3Label} on Invoice", fontSize = 11.5.sp, color = TextDark)
+                    }
+                }
+
+                if (ptyCfg.dateFieldEnabled) {
+                    OutlinedTextField(
+                        value = extraDate,
+                        onValueChange = { extraDate = it },
+                        label = { Text("${ptyCfg.dateFieldLabel} (YYYY-MM-DD)") },
+                        singleLine = true,
+                        trailingIcon = { IconButton(onClick = { showAndroidDatePicker(context, extraDate) { extraDate = it } }) { Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp)) } },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(modifier = Modifier.fillMaxWidth().clickable { showExtraDateOnInv = !showExtraDateOnInv }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = showExtraDateOnInv, onCheckedChange = { showExtraDateOnInv = it }, modifier = Modifier.size(30.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Print ${ptyCfg.dateFieldLabel} on Invoice", fontSize = 11.5.sp, color = TextDark)
+                    }
+                }
+
+                HorizontalDivider(color = Color(0xFFE2E8F0))
                 OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text("Billing Address") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = shipAddr, onValueChange = { shipAddr = it }, label = { Text("Shipping Address (Optional)") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = groupName, onValueChange = { groupName = it }, label = { Text("Group (General / Wholesale / Retail)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = balText, onValueChange = { balText = it }, label = { Text(if (existing == null) "Opening Balance (+ Get / - Give)" else "Live Balance (Adjust Carefully)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = creditLimitText, onValueChange = { creditLimitText = it }, label = { Text("Credit Limit (₹)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (ptyCfg.shippingAddressEnabled) {
+                    OutlinedTextField(value = shipAddr, onValueChange = { shipAddr = it }, label = { Text("Shipping Address (Optional)") }, modifier = Modifier.fillMaxWidth())
+                }
+                if (ptyCfg.partyGroupingEnabled) {
+                    OutlinedTextField(value = groupName, onValueChange = { groupName = it }, label = { Text("Group (General / Wholesale / Retail)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+                if (ptyCfg.loyaltyPointsEnabled) {
+                    OutlinedTextField(value = openingLoyaltyText, onValueChange = { openingLoyaltyText = it }, label = { Text("Opening / Manual Loyalty Points") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                }
+                OutlinedTextField(
+                    value = balText,
+                    onValueChange = { balText = it },
+                    label = { Text(if (existing == null) "Opening Balance (+ Get / - Give)" else "Live Balance (Adjust Carefully)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = creditLimitText,
+                    onValueChange = { creditLimitText = it },
+                    label = { Text("Credit Limit (₹)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
@@ -92,9 +222,26 @@ fun AddEditPartyDialog(
                 onClick = {
                     if (name.isNotBlank()) {
                         val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                        val partyId = existing?.id ?: System.currentTimeMillis()
+                        AppPrefs.setPartyMeta(
+                            context,
+                            partyId,
+                            PartyExtraMeta(
+                                aadhar = aadhar.trim(),
+                                pan = pan.trim().uppercase(),
+                                showPhoneOnInv = showPhoneOnInv,
+                                showPanOnInv = showPanOnInv,
+                                showAadharOnInv = showAadharOnInv,
+                                extraField3 = extra3.trim().takeIf { it.isNotEmpty() },
+                                showExtra3OnInv = showExtra3OnInv,
+                                extraDate = extraDate.trim().takeIf { it.isNotEmpty() },
+                                showExtraDateOnInv = showExtraDateOnInv,
+                                openingLoyaltyPoints = (openingLoyaltyText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                            )
+                        )
                         onSave(
                             PartyEntity(
-                                id = existing?.id ?: System.currentTimeMillis(),
+                                id = partyId,
                                 firmId = firmId,
                                 name = name.trim(),
                                 phone = phone.trim(),
@@ -108,6 +255,8 @@ fun AddEditPartyDialog(
                                 lastDate = existing?.lastDate?.ifBlank { today } ?: today
                             )
                         )
+                    } else {
+                        Toast.makeText(context, "Party Name required hai", Toast.LENGTH_SHORT).show()
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
@@ -116,6 +265,8 @@ fun AddEditPartyDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
+
+// ---------- PARTY DETAILS SHEET ----------
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -136,6 +287,11 @@ fun PartyDetailsSheet(
     val context = LocalContext.current
     val printingBank = remember(banks, firm?.id) {
         firm?.let { f -> banks.find { it.id == AppPrefs.getPrintingBankId(context, f.id) } }
+    }
+    val ptyCfg = AppPrefs.getPartySettings(context)
+    val partyMeta = AppPrefs.getPartyMeta(context, party.id)
+    val liveLoyaltyPts = remember(party.id, partyMeta.openingLoyaltyPoints, partyTxns, ptyCfg.loyaltyPointsPer100) {
+        AccountingEngine.computePartyLoyaltyPoints(party.id, partyMeta.openingLoyaltyPoints, ptyCfg.loyaltyPointsPer100, partyTxns)
     }
     var confirmDelete by remember { mutableStateOf(false) }
     var deletingTxn by remember { mutableStateOf<TxnEntity?>(null) }
@@ -166,7 +322,7 @@ fun PartyDetailsSheet(
     fun sendReminder() {
         val firmName = firm?.name ?: "our firm"
         val label = if (party.bal >= 0) "pending balance" else "payable balance"
-        val msg = "Namaste ${party.name}, $firmName ki taraf se reminder: Aapka $label Rs. %.2f hai. Kripya jaldi clear karein. Dhanyavaad!".format(kotlin.math.abs(party.bal))
+        val msg = "Namaste ${party.name}, $firmName ki taraf se reminder: Aapka $label Rs. %.2f hai. Kripya jaldi clear karein. Dhanyavaad!".format(abs(party.bal))
         val digits = party.phone.filter { it.isDigit() }
         try {
             if (digits.length >= 10) {
@@ -194,13 +350,7 @@ fun PartyDetailsSheet(
                     IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
                 },
                 title = {
-                    Text(
-                        "Party Details",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Text("Party Details", fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
                 actions = {
                     IconButton(onClick = onEdit) {
@@ -286,7 +436,6 @@ fun PartyDetailsSheet(
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. Soft Blue Summary Card (matches reference screenshot!)
             item {
                 Surface(
                     color = Color.White,
@@ -315,18 +464,37 @@ fun PartyDetailsSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 if (party.phone.isNotBlank()) {
-                                    Text("Ph: ${party.phone}", fontSize = 12.5.sp, color = TextMuted)
+                                    Text(
+                                        "Ph: ${party.phone}${if (partyMeta.showPhoneOnInv) " (Inv ✓)" else " (Hidden)"}",
+                                        fontSize = 12.sp,
+                                        color = TextMuted
+                                    )
                                 } else {
                                     Text(
-                                        "Add Phone",
-                                        fontSize = 13.sp,
+                                        "Add Phone / PAN / Aadhaar",
+                                        fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = BrandBlue,
                                         modifier = Modifier.clickable { onEdit() }
                                     )
                                 }
-                                if (party.gstin.isNotBlank()) {
+                                if (ptyCfg.gstinEnabled && party.gstin.isNotBlank()) {
                                     Text("GSTIN: ${party.gstin}", fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (ptyCfg.field1Enabled && partyMeta.aadhar.isNotBlank()) {
+                                    Text("${ptyCfg.field1Label}: ${partyMeta.aadhar}${if (partyMeta.showAadharOnInv && ptyCfg.field1ShowInPrint) " (Inv ✓)" else " (Hidden)"}", fontSize = 11.sp, color = TextMuted)
+                                }
+                                if (ptyCfg.field2Enabled && partyMeta.pan.isNotBlank()) {
+                                    Text("${ptyCfg.field2Label}: ${partyMeta.pan}${if (partyMeta.showPanOnInv && ptyCfg.field2ShowInPrint) " (Inv ✓)" else " (Hidden)"}", fontSize = 11.sp, color = TextMuted)
+                                }
+                                if (ptyCfg.field3Enabled && !partyMeta.extraField3.isNullOrBlank()) {
+                                    Text("${ptyCfg.field3Label}: ${partyMeta.extraField3}${if (partyMeta.showExtra3OnInv && ptyCfg.field3ShowInPrint) " (Inv ✓)" else " (Hidden)"}", fontSize = 11.sp, color = TextMuted)
+                                }
+                                if (ptyCfg.dateFieldEnabled && !partyMeta.extraDate.isNullOrBlank()) {
+                                    Text("${ptyCfg.dateFieldLabel}: ${partyMeta.extraDate}${if (partyMeta.showExtraDateOnInv && ptyCfg.dateFieldShowInPrint) " (Inv ✓)" else " (Hidden)"}", fontSize = 11.sp, color = TextMuted)
+                                }
+                                if (ptyCfg.loyaltyPointsEnabled) {
+                                    Text("Loyalty Points: ${fmtItemNum(liveLoyaltyPts)} pts", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
                                 }
                             }
                             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -339,7 +507,7 @@ fun PartyDetailsSheet(
                                     )
                                     Spacer(Modifier.width(3.dp))
                                     Text(
-                                        "${if (party.bal >= 0) "Receivable" else "Payable"}: ₹ %.0f".format(kotlin.math.abs(party.bal)),
+                                        "${if (party.bal >= 0) "Receivable" else "Payable"}: ₹ %.0f".format(abs(party.bal)),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (party.bal >= 0) SuccessGreen else WarningOrange,
@@ -370,7 +538,6 @@ fun PartyDetailsSheet(
 
                         HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(top = 6.dp))
 
-                        // Send Reminder | Send Statement Action Strip
                         Row(
                             modifier = Modifier.fillMaxWidth().height(46.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -409,7 +576,6 @@ fun PartyDetailsSheet(
                 }
             }
 
-            // 2. Search Transactions + Filter Funnel Bar
             item {
                 Surface(color = Color.White, shape = RoundedCornerShape(10.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -470,7 +636,6 @@ fun PartyDetailsSheet(
                 }
             }
 
-            // 3. Transaction Cards (Clean reference style with Print / Share / More!)
             if (filteredTxns.isEmpty()) {
                 item {
                     Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -502,16 +667,9 @@ fun PartyDetailsSheet(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.Top
                             ) {
-                                Text(
-                                    t.type,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextDark
-                                )
+                                Text(t.type, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextDark)
                                 Column(horizontalAlignment = Alignment.End) {
-                                    if (t.no.isNotBlank()) {
-                                        Text("#${t.no}", fontSize = 12.sp, color = TextMuted)
-                                    }
+                                    if (t.no.isNotBlank()) Text("#${t.no}", fontSize = 12.sp, color = TextMuted)
                                     Text(formatDisplayDateShort(t.date), fontSize = 11.5.sp, color = TextMuted)
                                 }
                             }
@@ -523,14 +681,7 @@ fun PartyDetailsSheet(
                                 Row(horizontalArrangement = Arrangement.spacedBy(22.dp), modifier = Modifier.weight(1f)) {
                                     Column {
                                         Text("Total", fontSize = 11.sp, color = TextMuted)
-                                        Text(
-                                            "₹ %.0f".format(t.total),
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = TextDark,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                        Text("₹ %.0f".format(t.total), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextDark, maxLines = 1, softWrap = false)
                                     }
                                     Column {
                                         Text(if (isPayment) "Mode" else "Balance", fontSize = 11.sp, color = TextMuted)
@@ -549,13 +700,13 @@ fun PartyDetailsSheet(
                                     if (firm != null) {
                                         IconButton(
                                             modifier = Modifier.size(34.dp),
-                                            onClick = { NativeExportUtils.generateThermalReceiptPdf(context, firm, t, printingBank) }
+                                            onClick = { NativeExportUtils.generateThermalReceiptPdf(context, firm, t, printingBank, party) }
                                         ) {
                                             Icon(Icons.Default.Print, contentDescription = "Thermal Print", tint = TextMuted, modifier = Modifier.size(20.dp))
                                         }
                                         IconButton(
                                             modifier = Modifier.size(34.dp),
-                                            onClick = { NativeExportUtils.generateInvoicePdf(context, firm, t, true, party.shipAddr, "Classic", printingBank) }
+                                            onClick = { NativeExportUtils.shareOrPrintInvoice(context, firm, t, party, printingBank) }
                                         ) {
                                             Icon(Icons.Default.Share, contentDescription = "Share PDF", tint = TextMuted, modifier = Modifier.size(20.dp))
                                         }
@@ -577,7 +728,7 @@ fun PartyDetailsSheet(
                                                 DropdownMenuItem(
                                                     text = { Text("Share A4 PDF") },
                                                     leadingIcon = { Icon(Icons.Default.PictureAsPdf, null, tint = BrandBlue) },
-                                                    onClick = { rowMenuExpanded = false; NativeExportUtils.generateInvoicePdf(context, firm, t, true, party.shipAddr, "Classic", printingBank) }
+                                                    onClick = { rowMenuExpanded = false; NativeExportUtils.shareOrPrintInvoice(context, firm, t, party, printingBank) }
                                                 )
                                             }
                                             if (onDeleteTxn != null) {
@@ -614,6 +765,7 @@ fun PartyDetailsSheet(
                     "Payment-In" to "Take Payment (Payment-In)",
                     "Sale Return" to "Sale Return (Credit Note)",
                     "Quotation" to "Estimate / Quotation",
+                    "Proforma Invoice" to "Proforma Invoice",
                     "Delivery Challan" to "Delivery Challan",
                     "Purchase" to "Add Purchase Bill",
                     "Payment-Out" to "Payment-Out"
@@ -648,7 +800,7 @@ fun PartyDetailsSheet(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete Party?") },
-            text = { Text("\"${party.name}\" ko delete karna chahte hain?${if (kotlin.math.abs(party.bal) > 0.01 || partyTxns.isNotEmpty()) "\n\nWarning: Balance ₹%.2f aur ${partyTxns.size} linked entries maujood hain!".format(party.bal) else ""}") },
+            text = { Text("\"${party.name}\" ko delete karna chahte hain?${if (abs(party.bal) > 0.01 || partyTxns.isNotEmpty()) "\n\nWarning: Balance ₹%.2f aur ${partyTxns.size} linked entries maujood hain!".format(party.bal) else ""}") },
             confirmButton = {
                 Button(
                     onClick = { confirmDelete = false; onDelete() },
@@ -660,7 +812,10 @@ fun PartyDetailsSheet(
     }
 
     deletingTxn?.let { target ->
-        AlertDialog(
+        var delPinOk by remember(target.id) { mutableStateOf(!(AppPrefs.getTransactionSettings(context).passcodeForEditDelete && AppPrefs.getPin(context).isNotBlank())) }
+        if (!delPinOk) {
+            PinVerifyDialog(expectedPin = AppPrefs.getPin(context), actionLabel = "Delete ${target.type}", onVerified = { delPinOk = true }, onDismiss = { deletingTxn = null })
+        } else AlertDialog(
             onDismissRequest = { deletingTxn = null },
             title = { Text("Delete ${target.type} #${target.no}?") },
             text = { Text("Delete karne par party balance aur stock reverse ho jayega.") },
@@ -678,6 +833,1273 @@ fun PartyDetailsSheet(
         )
     }
 }
+
+// ---------- ITEM DETAILS SHEET (MATCHES REFERENCE SCREENSHOT 1000179879.jpg!) ----------
+
+private data class ItemLedgerRow(
+    val title: String,
+    val sub: String,
+    val qtyText: String,
+    val amtText: String,
+    val isNegative: Boolean,
+    val sortDate: String,
+    val txn: TxnEntity? = null,
+    val prod: ProductionEntity? = null
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ItemDetailsSheet(
+    firm: FirmEntity,
+    item: ItemEntity,
+    boms: List<BomEntity>,
+    txns: List<TxnEntity>,
+    productions: List<ProductionEntity>,
+    onBack: () -> Unit,
+    onEditItem: () -> Unit,
+    onOpenSizeMatrix: () -> Unit,
+    onAdjustStock: (variantName: String) -> Unit,
+    onManufacture: (variantName: String) -> Unit,
+    onOpenTxn: (TxnEntity) -> Unit,
+    onEditProduction: (ProductionEntity) -> Unit,
+    onDeleteItem: () -> Unit
+) {
+    val context = LocalContext.current
+    val variants = remember(item.variantsJson) { parseVariants(item.variantsJson) }
+    val itemMeta = AppPrefs.getItemMeta(context, item.id)
+    val mfgCostUnit = remember(item.id, item.purchRate, boms) {
+        AccountingEngine.computeItemBomMfgCost(item, boms, "")
+    }
+    val effectiveCostRate = if (item.purchRate > 0.0) item.purchRate else if (mfgCostUnit > 0.0) mfgCostUnit else 0.0
+    val stockValue = item.stock * effectiveCostRate
+    var showMenu by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    val ledgerRows = remember(item.id, txns, productions) {
+        val list = mutableListOf<ItemLedgerRow>()
+        val lineType = object : TypeToken<List<BillLine>>() {}.type
+        txns.forEach { t ->
+            val lines: List<BillLine> = try { Gson().fromJson(t.itemsJson, lineType) ?: emptyList() } catch (_: Exception) { emptyList() }
+            lines.filter { it.itemId == item.id }.forEach { l ->
+                val isOut = t.type in listOf("Sale", "Delivery Challan", "Purchase Return")
+                val vqMap = l.variantQtys
+                val vDesc = when {
+                    !vqMap.isNullOrEmpty() -> vqMap.entries.filter { it.value > 0.0 }.joinToString(", ") { "${it.key}:${fmtItemNum(it.value)}" }
+                    l.variantName.isNotBlank() -> l.variantName
+                    else -> ""
+                }
+                val titleStr = if (t.type == "Quotation") "Estimate/Quotation" else t.type
+                val subStr = buildString {
+                    append(formatDisplayDateSlash(t.date))
+                    if (t.no.isNotBlank()) append(" • #${t.no}")
+                    if (vDesc.isNotBlank()) append(" • [$vDesc]")
+                }
+                list.add(
+                    ItemLedgerRow(
+                        title = titleStr,
+                        sub = subStr,
+                        qtyText = if (l.freeQty > 0.0) "${fmtItemStock1(l.qty)} + ${fmtItemNum(l.freeQty)} Free ${l.unit}" else "${fmtItemStock1(l.qty)} ${l.unit}",
+                        amtText = "₹ ${fmtItemNum(l.total)}",
+                        isNegative = isOut,
+                        sortDate = t.date,
+                        txn = t
+                    )
+                )
+            }
+            if (t.type == "Godown Transfer" && AccountingEngine.parseGodownXferLink(t.note)?.itemId == item.id) {
+                list.add(
+                    ItemLedgerRow(
+                        title = "Godown Transfer",
+                        sub = "${formatDisplayDateSlash(t.date)} • ${t.partyName}",
+                        qtyText = "${fmtItemStock1(t.total)} ${item.unit}",
+                        amtText = "-",
+                        isNegative = false,
+                        sortDate = t.date,
+                        txn = t
+                    )
+                )
+            }
+            if (t.type == "Stock Adjust") {
+                AccountingEngine.parseStockAdjLink(t.note)?.takeIf { it.itemId == item.id }?.let { adj ->
+                    val sgn = if (adj.signedDelta >= 0) "+" else ""
+                    val vTag = if (adj.variantName.isNotBlank()) " • [${adj.variantName}]" else ""
+                    list.add(
+                        ItemLedgerRow(
+                            title = "Stock Adjust",
+                            sub = "${formatDisplayDateSlash(t.date)}$vTag",
+                            qtyText = "$sgn${fmtItemStock1(adj.signedDelta)} ${item.unit}",
+                            amtText = "₹ ${fmtItemNum(t.total)}",
+                            isNegative = adj.signedDelta < 0,
+                            sortDate = t.date,
+                            txn = t
+                        )
+                    )
+                }
+            }
+        }
+        productions.forEach { p ->
+            val pv = AccountingEngine.parseProdVariant(p)
+            if (p.fgId == item.id) {
+                list.add(
+                    ItemLedgerRow(
+                        title = "Manufactured (BOM)",
+                        sub = "${formatDisplayDateSlash(p.date)}${if (pv.isNotBlank()) " • [$pv]" else ""}",
+                        qtyText = "+${fmtItemStock1(p.qtyProduced)} ${item.unit}",
+                        amtText = "₹ ${fmtItemNum(p.totalCost)}",
+                        isNegative = false,
+                        sortDate = p.date,
+                        prod = p
+                    )
+                )
+            }
+            AccountingEngine.parseProdUsedList(p.note).filter { !it.isFg && it.itemId == item.id }.forEach { rm ->
+                val pvStr = AccountingEngine.parseProdVariant(p)
+                list.add(
+                    ItemLedgerRow(
+                        title = "Used in ${p.fgName}",
+                        sub = "${formatDisplayDateSlash(p.date)}${if (pvStr.isNotBlank()) " • [$pvStr]" else ""}",
+                        qtyText = "-${fmtItemStock1(rm.qty)} ${item.unit}",
+                        amtText = "₹ ${fmtItemNum(rm.qty * item.purchRate)}",
+                        isNegative = true,
+                        sortDate = p.date,
+                        prod = p
+                    )
+                )
+            }
+        }
+        list.sortedByDescending { it.sortDate }
+    }
+
+    fun exportItemExcel() {
+        val ds = ReportDataset(
+            reportId = "item_detail_export",
+            title = "Item Ledger — ${item.name}",
+            category = "Item/Stock reports",
+            dateRangeLabel = "All Transactions",
+            kpis = listOf(
+                ReportKpi("In Stock", "${fmtItemStock1(item.stock)} ${item.unit}"),
+                ReportKpi("Stock Value", "Rs. %.2f".format(stockValue)),
+                ReportKpi("MFG Cost", "Rs. %.2f".format(mfgCostUnit))
+            ),
+            headers = listOf("Transaction", "Details", "Quantity", "Amount"),
+            rows = ledgerRows.map { listOf(it.title, it.sub, it.qtyText, it.amtText) },
+            numericCols = setOf(3)
+        )
+        NativeExportUtils.exportXlsxReport(context, firm, ds, saveToDownloads = false)
+    }
+
+    Scaffold(
+        containerColor = Color(0xFFF3F6FA),
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
+                },
+                title = { Text("Item Details", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = TextDark) },
+                actions = {
+                    // xls Export Badge
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .background(Color(0xFF1E8E3E), RoundedCornerShape(5.dp))
+                            .clip(RoundedCornerShape(5.dp))
+                            .clickable { exportItemExcel() }
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("xls", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                    }
+                    IconButton(onClick = onEditItem) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit Item", tint = BrandBlue)
+                    }
+                    Box {
+                        IconButton(onClick = { showMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More", tint = TextDark)
+                        }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Edit Item & Variants") },
+                                leadingIcon = { Icon(Icons.Default.Edit, null, tint = BrandBlue) },
+                                onClick = { showMenu = false; onEditItem() }
+                            )
+                            if (variants.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("Quick Size Stock Matrix") },
+                                    leadingIcon = { Icon(Icons.Default.Tune, null, tint = SuccessGreen) },
+                                    onClick = { showMenu = false; onOpenSizeMatrix() }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Delete Item", color = SaleRed) },
+                                leadingIcon = { Icon(Icons.Default.Delete, null, tint = SaleRed) },
+                                onClick = { showMenu = false; confirmDelete = true }
+                            )
+                        }
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            Surface(color = Color.White, shadowElevation = 10.dp) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Button(
+                        onClick = { onAdjustStock(variants.firstOrNull()?.name ?: "") },
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                        shape = RoundedCornerShape(28.dp),
+                        modifier = Modifier.weight(1f).height(46.dp)
+                    ) {
+                        Text("Adjust Stock", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, softWrap = false)
+                    }
+                    Button(
+                        onClick = { onManufacture(variants.firstOrNull()?.name ?: "") },
+                        colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
+                        shape = RoundedCornerShape(28.dp),
+                        modifier = Modifier.weight(1f).height(46.dp)
+                    ) {
+                        Text("Manufacture", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.padding(padding).fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Top Item Summary Card (matches reference 1000179879.jpg!)
+            item {
+                Surface(color = Color.White, shape = RoundedCornerShape(14.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(item.name.uppercase(), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                val subMeta = buildList {
+                                    add("Unit: ${item.unit}")
+                                    if (item.secUnit.isNotBlank() && item.conv > 0) add("1 ${item.unit} = ${fmtItemNum(item.conv)} ${item.secUnit}")
+                                    if (item.hsn.isNotBlank()) add("HSN: ${item.hsn}")
+                                    add("GST ${fmtItemNum(item.gst)}%")
+                                }.joinToString("  •  ")
+                                Text(subMeta, fontSize = 11.sp, color = TextMuted)
+                            }
+                            Surface(color = Color(0xFFF1F5F9), shape = RoundedCornerShape(6.dp)) {
+                                Text(
+                                    item.type.uppercase(),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF475569),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Sale Price", fontSize = 11.5.sp, color = TextMuted)
+                                Text("₹ ${fmtItemNum(item.saleRate)}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Purchase Price", fontSize = 11.5.sp, color = TextMuted)
+                                Text("₹ ${fmtItemNum(item.purchRate)}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                            }
+                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                Text("In Stock", fontSize = 11.5.sp, color = TextMuted)
+                                Text(
+                                    fmtItemStock1(item.stock),
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (item.stock <= 0 || (item.minStock > 0 && item.stock <= item.minStock)) SaleRed else SuccessGreen
+                                )
+                            }
+                        }
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Stock Value", fontSize = 11.5.sp, color = TextMuted)
+                                Text("₹ %.2f".format(stockValue), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("MFG. Cost", fontSize = 11.5.sp, color = TextMuted)
+                                Text("₹ %.2f".format(mfgCostUnit), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                            }
+                            if (item.wholeRate > 0.0) {
+                                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                    Text("Wholesale", fontSize = 11.5.sp, color = TextMuted)
+                                    Text("₹ ${fmtItemNum(item.wholeRate)}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+
+                        if (itemMeta.description.isNotBlank() || item.code.isNotBlank() || itemMeta.batchTracking) {
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (item.code.isNotBlank()) {
+                                    Surface(color = BgLight, shape = RoundedCornerShape(6.dp)) {
+                                        Text("Code: ${item.code}", fontSize = 10.5.sp, color = TextMuted, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                                    }
+                                }
+                                if (itemMeta.batchTracking) {
+                                    Surface(color = BrandBlueLight, shape = RoundedCornerShape(6.dp)) {
+                                        Text("Batch Tracking ON", fontSize = 10.5.sp, color = BrandBlue, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                                    }
+                                }
+                            }
+                            if (itemMeta.description.isNotBlank()) {
+                                Text(itemMeta.description, fontSize = 11.5.sp, color = TextMuted)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Variant-wise Stock & Quick Actions Card (ONLY when item has variants!)
+            if (variants.isNotEmpty()) {
+                item {
+                    Surface(color = Color.White, shape = RoundedCornerShape(14.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Variant Stock (${variants.size})", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = TextDark)
+                                TextButton(onClick = onEditItem, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                    Text("Edit Variants", fontSize = 12.sp, color = BrandBlue, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            variants.forEach { v ->
+                                val vMfg = AccountingEngine.computeItemBomMfgCost(item, boms, v.name)
+                                Surface(color = BgLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                            Text(v.name, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = TextDark)
+                                            Text(
+                                                "Rate: ₹${fmtItemNum(if (v.rate > 0) v.rate else item.saleRate)}${if (vMfg > 0) "  •  MFG: ₹%.2f".format(vMfg) else ""}",
+                                                fontSize = 10.5.sp,
+                                                color = TextMuted
+                                            )
+                                        }
+                                        Text(
+                                            "${fmtItemStock1(v.stock)} ${item.unit}",
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 13.5.sp,
+                                            color = if (v.stock <= 0) SaleRed else SuccessGreen,
+                                            modifier = Modifier.padding(end = 8.dp)
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            OutlinedButton(
+                                                onClick = { onAdjustStock(v.name) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(28.dp)
+                                            ) { Text("±", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                            Button(
+                                                onClick = { onManufacture(v.name) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(28.dp)
+                                            ) { Text("Mfg", fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Stock Transactions Header + Rows
+            item {
+                Text("Stock Transactions", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextDark, modifier = Modifier.padding(top = 4.dp, start = 2.dp))
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Transactions", fontSize = 12.sp, color = TextMuted, modifier = Modifier.weight(1.6f))
+                    Text("Quantity", fontSize = 12.sp, color = TextMuted, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                    Text("Total Amount", fontSize = 12.sp, color = TextMuted, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                }
+            }
+
+            if (ledgerRows.isEmpty()) {
+                item {
+                    Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        Box(modifier = Modifier.padding(28.dp), contentAlignment = Alignment.Center) {
+                            Text("Abhi is item ka koi stock movement nahi hai.", color = TextMuted, fontSize = 13.sp)
+                        }
+                    }
+                }
+            } else {
+                items(ledgerRows) { row ->
+                    Surface(
+                        color = Color.White,
+                        shape = RoundedCornerShape(10.dp),
+                        shadowElevation = 0.5.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val rt = row.txn
+                                val rp = row.prod
+                                when {
+                                    rt != null -> onOpenTxn(rt)
+                                    rp != null -> onEditProduction(rp)
+                                }
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1.6f).padding(end = 6.dp)) {
+                                Text(row.title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(row.sub, fontSize = 11.sp, color = TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(
+                                row.qtyText,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (row.isNegative) SaleRed else TextDark,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                row.amtText,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextDark,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(12.dp)) }
+        }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete Item Permanently?", fontWeight = FontWeight.Bold, color = SaleRed) },
+            text = { Text("\"${item.name}\" ko delete karna chahte hain? Purane bills me item name safe rahega, par ye item master & BOM list se hat jayega.") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
+                    onClick = { confirmDelete = false; onDeleteItem() }
+                ) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+// ---------- FULL-SCREEN ADD / EDIT ITEM EDITOR (MATCHES 1000179880.jpg & 1000179881.jpg!) ----------
+
+private data class EditableVariantRow(
+    val id: Long,
+    val origName: String,
+    val name: String,
+    val stockText: String,
+    val rateText: String,
+    val wholeRate: Double = 0.0,
+    val remark: String? = null
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ItemEditorScreen(
+    firmId: Long,
+    existing: ItemEntity?,
+    boms: List<BomEntity>,
+    onBack: () -> Unit,
+    onOpenBomEditor: (savedItem: ItemEntity, variantName: String) -> Unit,
+    onDelete: ((ItemEntity) -> Unit)? = null,
+    onSave: (item: ItemEntity, renamedVariantMap: Map<String, String>) -> Unit
+) {
+    val context = LocalContext.current
+    val taxCfg = remember { AppPrefs.getTaxGstSettings(context) }
+    val itemCfg = remember { AppPrefs.getItemSettings(context) }
+    val existingMeta = remember(existing?.id) {
+        existing?.let { AppPrefs.getItemMeta(context, it.id) } ?: ItemExtraMeta()
+    }
+
+    var isProduct by remember(existing?.id) {
+        mutableStateOf(
+            when {
+                itemCfg.itemType == "Products Only" -> true
+                itemCfg.itemType == "Services Only" -> false
+                else -> existing?.type != "Service"
+            }
+        )
+    }
+    var name by remember(existing?.id) { mutableStateOf(existing?.name ?: "") }
+    var code by remember(existing?.id) { mutableStateOf(existing?.code ?: "") }
+    var hsn by remember(existing?.id) { mutableStateOf(existing?.hsn ?: "") }
+    var description by remember(existing?.id) { mutableStateOf(existingMeta.description) }
+    var batchTracking by remember(existing?.id) { mutableStateOf(existingMeta.batchTracking) }
+    var categoryText by remember(existing?.id) { mutableStateOf(existingMeta.rateRangeGroup.orEmpty()) }
+    var packingText by remember(existing?.id) { mutableStateOf(existingMeta.packingLabel.orEmpty()) }
+    var mrpText by remember(existing?.id) { mutableStateOf(if (existingMeta.mrp > 0.0) fmtItemNum(existingMeta.mrp) else "") }
+    var custom1Text by remember(existing?.id) { mutableStateOf(existingMeta.customField1.orEmpty()) }
+    var custom2Text by remember(existing?.id) { mutableStateOf(existingMeta.customField2.orEmpty()) }
+
+    val initUnit = existing?.unit?.ifBlank { "" }
+        ?: if (itemCfg.defaultUnitEnabled) itemCfg.defaultUnit.ifBlank { "Box" } else "Box"
+    var unit by remember(existing?.id) { mutableStateOf(initUnit.ifBlank { "Box" }) }
+    var secUnit by remember(existing?.id) { mutableStateOf(existing?.secUnit ?: "") }
+    var convText by remember(existing?.id) { mutableStateOf(if ((existing?.conv ?: 0.0) > 0) fmtItemNum(existing!!.conv) else "") }
+    var showUnitDialog by remember { mutableStateOf(false) }
+
+    var saleRateText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.saleRate) else "0") }
+    var saleTaxIncl by remember(existing?.id) { mutableStateOf(existingMeta.saleTaxIncl) }
+    var saleTaxExp by remember { mutableStateOf(false) }
+    var discOnSaleText by remember(existing?.id) { mutableStateOf(if (existingMeta.discOnSalePct > 0.0) fmtItemNum(existingMeta.discOnSalePct) else "0") }
+
+    var showWholesale by remember(existing?.id) { mutableStateOf(itemCfg.wholesalePriceEnabled || (existing?.wholeRate ?: 0.0) > 0.0) }
+    var wholeRateText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.wholeRate) else "0") }
+
+    var purchRateText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.purchRate) else "0") }
+    var purchTaxIncl by remember(existing?.id) { mutableStateOf(existingMeta.purchTaxIncl) }
+    var purchTaxExp by remember { mutableStateOf(false) }
+
+    var gstText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.gst) else "5") }
+    var gstExp by remember { mutableStateOf(false) }
+
+    var stockText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.stock) else "0") }
+    var minStockText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.minStock) else "0") }
+
+    var bulkVariantInput by remember { mutableStateOf("") }
+    var activeTab by remember { mutableStateOf("general") } // general, pricing, stock, variants
+    var confirmDelete by remember { mutableStateOf(false) }
+    var deletingVariantIdx by remember { mutableStateOf<Int?>(null) }
+
+    val variantRows = remember(existing?.id) {
+        mutableStateListOf<EditableVariantRow>().apply {
+            existing?.let { ex ->
+                parseVariants(ex.variantsJson).forEachIndexed { idx, v ->
+                    add(
+                        EditableVariantRow(
+                            id = idx.toLong() + 1L,
+                            origName = v.name,
+                            name = v.name,
+                            stockText = fmtItemNum(v.stock),
+                            rateText = if (v.rate > 0.0) fmtItemNum(v.rate) else "",
+                            wholeRate = v.wholeRate,
+                            remark = v.remark
+                        )
+                    )
+                }
+            }
+        }
+    }
+    var nextRowId by remember { mutableStateOf(1000L) }
+
+    val hasVariants = variantRows.any { it.name.trim().isNotBlank() }
+    val variantTotalStock = variantRows.filter { it.name.trim().isNotBlank() }.sumOf { it.stockText.toDoubleOrNull() ?: 0.0 }
+
+    fun buildItemAndRenamedMap(): Pair<ItemEntity, Map<String, String>>? {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) {
+            Toast.makeText(context, "Item Name enter karein", Toast.LENGTH_SHORT).show()
+            return null
+        }
+        val itemId = existing?.id ?: System.currentTimeMillis()
+        val saleR = saleRateText.toDoubleOrNull() ?: 0.0
+        val wholeR = wholeRateText.toDoubleOrNull() ?: 0.0
+        val purchR = purchRateText.toDoubleOrNull() ?: 0.0
+        val gstVal = gstText.toDoubleOrNull() ?: 0.0
+        val convVal = convText.toDoubleOrNull() ?: 0.0
+        val minStk = minStockText.toDoubleOrNull() ?: 0.0
+
+        val renamedMap = linkedMapOf<String, String>()
+        val cleanVariants = variantRows
+            .filter { it.name.trim().isNotBlank() }
+            .map { vr ->
+                val vName = vr.name.trim()
+                if (vr.origName.isNotBlank() && !vr.origName.equals(vName, ignoreCase = false)) {
+                    renamedMap[vr.origName] = vName
+                }
+                SizeVariant(
+                    name = vName,
+                    stock = vr.stockText.toDoubleOrNull() ?: 0.0,
+                    rate = vr.rateText.toDoubleOrNull() ?: saleR,
+                    wholeRate = vr.wholeRate,
+                    remark = vr.remark
+                )
+            }
+        val totalStock = if (cleanVariants.isNotEmpty()) cleanVariants.sumOf { it.stock } else (stockText.toDoubleOrNull() ?: 0.0)
+
+        AppPrefs.setItemMeta(
+            context,
+            itemId,
+            ItemExtraMeta(
+                description = description.trim(),
+                batchTracking = batchTracking,
+                saleTaxIncl = saleTaxIncl,
+                purchTaxIncl = purchTaxIncl,
+                discOnSalePct = (discOnSaleText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
+                rateRangeGroup = categoryText.trim().uppercase(Locale.US).takeIf { it.isNotEmpty() },
+                packingLabel = packingText.trim().takeIf { it.isNotEmpty() },
+                rateRemark = existingMeta.rateRemark,
+                mrp = mrpText.toDoubleOrNull() ?: 0.0,
+                customField1 = custom1Text.trim().takeIf { it.isNotEmpty() },
+                customField2 = custom2Text.trim().takeIf { it.isNotEmpty() }
+            )
+        )
+
+        val item = ItemEntity(
+            id = itemId,
+            firmId = firmId,
+            name = cleanName,
+            type = if (isProduct) "Goods" else "Service",
+            code = code.trim(),
+            hsn = hsn.trim(),
+            gst = gstVal,
+            unit = unit.trim().ifBlank { "Pcs" },
+            secUnit = secUnit.trim(),
+            conv = convVal,
+            saleRate = saleR,
+            wholeRate = wholeR,
+            purchRate = purchR,
+            stock = totalStock,
+            minStock = minStk,
+            variantsJson = variantsToJson(cleanVariants),
+            godownStocksJson = existing?.godownStocksJson ?: "{}"
+        )
+        return item to renamedMap
+    }
+
+    val itemBoms = remember(existing?.id, boms) {
+        existing?.let { ex -> boms.filter { it.fgId == ex.id } } ?: emptyList()
+    }
+
+    Scaffold(
+        containerColor = BgLight,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
+                },
+                title = { Text(if (existing == null) "Add Item" else "Edit Item", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
+            )
+        },
+        bottomBar = {
+            Surface(color = Color.White, shadowElevation = 10.dp) {
+                Row(modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(Color.White)
+                            .clickable {
+                                if (existing != null && onDelete != null) confirmDelete = true else onBack()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            if (existing != null && onDelete != null) "Delete" else "Cancel",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = if (existing != null && onDelete != null) SaleRed else TextDark
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(SaleRed)
+                            .clickable {
+                                buildItemAndRenamedMap()?.let { (itm, rMap) ->
+                                    onSave(itm, rMap)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (existing == null) "Save" else "Edit / Save", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Product / Services Switch (matches 1000179880.jpg)
+            Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (itemCfg.itemType == "Products and Services") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Product", fontWeight = if (isProduct) FontWeight.Bold else FontWeight.Normal, color = if (isProduct) TextDark else TextMuted, fontSize = 14.sp)
+                            Spacer(Modifier.width(10.dp))
+                            Switch(checked = !isProduct, onCheckedChange = { isProduct = !it })
+                            Spacer(Modifier.width(10.dp))
+                            Text("Services", fontWeight = if (!isProduct) FontWeight.Bold else FontWeight.Normal, color = if (!isProduct) TextDark else TextMuted, fontSize = 14.sp)
+                        }
+                    }
+
+                    // Item Name + Edit Unit pill
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            label = { Text("Item Name *") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (itemCfg.itemUnitsEnabled) Surface(
+                            color = BrandBlueLight,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.clickable { showUnitDialog = true }
+                        ) {
+                            Text(
+                                "Edit Unit",
+                                color = BrandBlue,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
+                            )
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        val uStr = if (secUnit.isNotBlank() && (convText.toDoubleOrNull() ?: 0.0) > 0.0) {
+                            "1 ${unit.uppercase()} = ${convText} ${secUnit.uppercase()}"
+                        } else "Unit: ${unit.uppercase()}"
+                        Text(uStr, fontSize = 11.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+
+            // Sub-Tabs: General | Pricing | Stock | Variants
+            Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    buildList {
+                        add("general" to "General")
+                        add("pricing" to "Pricing")
+                        if (itemCfg.stockMaintenance) add("stock" to "Stock")
+                        add("variants" to "Variants (${variantRows.count { it.name.isNotBlank() }})")
+                    }.forEach { (k, lbl) ->
+                        FilterChip(
+                            selected = activeTab == k,
+                            onClick = { activeTab = k },
+                            label = { Text(lbl, fontSize = 12.sp, fontWeight = if (activeTab == k) FontWeight.Bold else FontWeight.Normal) }
+                        )
+                    }
+                }
+            }
+
+            Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (activeTab) {
+                        "general" -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = code,
+                                    onValueChange = { code = it },
+                                    label = { Text("Item Code / Barcode") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = {
+                                    code = (name.trim().take(3).uppercase().filter { it.isLetterOrDigit() }.ifBlank { "ITM" }) +
+                                        "-" + (1000..9999).random()
+                                }) {
+                                    Text("Assign Code", color = BrandBlue, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                            if (itemCfg.itemCategoryEnabled) {
+                                OutlinedTextField(
+                                    value = categoryText,
+                                    onValueChange = { categoryText = it },
+                                    label = { Text("Item Category / Range") },
+                                    placeholder = { Text("e.g. BLOOMER RANGE") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (taxCfg.gstEnabled && taxCfg.hsnSacEnabled && !taxCfg.compositeScheme) {
+                                OutlinedTextField(
+                                    value = hsn,
+                                    onValueChange = { hsn = it },
+                                    label = { Text("HSN / SAC Code") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (itemCfg.descriptionEnabled) {
+                                OutlinedTextField(
+                                    value = description,
+                                    onValueChange = { description = it },
+                                    label = { Text(itemCfg.descriptionLabel.ifBlank { "Description" }) },
+                                    minLines = 2,
+                                    maxLines = 4,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (itemCfg.showPackingField) {
+                                OutlinedTextField(
+                                    value = packingText,
+                                    onValueChange = { packingText = it },
+                                    label = { Text("Packing Label (e.g. 10 Pcs / Box)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (itemCfg.customFieldsEnabled) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedTextField(value = custom1Text, onValueChange = { custom1Text = it }, label = { Text(itemCfg.customField1Label.ifBlank { "Brand" }) }, singleLine = true, modifier = Modifier.weight(1f))
+                                    OutlinedTextField(value = custom2Text, onValueChange = { custom2Text = it }, label = { Text(itemCfg.customField2Label.ifBlank { "Material" }) }, singleLine = true, modifier = Modifier.weight(1f))
+                                }
+                            }
+                            if (itemCfg.showBatchField) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { batchTracking = !batchTracking },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(checked = batchTracking, onCheckedChange = { batchTracking = it })
+                                    Text("Batch Tracking (Batch No. / Mfg. Date)", fontSize = 13.sp, color = TextDark)
+                                }
+                            }
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            // Edit Manufacturing Details shortcut
+                            if (itemCfg.manufacturingEnabled) Surface(
+                                color = BrandBlueLight,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        buildItemAndRenamedMap()?.let { (itm, rMap) ->
+                                            onSave(itm, rMap)
+                                            onOpenBomEditor(itm, variantRows.firstOrNull { it.name.isNotBlank() }?.name?.trim() ?: "")
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(Icons.Default.Edit, null, tint = BrandBlue, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Column {
+                                        Text(
+                                            if (itemBoms.isEmpty()) "Add Manufacturing Details (BOM)" else "Edit Manufacturing Details (${itemBoms.size} BOM)",
+                                            color = BrandBlue,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.5.sp
+                                        )
+                                        if (hasVariants) {
+                                            Text("Har variant ke liye alag BOM formula set/edit kar sakte hain", fontSize = 10.5.sp, color = BrandBlue.copy(alpha = 0.8f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "pricing" -> {
+                            Text("Sale Price", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = TextDark)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedTextField(
+                                    value = saleRateText,
+                                    onValueChange = { saleRateText = it },
+                                    label = { Text("Sale Price (₹)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(1.2f)
+                                )
+                                ExposedDropdownMenuBox(
+                                    expanded = saleTaxExp,
+                                    onExpandedChange = { saleTaxExp = !saleTaxExp },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    OutlinedTextField(
+                                        value = if (saleTaxIncl) "With Tax" else "Without Tax",
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = saleTaxExp) },
+                                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                                    )
+                                    ExposedDropdownMenu(expanded = saleTaxExp, onDismissRequest = { saleTaxExp = false }) {
+                                        DropdownMenuItem(text = { Text("With Tax") }, onClick = { saleTaxIncl = true; saleTaxExp = false })
+                                        DropdownMenuItem(text = { Text("Without Tax") }, onClick = { saleTaxIncl = false; saleTaxExp = false })
+                                    }
+                                }
+                            }
+
+                            if (itemCfg.showMrpField || itemCfg.calculateTaxOnMrp) {
+                                OutlinedTextField(
+                                    value = mrpText,
+                                    onValueChange = { mrpText = it },
+                                    label = { Text("MRP (₹)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (itemCfg.itemWiseDiscount) OutlinedTextField(
+                                value = discOnSaleText,
+                                onValueChange = { discOnSaleText = it },
+                                label = { Text("Disc. On Sale Price (%)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            if (!showWholesale) {
+                                TextButton(onClick = { showWholesale = true }) {
+                                    Text("+ Add Wholesale Price", color = BrandBlue, fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                OutlinedTextField(
+                                    value = wholeRateText,
+                                    onValueChange = { wholeRateText = it },
+                                    label = { Text("Wholesale Price (₹)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            Text("Purchase Price", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = TextDark)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedTextField(
+                                    value = purchRateText,
+                                    onValueChange = { purchRateText = it },
+                                    label = { Text("Purchase Price (₹)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(1.2f)
+                                )
+                                ExposedDropdownMenuBox(
+                                    expanded = purchTaxExp,
+                                    onExpandedChange = { purchTaxExp = !purchTaxExp },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    OutlinedTextField(
+                                        value = if (purchTaxIncl) "With Tax" else "Without Tax",
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = purchTaxExp) },
+                                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                                    )
+                                    ExposedDropdownMenu(expanded = purchTaxExp, onDismissRequest = { purchTaxExp = false }) {
+                                        DropdownMenuItem(text = { Text("With Tax") }, onClick = { purchTaxIncl = true; purchTaxExp = false })
+                                        DropdownMenuItem(text = { Text("Without Tax") }, onClick = { purchTaxIncl = false; purchTaxExp = false })
+                                    }
+                                }
+                            }
+
+                            if (taxCfg.gstEnabled && !taxCfg.compositeScheme) {
+                                HorizontalDivider(color = Color(0xFFF1F5F9))
+                                Text("Taxes", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = TextDark)
+                                ExposedDropdownMenuBox(expanded = gstExp, onExpandedChange = { gstExp = !gstExp }) {
+                                    OutlinedTextField(
+                                        value = "GST@${gstText}%",
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text("Tax Rate") },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = gstExp) },
+                                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                                    )
+                                    ExposedDropdownMenu(expanded = gstExp, onDismissRequest = { gstExp = false }) {
+                                        taxCfg.taxSlabs.forEach { sVal ->
+                                            val slab = if (sVal % 1.0 == 0.0) sVal.toInt().toString() else sVal.toString()
+                                            DropdownMenuItem(text = { Text("GST@${slab}%") }, onClick = { gstText = slab; gstExp = false })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "stock" -> {
+                            if (hasVariants) {
+                                Surface(color = BrandBlueLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("Total Variant Stock: ${fmtItemStock1(variantTotalStock)} $unit", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = BrandBlue)
+                                        Text(
+                                            "Is item me variants hain, isliye total stock variants ke stock ka sum hota hai. Stock edit karne ke liye Variants tab kholein.",
+                                            fontSize = 11.5.sp,
+                                            color = TextDark
+                                        )
+                                        TextButton(onClick = { activeTab = "variants" }, contentPadding = PaddingValues(0.dp)) {
+                                            Text("Manage Variants Stock →", fontWeight = FontWeight.Bold, color = BrandBlue)
+                                        }
+                                    }
+                                }
+                            } else {
+                                OutlinedTextField(
+                                    value = stockText,
+                                    onValueChange = { stockText = it },
+                                    label = { Text("In Stock / Opening Qty ($unit)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            OutlinedTextField(
+                                value = minStockText,
+                                onValueChange = { minStockText = it },
+                                label = { Text("Low Stock Alert Level ($unit)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        else -> {
+                            // Full Variants Editor Tab!
+                            Text(
+                                "Item Variants / Sizes",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp,
+                                color = TextDark
+                            )
+                            Text(
+                                "Agar item me size/variants hain (e.g. 45, 50, 55, 60), to stock aur manufacturing variant-wise maintain hogi.",
+                                fontSize = 11.sp,
+                                color = TextMuted
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = bulkVariantInput,
+                                    onValueChange = { bulkVariantInput = it },
+                                    placeholder = { Text("e.g. 45, 50, 55, 60") },
+                                    label = { Text("Add Sizes / Variants") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                                    onClick = {
+                                        val added = bulkVariantInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                                        added.forEach { sz ->
+                                            if (variantRows.none { it.name.equals(sz, ignoreCase = true) }) {
+                                                nextRowId += 1L
+                                                variantRows.add(
+                                                    EditableVariantRow(
+                                                        id = nextRowId,
+                                                        origName = "",
+                                                        name = sz,
+                                                        stockText = "0",
+                                                        rateText = saleRateText
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        bulkVariantInput = ""
+                                    }
+                                ) { Text("+ Add") }
+                            }
+
+                            if (variantRows.isEmpty()) {
+                                Surface(color = BgLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        "Abhi koi variant nahi hai. Upar size/variant likh kar '+ Add' dabayein.",
+                                        fontSize = 12.sp,
+                                        color = TextMuted,
+                                        modifier = Modifier.padding(14.dp)
+                                    )
+                                }
+                            } else {
+                                Surface(color = Color(0xFFDCFCE7), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        "Total Stock (Sum of ${variantRows.size} variants): ${fmtItemStock1(variantTotalStock)} $unit",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SuccessGreen,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                                variantRows.forEachIndexed { idx, vr ->
+                                    Surface(
+                                        color = BgLight,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                OutlinedTextField(
+                                                    value = vr.name,
+                                                    onValueChange = { variantRows[idx] = vr.copy(name = it) },
+                                                    label = { Text("Size/Name") },
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(1.2f)
+                                                )
+                                                OutlinedTextField(
+                                                    value = vr.stockText,
+                                                    onValueChange = { variantRows[idx] = vr.copy(stockText = it) },
+                                                    label = { Text("Stock") },
+                                                    singleLine = true,
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                    modifier = Modifier.weight(0.9f)
+                                                )
+                                                OutlinedTextField(
+                                                    value = vr.rateText,
+                                                    onValueChange = { variantRows[idx] = vr.copy(rateText = it) },
+                                                    label = { Text("Rate ₹") },
+                                                    singleLine = true,
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                    modifier = Modifier.weight(0.95f)
+                                                )
+                                                IconButton(
+                                                    modifier = Modifier.size(30.dp),
+                                                    onClick = {
+                                                        val sVal = vr.stockText.toDoubleOrNull() ?: 0.0
+                                                        if (abs(sVal) > 0.001) deletingVariantIdx = idx
+                                                        else variantRows.removeAt(idx)
+                                                    }
+                                                ) {
+                                                    Icon(Icons.Default.Delete, contentDescription = "Delete Variant", tint = SaleRed, modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                            if (existing != null && vr.name.isNotBlank()) {
+                                                val vBomCount = itemBoms.count { it.variantName.equals(vr.name.trim(), true) }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.End
+                                                ) {
+                                                    TextButton(
+                                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                                        modifier = Modifier.height(26.dp),
+                                                        onClick = {
+                                                            buildItemAndRenamedMap()?.let { (itm, rMap) ->
+                                                                onSave(itm, rMap)
+                                                                onOpenBomEditor(itm, vr.name.trim())
+                                                            }
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            if (vBomCount > 0) "Edit BOM (${vr.name})" else "+ BOM (${vr.name})",
+                                                            fontSize = 11.sp,
+                                                            color = BrandBlue,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+
+    if (showUnitDialog) {
+        var u1 by remember { mutableStateOf(unit) }
+        var u2 by remember { mutableStateOf(secUnit) }
+        var cv by remember { mutableStateOf(convText) }
+        AlertDialog(
+            onDismissRequest = { showUnitDialog = false },
+            title = { Text("Edit Unit & Conversion", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = u1, onValueChange = { u1 = it }, label = { Text("Primary Unit (e.g. Box, Dzn)") }, singleLine = true)
+                    OutlinedTextField(value = u2, onValueChange = { u2 = it }, label = { Text("Secondary Unit (e.g. Pcs)") }, singleLine = true)
+                    OutlinedTextField(value = cv, onValueChange = { cv = it }, label = { Text("1 Primary = ? Secondary") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    unit = u1.trim().ifBlank { "Pcs" }
+                    secUnit = u2.trim()
+                    convText = cv.trim()
+                    showUnitDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showUnitDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    deletingVariantIdx?.let { dIdx ->
+        val vr = variantRows.getOrNull(dIdx)
+        if (vr != null) {
+            AlertDialog(
+                onDismissRequest = { deletingVariantIdx = null },
+                title = { Text("Delete Variant \"${vr.name}\"?", fontWeight = FontWeight.Bold, color = SaleRed) },
+                text = { Text("Is variant me ${vr.stockText} $unit stock hai. Delete karne par total stock se itna minus ho jayega.") },
+                confirmButton = {
+                    Button(colors = ButtonDefaults.buttonColors(containerColor = SaleRed), onClick = {
+                        variantRows.removeAt(dIdx)
+                        deletingVariantIdx = null
+                    }) { Text("Delete Variant") }
+                },
+                dismissButton = { TextButton(onClick = { deletingVariantIdx = null }) { Text("Cancel") } }
+            )
+        }
+    }
+
+    if (confirmDelete && existing != null && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete \"${existing.name}\"?", fontWeight = FontWeight.Bold, color = SaleRed) },
+            text = { Text("Ye item master list se permanently hat jayega. Purane saved bills safe rahenge.") },
+            confirmButton = {
+                Button(colors = ButtonDefaults.buttonColors(containerColor = SaleRed), onClick = {
+                    confirmDelete = false
+                    onDelete(existing)
+                }) { Text("Yes, Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+// ---------- COMPATIBILITY DIALOG WRAPPER ----------
 
 @Composable
 fun AddEditItemDialog(
@@ -752,7 +2174,7 @@ fun AddEditItemDialog(
                             .filter { it.isNotEmpty() }
                             .map { sz ->
                                 val prev = oldVars.find { it.name.equals(sz, ignoreCase = true) }
-                                SizeVariant(name = sz, stock = prev?.stock ?: 0.0, rate = prev?.rate ?: (saleRateText.toDoubleOrNull() ?: 0.0))
+                                SizeVariant(name = sz, stock = prev?.stock ?: 0.0, rate = prev?.rate ?: (saleRateText.toDoubleOrNull() ?: 0.0), wholeRate = prev?.wholeRate ?: 0.0, remark = prev?.remark)
                             }
                         val totalStock = if (newVars.isNotEmpty()) newVars.sumOf { it.stock } else (stockText.toDoubleOrNull() ?: 0.0)
                         onSave(
@@ -784,21 +2206,57 @@ fun AddEditItemDialog(
     )
 }
 
+// ---------- VARIANT-AWARE STOCK ADJUST DIALOG ----------
+
 @Composable
 fun StockAdjustDialog(
     item: ItemEntity,
+    initialVariantName: String = "",
     onDismiss: () -> Unit,
+    onAdjustVariant: ((variantName: String, signedDelta: Double, reason: String) -> Unit)? = null,
     onAdjust: (ItemEntity) -> Unit
 ) {
+    val variants = remember(item.variantsJson) { parseVariants(item.variantsJson) }
+    var selectedVariant by remember(item.id, initialVariantName) {
+        mutableStateOf(
+            if (variants.isNotEmpty()) {
+                variants.find { it.name.equals(initialVariantName, true) }?.name ?: variants.first().name
+            } else ""
+        )
+    }
     var deltaText by remember { mutableStateOf("") }
+    var reason by remember { mutableStateOf("") }
     var isAdd by remember { mutableStateOf(true) }
+
+    val curStock = if (variants.isNotEmpty() && selectedVariant.isNotBlank()) {
+        variants.find { it.name.equals(selectedVariant, true) }?.stock ?: 0.0
+    } else item.stock
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Adjust Stock: ${item.name}", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Current Stock: ${item.stock} ${item.unit}", fontWeight = FontWeight.SemiBold, color = BrandBlue)
+                if (variants.isNotEmpty()) {
+                    Text("Select Variant / Size", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = TextMuted)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        variants.forEach { v ->
+                            FilterChip(
+                                selected = selectedVariant.equals(v.name, true),
+                                onClick = { selectedVariant = v.name },
+                                label = { Text("${v.name} (${fmtItemNum(v.stock)})", fontSize = 11.5.sp) }
+                            )
+                        }
+                    }
+                }
+                Text(
+                    "Current Stock${if (selectedVariant.isNotBlank()) " ($selectedVariant)" else ""}: ${fmtItemNum(curStock)} ${item.unit}",
+                    fontWeight = FontWeight.SemiBold,
+                    color = BrandBlue
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = isAdd, onClick = { isAdd = true }, label = { Text("+ Add Stock") })
                     FilterChip(selected = !isAdd, onClick = { isAdd = false }, label = { Text("- Reduce") })
@@ -807,6 +2265,14 @@ fun StockAdjustDialog(
                     value = deltaText,
                     onValueChange = { deltaText = it },
                     label = { Text("Quantity (${item.unit})") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text("Reason (Optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -817,8 +2283,13 @@ fun StockAdjustDialog(
                 onClick = {
                     val d = deltaText.toDoubleOrNull() ?: 0.0
                     if (d > 0) {
-                        val newStock = if (isAdd) item.stock + d else (item.stock - d).coerceAtLeast(0.0)
-                        onAdjust(item.copy(stock = newStock))
+                        val signedDelta = if (isAdd) d else -d
+                        if (onAdjustVariant != null) {
+                            onAdjustVariant(selectedVariant, signedDelta, reason.trim().ifBlank { "Manual Stock Adjust" })
+                        } else {
+                            val newStock = (item.stock + signedDelta).coerceAtLeast(0.0)
+                            onAdjust(item.copy(stock = newStock))
+                        }
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
@@ -827,7 +2298,6 @@ fun StockAdjustDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
-
 
 @Composable
 fun ItemStockHistoryDialog(
@@ -847,25 +2317,32 @@ fun ItemStockHistoryDialog(
                     "Purchase", "Sale Return" -> "+"
                     else -> ""
                 }
-                list.add(Triple(t.date, "${t.type} #${t.no} • ${t.partyName}", "$sign${l.qty} ${l.unit}"))
+                val vqMap = l.variantQtys
+                val vStr = when {
+                    !vqMap.isNullOrEmpty() -> " [${vqMap.entries.filter { it.value > 0 }.joinToString(",") { "${it.key}:${fmtItemNum(it.value)}" }}]"
+                    l.variantName.isNotBlank() -> " [${l.variantName}]"
+                    else -> ""
+                }
+                list.add(Triple(t.date, "${t.type} #${t.no} • ${t.partyName}$vStr", if (l.freeQty > 0.0) "$sign${fmtItemNum(l.qty)} (+${fmtItemNum(l.freeQty)} Free) ${l.unit}" else "$sign${fmtItemNum(l.qty)} ${l.unit}"))
             }
-            if (t.type == "Godown Transfer" && t.note.startsWith(item.name)) {
-                list.add(Triple(t.date, "Godown: ${t.partyName}", "${t.total} ${item.unit}"))
+            if (t.type == "Godown Transfer" && AccountingEngine.parseGodownXferLink(t.note)?.itemId == item.id) {
+                list.add(Triple(t.date, "Godown: ${t.partyName}", "${fmtItemNum(t.total)} ${item.unit}"))
             }
             if (t.type == "Stock Adjust") {
                 AccountingEngine.parseStockAdjLink(t.note)?.takeIf { it.itemId == item.id }?.let { adj ->
                     val sgn = if (adj.signedDelta >= 0) "+" else ""
                     val vTag = if (adj.variantName.isNotBlank()) " (${adj.variantName})" else ""
-                    list.add(Triple(t.date, "Stock Adjust$vTag", "$sgn${adj.signedDelta} ${item.unit}"))
+                    list.add(Triple(t.date, "Stock Adjust$vTag", "$sgn${fmtItemNum(adj.signedDelta)} ${item.unit}"))
                 }
             }
         }
         productions.forEach { p ->
+            val pv = AccountingEngine.parseProdVariant(p)
             if (p.fgId == item.id) {
-                list.add(Triple(p.date, "Produced (BOM)", "+${p.qtyProduced} ${item.unit}"))
+                list.add(Triple(p.date, "Produced (BOM)${if (pv.isNotBlank()) " [$pv]" else ""}", "+${fmtItemNum(p.qtyProduced)} ${item.unit}"))
             }
             AccountingEngine.parseProdUsedList(p.note).filter { !it.isFg && it.itemId == item.id }.forEach { rm ->
-                list.add(Triple(p.date, "BOM RM Used (${p.fgName})", "-${"%.2f".format(rm.qty)} ${item.unit}"))
+                list.add(Triple(p.date, "BOM RM Used (${p.fgName}${if (pv.isNotBlank()) " $pv" else ""})", "-${"%.2f".format(rm.qty)} ${item.unit}"))
             }
         }
         list.sortedByDescending { it.first }
@@ -876,7 +2353,7 @@ fun ItemStockHistoryDialog(
         title = { Text("Stock Ledger: ${item.name}", fontWeight = FontWeight.Bold, fontSize = 15.sp) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Current Stock: ${item.stock} ${item.unit}", fontWeight = FontWeight.SemiBold, color = BrandBlue)
+                Text("Current Stock: ${fmtItemNum(item.stock)} ${item.unit}", fontWeight = FontWeight.SemiBold, color = BrandBlue)
                 if (historyRows.isEmpty()) {
                     Text("Abhi is item ka koi movement history nahi hai.", color = TextMuted, fontSize = 12.sp)
                 } else {

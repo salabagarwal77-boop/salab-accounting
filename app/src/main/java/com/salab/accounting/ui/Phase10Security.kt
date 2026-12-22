@@ -20,10 +20,267 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.gson.Gson
 import com.salab.accounting.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+
+data class PartyExtraMeta(
+    val aadhar: String = "",
+    val pan: String = "",
+    val showPhoneOnInv: Boolean = true,
+    val showPanOnInv: Boolean = true,
+    val showAadharOnInv: Boolean = false,
+    val extraField3: String? = null,
+    val showExtra3OnInv: Boolean = false,
+    val extraDate: String? = null,
+    val showExtraDateOnInv: Boolean = false,
+    val openingLoyaltyPoints: Double = 0.0
+)
+
+data class PartySettings(
+    val gstinEnabled: Boolean = true,
+    val partyGroupingEnabled: Boolean = true,
+    val shippingAddressEnabled: Boolean = true,
+    val loyaltyPointsEnabled: Boolean = false,
+    val loyaltyPointsPer100: Double = 1.0,
+    val field1Enabled: Boolean = true,
+    val field1Label: String = "Aadhaar Number",
+    val field1ShowInPrint: Boolean = true,
+    val field2Enabled: Boolean = true,
+    val field2Label: String = "PAN Number",
+    val field2ShowInPrint: Boolean = true,
+    val field3Enabled: Boolean = false,
+    val field3Label: String = "Additional Field 3",
+    val field3ShowInPrint: Boolean = false,
+    val dateFieldEnabled: Boolean = false,
+    val dateFieldLabel: String = "Date Field",
+    val dateFieldShowInPrint: Boolean = false
+)
+
+data class ItemExtraMeta(
+    val description: String = "",
+    val batchTracking: Boolean = false,
+    val saleTaxIncl: Boolean = true,
+    val purchTaxIncl: Boolean = false,
+    val discOnSalePct: Double = 0.0,
+    val rateRangeGroup: String? = null,
+    val packingLabel: String? = null,
+    val rateRemark: String? = null,
+    val mrp: Double = 0.0,
+    val customField1: String? = null,
+    val customField2: String? = null
+)
+
+data class TaxGstSettings(
+    val gstEnabled: Boolean = true,
+    val hsnSacEnabled: Boolean = true,
+    val compositeScheme: Boolean = false,
+    val tcsEnabled: Boolean = false,
+    val tcsDefaultPct: Double = 0.0,
+    val tdsEnabled: Boolean = false,
+    val tdsDefaultPct: Double = 0.0,
+    val taxSlabs: List<Double> = listOf(0.0, 5.0, 12.0, 18.0, 28.0)
+)
+
+data class ItemSettings(
+    val enableItem: Boolean = true,
+    val itemType: String = "Products and Services", // Products and Services | Products Only | Services Only
+    val stockMaintenance: Boolean = true,
+    val manufacturingEnabled: Boolean = true,
+    val itemUnitsEnabled: Boolean = true,
+    val defaultUnitEnabled: Boolean = false,
+    val defaultUnit: String = "Box",
+    val itemCategoryEnabled: Boolean = true,
+    val partyWiseItemRate: Boolean = false,
+    val wholesalePriceEnabled: Boolean = true,
+    val qtyDecimalPlaces: Int = 4,
+    val itemWiseTax: Boolean = true,
+    val calculateTaxOnMrp: Boolean = false,
+    val itemWiseDiscount: Boolean = true,
+    val updateSalePriceFromTxn: Boolean = false,
+    val showMrpField: Boolean = false,
+    val showBatchField: Boolean = true,
+    val showPackingField: Boolean = false,
+    val customFieldsEnabled: Boolean = false,
+    val customField1Label: String = "Brand",
+    val customField2Label: String = "Material",
+    val descriptionEnabled: Boolean = true,
+    val descriptionLabel: String = "Description"
+)
+
+data class GeneralSettings(
+    val appLanguage: String = "English",
+    val businessCurrency: String = "₹",
+    val decimalPlaces: Int = 2,
+    val dateFormat: String = "dd/MM/yyyy",
+    val warnUnsavedChanges: Boolean = true,
+    val appTheme: String = "Trending",
+    val fingerprintEnabled: Boolean = false,
+    val godownManagement: Boolean = true,
+    val enableEstimate: Boolean = true,
+    val enableProformaInvoice: Boolean = false,
+    val enableOtherIncome: Boolean = false,
+    val enableSalePurchaseOrder: Boolean = true,
+    val enableFixedAssets: Boolean = true,
+    val enableDeliveryChallan: Boolean = true,
+    val enableGoodsReturnOnChallan: Boolean = true,
+    val printAmountOnChallan: Boolean = false
+)
+
+data class TransactionSettings(
+    val showInvoiceNumber: Boolean = true,
+    val cashSaleByDefault: Boolean = false,
+    val billingNameOfParties: Boolean = false,
+    val poDetailsOfCustomer: Boolean = false,
+    val addTimeOnTransactions: Boolean = false,
+    val allowInclusiveTaxToggle: Boolean = true,
+    val displayPurchasePrice: Boolean = true,
+    val showLast5SalePrices: Boolean = false,
+    val freeItemQty: Boolean = false,
+    val enableCountColumn: Boolean = false,
+    val countLabel: String = "Count",
+    val barcodeScanning: Boolean = false,
+    val transactionWiseTax: Boolean = false,
+    val transactionWiseDiscount: Boolean = true,
+    val roundOffEnabled: Boolean = true,
+    val roundOffMethod: String = "Nearest",
+    val roundOffTo: Int = 1,
+    val shareTxnAs: String = "Share as PDF",
+    val passcodeForEditDelete: Boolean = false,
+    val discountDuringPayment: Boolean = true,
+    val linkPaymentsToInvoices: Boolean = false,
+    val defaultPaymentTermsDays: Int = 0,
+    val enableInvoicePreview: Boolean = false,
+    val termsAndConditionsEnabled: Boolean = true,
+    val termsText: String = "Goods once sold will not be taken back.\nAll disputes subject to local jurisdiction.",
+    val additionalFieldsEnabled: Boolean = false,
+    val additionalField1Label: String = "Broker Name",
+    val additionalField2Label: String = "Salesman",
+    val transportationDetailsEnabled: Boolean = true,
+    val additionalChargesEnabled: Boolean = true,
+    val additionalChargeLabel: String = "Packing / Freight",
+    val showProfitWhileMakingSale: Boolean = false,
+    val reverseCharge: Boolean = false,
+    val stateOfSupplyEnabled: Boolean = true,
+    val ewayBillNoEnabled: Boolean = true
+)
+
+data class InvoicePrintSettings(
+    val defaultPrinter: String = "Regular",
+    val template: String = "Boxed",
+    val accentColorHex: String = "#1565C0",
+    val alternateLanguage: String = "None",
+    val printTextSize: String = "Normal",
+    val pageSize: String = "A4",
+    val orientation: String = "Portrait",
+    val repeatHeaderAllPages: Boolean = false,
+    val printCompanyName: Boolean = true,
+    val companyNameTextSize: String = "Large",
+    val printCompanyLogo: Boolean = true,
+    val printAddress: Boolean = true,
+    val printEmail: Boolean = true,
+    val printPhone: Boolean = true,
+    val printGstinOnSale: Boolean = true,
+    val printBillOfSupplyForNonTax: Boolean = false,
+    val extraTopSpace: Int = 0,
+    val printOriginalDuplicate: Boolean = true,
+    val defaultCopies: String = "Original",
+    val titleSale: String = "Tax Invoice",
+    val titlePurchase: String = "Purchase Bill",
+    val titleEstimate: String = "Estimate / Quotation",
+    val titleProforma: String = "Proforma Invoice",
+    val titleDeliveryChallan: String = "Delivery Challan",
+    val titleCreditNote: String = "Credit Note",
+    val titleDebitNote: String = "Debit Note",
+    val titleSaleOrder: String = "Sale Order",
+    val titlePurchaseOrder: String = "Purchase Order",
+    val expandTableFullPage: Boolean = false,
+    val showColHsn: Boolean = true,
+    val showColUnit: Boolean = true,
+    val showColGst: Boolean = true,
+    val showColDiscount: Boolean = true,
+    val showColFreeQty: Boolean = true,
+    val showColCount: Boolean = false,
+    val showColItemDesc: Boolean = true,
+    val showColBatchMfg: Boolean = true,
+    val showTotalItemQty: Boolean = true,
+    val amountWithDecimal: Boolean = true,
+    val showReceivedAmount: Boolean = true,
+    val showBalanceAmount: Boolean = true,
+    val showPartyCurrentBalance: Boolean = false,
+    val showTaxDetails: Boolean = true,
+    val amountGrouping: Boolean = true,
+    val amountInWordsFormat: String = "Indian",
+    val showYouSaved: Boolean = false,
+    val printDescription: Boolean = true,
+    val printTermsAndConditions: Boolean = true,
+    val printReceivedBy: Boolean = false,
+    val printDeliveredBy: Boolean = false,
+    val printSignatureText: Boolean = true,
+    val customSignatureText: String = "Authorized Signatory",
+    val printPaymentMode: Boolean = false,
+    val printAcknowledgement: Boolean = false,
+    val printPageNumbers: Boolean = false,
+    val includeBankAndSign: Boolean = true,
+    val fitSinglePage: Boolean = true,
+    val thermalPaperWidth: String = "80mm",
+    val thermalTextSize: String = "Normal",
+    val thermalPrintLogo: Boolean = true,
+    val thermalPrintAddress: Boolean = true,
+    val thermalPrintPhone: Boolean = true,
+    val thermalPrintGstin: Boolean = true,
+    val thermalPrintBank: Boolean = true,
+    val thermalPrintSign: Boolean = true,
+    val thermalPrintTerms: Boolean = false,
+    val thermalFooterText: String = "Thank You! Visit Again"
+) {
+    fun customTitleFor(txnType: String): String = when (txnType) {
+        "Sale" -> titleSale.ifBlank { "Tax Invoice" }
+        "Purchase" -> titlePurchase.ifBlank { "Purchase Bill" }
+        "Quotation" -> titleEstimate.ifBlank { "Estimate / Quotation" }
+        "Proforma Invoice" -> titleProforma.ifBlank { "Proforma Invoice" }
+        "Delivery Challan" -> titleDeliveryChallan.ifBlank { "Delivery Challan" }
+        "Sale Return" -> titleCreditNote.ifBlank { "Credit Note" }
+        "Purchase Return" -> titleDebitNote.ifBlank { "Debit Note" }
+        "Sale Order" -> titleSaleOrder.ifBlank { "Sale Order" }
+        "Purchase Order" -> titlePurchaseOrder.ifBlank { "Purchase Order" }
+        else -> txnType
+    }
+}
+
+data class FirmPrefixes(
+    val saleInvoice: String = "",
+    val creditNote: String = "",
+    val saleOrder: String = "",
+    val purchaseOrder: String = "",
+    val estimate: String = "",
+    val deliveryChallan: String = "",
+    val paymentIn: String = "",
+    val saleFa: String = "",
+    val proformaInvoice: String = "",
+    val purchase: String = "",
+    val debitNote: String = "",
+    val paymentOut: String = ""
+) {
+    fun prefixFor(txnType: String): String = when (txnType) {
+        "Sale" -> saleInvoice
+        "Sale Return" -> creditNote
+        "Sale Order" -> saleOrder
+        "Purchase Order" -> purchaseOrder
+        "Quotation" -> estimate
+        "Delivery Challan" -> deliveryChallan
+        "Payment-In" -> paymentIn
+        "Asset Sale" -> saleFa
+        "Proforma Invoice" -> proformaInvoice
+        "Purchase" -> purchase
+        "Purchase Return" -> debitNote
+        "Payment-Out" -> paymentOut
+        else -> ""
+    }
+}
 
 object AppPrefs {
     private const val PREF_NAME = "salab_accounting_prefs"
@@ -32,6 +289,20 @@ object AppPrefs {
     private const val KEY_AUTO_BACKUP_MODE = "auto_backup_mode"
     private const val KEY_FAV_REPORTS = "fav_report_ids"
     private const val KEY_ACTIVE_FIRM_ID = "active_firm_id"
+    private const val KEY_DEFAULT_INV_TEMPLATE = "default_inv_template"
+    private const val KEY_DEFAULT_INV_BANK_SIGN = "default_inv_bank_sign"
+    private const val KEY_DEFAULT_INV_FIT_SINGLE = "default_inv_fit_single"
+    private const val KEY_GENERAL_SETTINGS = "general_settings_json"
+    private const val KEY_TRANSACTION_SETTINGS = "transaction_settings_json"
+    private const val KEY_INVOICE_PRINT_SETTINGS = "invoice_print_settings_json"
+    private const val KEY_TAX_GST_SETTINGS = "tax_gst_settings_json"
+    private const val KEY_ITEM_SETTINGS = "item_settings_json"
+    private const val KEY_PARTY_SETTINGS = "party_settings_json"
+
+    @Volatile var cachedCurrencySymbol: String = "₹"
+    @Volatile var cachedDecimalPlaces: Int = 2
+    @Volatile var cachedDateFormat: String = "dd/MM/yyyy"
+    @Volatile var cachedQtyDecimalPlaces: Int = 4
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
@@ -136,12 +407,242 @@ object AppPrefs {
         prefs(context).edit().putString("firm_active_fy_$firmId", fyLabel.trim()).apply()
     }
 
+    fun getInvoicePrintSettings(context: Context): InvoicePrintSettings {
+        val raw = prefs(context).getString(KEY_INVOICE_PRINT_SETTINGS, "") ?: ""
+        return if (raw.isBlank()) {
+            val legacyTpl = prefs(context).getString(KEY_DEFAULT_INV_TEMPLATE, "Boxed") ?: "Boxed"
+            val validTpl = if (legacyTpl in setOf("Boxed", "Tally", "Classic", "Compact")) legacyTpl else "Boxed"
+            InvoicePrintSettings(
+                template = validTpl,
+                includeBankAndSign = prefs(context).getBoolean(KEY_DEFAULT_INV_BANK_SIGN, true),
+                fitSinglePage = prefs(context).getBoolean(KEY_DEFAULT_INV_FIT_SINGLE, true)
+            )
+        } else {
+            try {
+                metaGson.fromJson(raw, InvoicePrintSettings::class.java) ?: InvoicePrintSettings()
+            } catch (_: Exception) {
+                InvoicePrintSettings()
+            }
+        }
+    }
+
+    fun setInvoicePrintSettings(context: Context, settings: InvoicePrintSettings) {
+        val validTpl = if (settings.template in setOf("Boxed", "Tally", "Classic", "Compact")) settings.template else "Boxed"
+        val clean = settings.copy(template = validTpl, extraTopSpace = settings.extraTopSpace.coerceIn(0, 10))
+        prefs(context).edit()
+            .putString(KEY_INVOICE_PRINT_SETTINGS, metaGson.toJson(clean))
+            .putString(KEY_DEFAULT_INV_TEMPLATE, clean.template)
+            .putBoolean(KEY_DEFAULT_INV_BANK_SIGN, clean.includeBankAndSign)
+            .putBoolean(KEY_DEFAULT_INV_FIT_SINGLE, clean.fitSinglePage)
+            .apply()
+    }
+
+    fun getDefaultInvoiceTemplate(context: Context): String = getInvoicePrintSettings(context).template
+
+    fun setDefaultInvoiceTemplate(context: Context, template: String) {
+        setInvoicePrintSettings(context, getInvoicePrintSettings(context).copy(template = template))
+    }
+
+    fun getDefaultIncludeBankSign(context: Context): Boolean = getInvoicePrintSettings(context).includeBankAndSign
+
+    fun setDefaultIncludeBankSign(context: Context, enabled: Boolean) {
+        setInvoicePrintSettings(context, getInvoicePrintSettings(context).copy(includeBankAndSign = enabled))
+    }
+
+    fun getDefaultFitSinglePage(context: Context): Boolean = getInvoicePrintSettings(context).fitSinglePage
+
+    fun setDefaultFitSinglePage(context: Context, enabled: Boolean) {
+        setInvoicePrintSettings(context, getInvoicePrintSettings(context).copy(fitSinglePage = enabled))
+    }
+
+
+    private val metaGson = Gson()
+
+    // Per-party Aadhaar, PAN & Invoice print flags (ZERO Room schema change!)
+    fun getPartyMeta(context: Context, partyId: Long): PartyExtraMeta {
+        val raw = prefs(context).getString("party_meta_$partyId", "") ?: ""
+        if (raw.isBlank()) return PartyExtraMeta()
+        return try {
+            val m = metaGson.fromJson(raw, PartyExtraMeta::class.java) ?: PartyExtraMeta()
+            @Suppress("USELESS_ELVIS")
+            m.copy(
+                aadhar = m.aadhar ?: "",
+                pan = m.pan ?: "",
+                extraField3 = m.extraField3?.takeIf { it.isNotBlank() },
+                extraDate = m.extraDate?.takeIf { it.isNotBlank() },
+                openingLoyaltyPoints = if (m.openingLoyaltyPoints.isNaN() || m.openingLoyaltyPoints.isInfinite()) 0.0 else m.openingLoyaltyPoints
+            )
+        } catch (_: Exception) {
+            PartyExtraMeta()
+        }
+    }
+
+    fun setPartyMeta(context: Context, partyId: Long, meta: PartyExtraMeta) {
+        prefs(context).edit().putString("party_meta_$partyId", metaGson.toJson(meta)).apply()
+    }
+
+    fun clearPartyMeta(context: Context, partyId: Long) {
+        prefs(context).edit().remove("party_meta_$partyId").apply()
+    }
+
+    // Per-item Description, Batch Tracking, Tax Inclusive flags (ZERO Room schema change!)
+    fun getItemMeta(context: Context, itemId: Long): ItemExtraMeta {
+        val raw = prefs(context).getString("item_meta_$itemId", "") ?: ""
+        if (raw.isBlank()) return ItemExtraMeta()
+        return try {
+            val m = metaGson.fromJson(raw, ItemExtraMeta::class.java) ?: ItemExtraMeta()
+            @Suppress("USELESS_ELVIS")
+            m.copy(
+                description = m.description ?: "",
+                mrp = if (m.mrp.isNaN() || m.mrp.isInfinite()) 0.0 else m.mrp
+            )
+        } catch (_: Exception) {
+            ItemExtraMeta()
+        }
+    }
+
+    fun setItemMeta(context: Context, itemId: Long, meta: ItemExtraMeta) {
+        prefs(context).edit().putString("item_meta_$itemId", metaGson.toJson(meta)).apply()
+    }
+
+    fun clearItemMeta(context: Context, itemId: Long) {
+        prefs(context).edit().remove("item_meta_$itemId").apply()
+    }
+
+    fun getGeneralSettings(context: Context): GeneralSettings {
+        val raw = prefs(context).getString(KEY_GENERAL_SETTINGS, "") ?: ""
+        val parsed = if (raw.isBlank()) GeneralSettings() else try {
+            metaGson.fromJson(raw, GeneralSettings::class.java) ?: GeneralSettings()
+        } catch (_: Exception) {
+            GeneralSettings()
+        }
+        cachedCurrencySymbol = parsed.businessCurrency.ifBlank { "₹" }
+        cachedDecimalPlaces = parsed.decimalPlaces.coerceIn(0, 4)
+        cachedDateFormat = parsed.dateFormat.ifBlank { "dd/MM/yyyy" }
+        return parsed
+    }
+
+    fun setGeneralSettings(context: Context, settings: GeneralSettings) {
+        val clean = settings.copy(
+            businessCurrency = settings.businessCurrency.ifBlank { "₹" },
+            decimalPlaces = settings.decimalPlaces.coerceIn(0, 4),
+            dateFormat = settings.dateFormat.ifBlank { "dd/MM/yyyy" }
+        )
+        cachedCurrencySymbol = clean.businessCurrency
+        cachedDecimalPlaces = clean.decimalPlaces
+        cachedDateFormat = clean.dateFormat
+        prefs(context).edit().putString(KEY_GENERAL_SETTINGS, metaGson.toJson(clean)).apply()
+    }
+
+    fun getTransactionSettings(context: Context): TransactionSettings {
+        val raw = prefs(context).getString(KEY_TRANSACTION_SETTINGS, "") ?: ""
+        if (raw.isBlank()) return TransactionSettings()
+        return try {
+            metaGson.fromJson(raw, TransactionSettings::class.java) ?: TransactionSettings()
+        } catch (_: Exception) {
+            TransactionSettings()
+        }
+    }
+
+    fun setTransactionSettings(context: Context, settings: TransactionSettings) {
+        prefs(context).edit().putString(KEY_TRANSACTION_SETTINGS, metaGson.toJson(settings)).apply()
+    }
+
+    fun getFirmPrefixes(context: Context, firmId: Long): FirmPrefixes {
+        val raw = prefs(context).getString("firm_prefixes_$firmId", "") ?: ""
+        if (raw.isBlank()) return FirmPrefixes()
+        return try {
+            metaGson.fromJson(raw, FirmPrefixes::class.java) ?: FirmPrefixes()
+        } catch (_: Exception) {
+            FirmPrefixes()
+        }
+    }
+
+    fun setFirmPrefixes(context: Context, firmId: Long, prefixes: FirmPrefixes) {
+        prefs(context).edit().putString("firm_prefixes_$firmId", metaGson.toJson(prefixes)).apply()
+    }
+
+    fun getTaxGstSettings(context: Context): TaxGstSettings {
+        val raw = prefs(context).getString(KEY_TAX_GST_SETTINGS, "") ?: ""
+        if (raw.isBlank()) return TaxGstSettings()
+        return try {
+            val parsed = metaGson.fromJson(raw, TaxGstSettings::class.java) ?: TaxGstSettings()
+            if (parsed.taxSlabs.isEmpty()) parsed.copy(taxSlabs = listOf(0.0, 5.0, 12.0, 18.0, 28.0)) else parsed
+        } catch (_: Exception) {
+            TaxGstSettings()
+        }
+    }
+
+    fun setTaxGstSettings(context: Context, settings: TaxGstSettings) {
+        val cleanSlabs = settings.taxSlabs.filter { it >= 0.0 && it <= 100.0 }.distinct().sorted()
+            .ifEmpty { listOf(0.0, 5.0, 12.0, 18.0, 28.0) }
+        val clean = settings.copy(
+            taxSlabs = cleanSlabs,
+            tcsDefaultPct = settings.tcsDefaultPct.coerceIn(0.0, 50.0),
+            tdsDefaultPct = settings.tdsDefaultPct.coerceIn(0.0, 50.0)
+        )
+        prefs(context).edit().putString(KEY_TAX_GST_SETTINGS, metaGson.toJson(clean)).apply()
+    }
+
+    fun getItemSettings(context: Context): ItemSettings {
+        val raw = prefs(context).getString(KEY_ITEM_SETTINGS, "") ?: ""
+        val parsed = if (raw.isBlank()) ItemSettings() else try {
+            metaGson.fromJson(raw, ItemSettings::class.java) ?: ItemSettings()
+        } catch (_: Exception) {
+            ItemSettings()
+        }
+        cachedQtyDecimalPlaces = parsed.qtyDecimalPlaces.coerceIn(0, 4)
+        return parsed.copy(qtyDecimalPlaces = cachedQtyDecimalPlaces)
+    }
+
+    fun setItemSettings(context: Context, settings: ItemSettings) {
+        val clean = settings.copy(
+            qtyDecimalPlaces = settings.qtyDecimalPlaces.coerceIn(0, 4),
+            defaultUnit = settings.defaultUnit.trim().ifBlank { "Box" },
+            descriptionLabel = settings.descriptionLabel.trim().ifBlank { "Description" },
+            customField1Label = settings.customField1Label.trim().ifBlank { "Brand" },
+            customField2Label = settings.customField2Label.trim().ifBlank { "Material" }
+        )
+        cachedQtyDecimalPlaces = clean.qtyDecimalPlaces
+        prefs(context).edit().putString(KEY_ITEM_SETTINGS, metaGson.toJson(clean)).apply()
+    }
+
+    fun getPartySettings(context: Context): PartySettings {
+        val raw = prefs(context).getString(KEY_PARTY_SETTINGS, "") ?: ""
+        if (raw.isBlank()) return PartySettings()
+        return try {
+            val p = metaGson.fromJson(raw, PartySettings::class.java) ?: PartySettings()
+            @Suppress("USELESS_ELVIS")
+            p.copy(
+                field1Label = (p.field1Label ?: "").trim().ifBlank { "Aadhaar Number" },
+                field2Label = (p.field2Label ?: "").trim().ifBlank { "PAN Number" },
+                field3Label = (p.field3Label ?: "").trim().ifBlank { "Additional Field 3" },
+                dateFieldLabel = (p.dateFieldLabel ?: "").trim().ifBlank { "Date Field" },
+                loyaltyPointsPer100 = if (p.loyaltyPointsPer100.isNaN() || p.loyaltyPointsPer100 < 0.0) 1.0 else p.loyaltyPointsPer100
+            )
+        } catch (_: Exception) {
+            PartySettings()
+        }
+    }
+
+    fun setPartySettings(context: Context, settings: PartySettings) {
+        val clean = settings.copy(
+            field1Label = settings.field1Label.trim().ifBlank { "Aadhaar Number" },
+            field2Label = settings.field2Label.trim().ifBlank { "PAN Number" },
+            field3Label = settings.field3Label.trim().ifBlank { "Additional Field 3" },
+            dateFieldLabel = settings.dateFieldLabel.trim().ifBlank { "Date Field" },
+            loyaltyPointsPer100 = settings.loyaltyPointsPer100.coerceIn(0.0, 100.0)
+        )
+        prefs(context).edit().putString(KEY_PARTY_SETTINGS, metaGson.toJson(clean)).apply()
+    }
+
     fun clearFirmPrefs(context: Context, firmId: Long) {
         prefs(context).edit()
             .remove("printing_bank_$firmId")
             .remove("firm_logo_$firmId")
             .remove("firm_sign_$firmId")
             .remove("firm_active_fy_$firmId")
+            .remove("firm_prefixes_$firmId")
             .apply()
     }
 }
@@ -307,6 +808,46 @@ fun AppPinSettingsDialog(
                     colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
                 ) { Text("Save PIN") }
             }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+
+@Composable
+fun PinVerifyDialog(
+    expectedPin: String,
+    actionLabel: String = "Edit / Delete",
+    onVerified: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var input by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Enter 4-Digit PIN", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("$actionLabel ke liye passcode enter karein.", fontSize = 12.5.sp, color = TextMuted)
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) { input = it; err = "" } },
+                    label = { Text("4-Digit PIN") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (err.isNotBlank()) Text(err, color = SaleRed, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        confirmButton = {
+            Button(
+                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                onClick = {
+                    if (input == expectedPin) onVerified()
+                    else { err = "Galat PIN"; input = "" }
+                }
+            ) { Text("Verify") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

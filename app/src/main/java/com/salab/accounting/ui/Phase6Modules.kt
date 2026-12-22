@@ -26,6 +26,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
@@ -280,6 +283,7 @@ fun TransactionDetailEditSheet(
     dao: AppDao,
     banks: List<BankEntity> = emptyList(),
     partyShipAddr: String = "",
+    party: PartyEntity? = null,
     onEditFullItems: (() -> Unit)? = null,
     onBack: () -> Unit
 ) {
@@ -300,9 +304,10 @@ fun TransactionDetailEditSheet(
     val origUserNoteClean = remember(txn.id) { AccountingEngine.stripInternalTags(origMeta.userNote) }
     var note by remember { mutableStateOf(origUserNoteClean) }
     var confirmDelete by remember { mutableStateOf(false) }
-    var includeBankSign by remember { mutableStateOf(true) }
-    var pdfTemplate by remember { mutableStateOf("Classic") }
-    var fitSinglePage by remember { mutableStateOf(true) }
+    var showPinGuard by remember { mutableStateOf<String?>(null) }
+    var includeBankSign by remember { mutableStateOf(AppPrefs.getDefaultIncludeBankSign(context)) }
+    var pdfTemplate by remember { mutableStateOf(AppPrefs.getDefaultInvoiceTemplate(context)) }
+    var fitSinglePage by remember { mutableStateOf(AppPrefs.getDefaultFitSinglePage(context)) }
     val printingBank = remember(banks, firm.id) {
         val pid = AppPrefs.getPrintingBankId(context, firm.id)
         banks.find { it.id == pid }
@@ -312,7 +317,7 @@ fun TransactionDetailEditSheet(
     // Preserve hidden internal tags (CHQ_ID / LOAN_ID / LOAN_PRIN / LOAN_INT / ASSET_ID / XFER / GDN_XFER / STK_ADJ)
     fun rebuildNoteWithPreservedTags(newUserNote: String): String {
         val encoded = encodeTxnNote(origMeta.copy(userNote = newUserNote.trim()))
-        val hiddenTags = Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|GDN_XFER|STK_ADJ|XFER):[^\\]]*]").findAll(txn.note).map { it.value }.toList()
+        val hiddenTags = Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|GDN_XFER|STK_ADJ|XFER|PROD_ID):[^\\]]*]").findAll(txn.note).map { it.value }.toList()
         return (listOf(encoded).filter { it.isNotBlank() } + hiddenTags).joinToString(" ").trim()
     }
 
@@ -325,14 +330,14 @@ fun TransactionDetailEditSheet(
                 title = { Text("${txn.type} #${txn.no}", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
                     if (txn.type in AccountingEngine.INVOICE_TYPES) {
-                        IconButton(onClick = { NativeExportUtils.generateThermalReceiptPdf(context, firm, txn, printingBank) }) {
+                        IconButton(onClick = { NativeExportUtils.generateThermalReceiptPdf(context, firm, txn, printingBank, party) }) {
                             Icon(Icons.Default.Receipt, contentDescription = "Thermal 80mm", tint = SuccessGreen)
                         }
-                        IconButton(onClick = { NativeExportUtils.generateInvoicePdf(context, firm, txn, includeBankSign, partyShipAddr, pdfTemplate, printingBank, fitSinglePage) }) {
+                        IconButton(onClick = { NativeExportUtils.generateInvoicePdf(context, firm, txn, includeBankSign, partyShipAddr, pdfTemplate, printingBank, fitSinglePage, party) }) {
                             Icon(Icons.Default.PictureAsPdf, contentDescription = "PDF", tint = BrandBlue)
                         }
                     }
-                    IconButton(onClick = { confirmDelete = true }) {
+                    IconButton(onClick = { if (AppPrefs.getTransactionSettings(context).passcodeForEditDelete && AppPrefs.getPin(context).isNotBlank()) showPinGuard = "delete" else confirmDelete = true }) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SaleRed)
                     }
                 }
@@ -430,7 +435,7 @@ fun TransactionDetailEditSheet(
                         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(selected = includeBankSign, onClick = { includeBankSign = !includeBankSign }, label = { Text(if (includeBankSign) "Bank/Sign ON" else "Clean PDF", fontSize = 11.sp) })
                             FilterChip(selected = fitSinglePage, onClick = { fitSinglePage = !fitSinglePage }, label = { Text(if (fitSinglePage) "1-Page A4" else "Multi-Page", fontSize = 10.sp) })
-                            listOf("Classic", "Tally", "Compact").forEach { tpl ->
+                            listOf("Boxed", "Tally", "Classic", "Compact").forEach { tpl ->
                                 FilterChip(selected = pdfTemplate == tpl, onClick = { pdfTemplate = tpl }, label = { Text(tpl, fontSize = 10.sp) })
                             }
                         }
@@ -450,11 +455,11 @@ fun TransactionDetailEditSheet(
                 }
             }
 
-            if (txn.type in listOf("Delivery Challan", "Quotation", "Sale Order")) {
+            if (txn.type in listOf("Delivery Challan", "Quotation", "Proforma Invoice", "Sale Order")) {
                 OutlinedButton(
                     onClick = {
                         scope.launch(Dispatchers.IO) {
-                            AccountingEngine.convertTransaction(db, firm, txn, "Sale", today)
+                            AccountingEngine.convertTransaction(db, firm, txn, "Sale", today, AppPrefs.getFirmPrefixes(context, firm.id).prefixFor("Sale"))
                         }
                         Toast.makeText(context, "Converted to Sale Invoice!", Toast.LENGTH_SHORT).show()
                         onBack()
@@ -471,7 +476,7 @@ fun TransactionDetailEditSheet(
                 OutlinedButton(
                     onClick = {
                         scope.launch(Dispatchers.IO) {
-                            AccountingEngine.convertTransaction(db, firm, txn, "Purchase", today)
+                            AccountingEngine.convertTransaction(db, firm, txn, "Purchase", today, AppPrefs.getFirmPrefixes(context, firm.id).prefixFor("Purchase"))
                         }
                         Toast.makeText(context, "Converted to Purchase Bill!", Toast.LENGTH_SHORT).show()
                         onBack()
@@ -488,6 +493,7 @@ fun TransactionDetailEditSheet(
             if (!isNonAmountAdjustType) {
                 Button(
                     onClick = {
+                        if (AppPrefs.getTransactionSettings(context).passcodeForEditDelete && AppPrefs.getPin(context).isNotBlank()) { showPinGuard = "edit"; return@Button }
                         val newTotal = (totalText.toDoubleOrNull() ?: txn.total).coerceAtLeast(0.0)
                         val newPaid = if (isSinglePaymentType) newTotal else (paidText.toDoubleOrNull() ?: txn.paidAmt).coerceAtLeast(0.0)
                         val updated = txn.copy(
@@ -514,6 +520,26 @@ fun TransactionDetailEditSheet(
         }
     }
 
+    showPinGuard?.let { action ->
+        PinVerifyDialog(
+            expectedPin = AppPrefs.getPin(context),
+            actionLabel = if (action == "delete") "Delete Voucher" else "Edit Voucher",
+            onVerified = {
+                showPinGuard = null
+                if (action == "delete") confirmDelete = true
+                else {
+                    val newTotal = (totalText.toDoubleOrNull() ?: txn.total).coerceAtLeast(0.0)
+                    val newPaid = if (isSinglePaymentType) newTotal else (paidText.toDoubleOrNull() ?: txn.paidAmt).coerceAtLeast(0.0)
+                    val updated = txn.copy(no = no.trim(), date = date.trim().ifBlank { today }, total = newTotal, paidAmt = newPaid, balDue = if (isSinglePaymentType) 0.0 else (newTotal - newPaid).coerceAtLeast(0.0), payMode = payMode, note = rebuildNoteWithPreservedTags(note), bankName = if (payMode == "Bank / UPI") (selectedBank?.name ?: txn.bankName) else "")
+                    scope.launch(Dispatchers.IO) { AccountingEngine.replaceTransaction(db, txn, updated) }
+                    Toast.makeText(context, "Saved & All Ledgers Adjusted!", Toast.LENGTH_SHORT).show()
+                    onBack()
+                }
+            },
+            onDismiss = { showPinGuard = null }
+        )
+    }
+
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -537,6 +563,12 @@ fun TransactionDetailEditSheet(
     }
 }
 
+private val RateCardNavy = Color(0xFF0F2942)
+private val RateCardCrimson = Color(0xFF9F1239)
+
+private fun fmtRcPrice(v: Double): String =
+    if (v % 1.0 == 0.0) "%.0f".format(Locale.US, v) else "%.2f".format(Locale.US, v)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RateCardEditorSheet(
@@ -549,8 +581,32 @@ fun RateCardEditorSheet(
     var search by remember { mutableStateOf("") }
     var editingItem by remember { mutableStateOf<ItemEntity?>(null) }
     var wholesaleMode by remember { mutableStateOf(true) }
+    var metaRefreshTick by remember { mutableStateOf(0) }
 
-    val filtered = items.filter { it.name.contains(search, ignoreCase = true) || it.hsn.contains(search, ignoreCase = true) }
+    val filtered = remember(items, search, metaRefreshTick) {
+        if (search.isBlank()) items
+        else {
+            val q = search.trim()
+            items.filter { itm ->
+                val meta = AppPrefs.getItemMeta(context, itm.id)
+                itm.name.contains(q, ignoreCase = true) ||
+                    itm.hsn.contains(q, ignoreCase = true) ||
+                    (meta.rateRangeGroup?.contains(q, ignoreCase = true) == true) ||
+                    (meta.packingLabel?.contains(q, ignoreCase = true) == true) ||
+                    parseVariants(itm.variantsJson).any { it.name.contains(q, ignoreCase = true) }
+            }
+        }
+    }
+
+    val sections = remember(filtered, wholesaleMode, metaRefreshTick) {
+        NativeExportUtils.buildRateCardSections(context, filtered, wholesaleMode)
+    }
+
+    val existingRangeTitles = remember(items, metaRefreshTick) {
+        items.mapNotNull { itm ->
+            AppPrefs.getItemMeta(context, itm.id).rateRangeGroup?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotEmpty() }
+        }.distinct().sorted()
+    }
 
     Scaffold(
         containerColor = BgLight,
@@ -558,45 +614,169 @@ fun RateCardEditorSheet(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-                title = { Text("Rate Card Editor", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text("Rate Card", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
                     IconButton(onClick = { NativeExportUtils.generateRateCardPdf(context, firm, filtered, wholesaleMode) }) {
-                        Icon(Icons.Default.PictureAsPdf, contentDescription = "PDF", tint = BrandBlue)
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = "Export Rate Card PDF", tint = RateCardCrimson)
                     }
                 }
             )
         }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilterChip(selected = wholesaleMode, onClick = { wholesaleMode = true }, label = { Text("Wholesale PDF") })
-                FilterChip(selected = !wholesaleMode, onClick = { wholesaleMode = false }, label = { Text("Retail PDF") })
-                Spacer(Modifier.weight(1f))
-                Text("${filtered.size} Items", fontSize = 12.sp, color = TextMuted)
+        Column(
+            modifier = Modifier.padding(padding).fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(selected = wholesaleMode, onClick = { wholesaleMode = true }, label = { Text("Wholesale (GST Incl.)", fontSize = 11.5.sp) })
+                FilterChip(selected = !wholesaleMode, onClick = { wholesaleMode = false }, label = { Text("Retail", fontSize = 11.5.sp) })
+                Spacer(Modifier.width(4.dp))
+                Text("${filtered.size} Items • ${sections.size} Ranges", fontSize = 11.5.sp, color = TextMuted)
             }
+
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
-                placeholder = { Text("Search item / HSN...") },
+                placeholder = { Text("Search item, range, size or HSN...") },
+                leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(filtered) { it ->
-                    Surface(
-                        color = CardWhite,
-                        shape = RoundedCornerShape(12.dp),
-                        shadowElevation = 1.dp,
-                        modifier = Modifier.fillMaxWidth().clickable { editingItem = it }
-                    ) {
-                        Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(it.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("Unit: ${it.unit} • GST: ${it.gst}% • HSN: ${it.hsn.ifBlank { "-" }}", fontSize = 11.sp, color = TextMuted)
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("W: ₹%.2f".format(it.wholeRate), fontWeight = FontWeight.Bold, color = BrandBlue, fontSize = 13.sp)
-                                Text("R: ₹%.2f".format(it.saleRate), color = SuccessGreen, fontSize = 12.sp)
+
+            if (sections.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Koi item nahi mila.", color = TextMuted, fontSize = 13.5.sp)
+                }
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    items(sections, key = { "${it.index}_${it.title}" }) { sec ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // Numbered Range Heading (e.g. 1. BLOOMER RANGE)
+                            Text(
+                                "${sec.index}. ${sec.title}",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = RateCardNavy,
+                                modifier = Modifier.padding(horizontal = 2.dp)
+                            )
+
+                            Surface(
+                                color = Color.White,
+                                shape = RoundedCornerShape(10.dp),
+                                shadowElevation = 1.dp,
+                                border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    // Dark Navy Column Header Bar
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(RateCardNavy)
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Size", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(1.25f))
+                                        Text("Rate (₹)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.78f).padding(end = 6.dp))
+                                        Text("Packing", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(0.95f))
+                                        Text("Remarks", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(1.05f))
+                                    }
+
+                                    sec.items.forEachIndexed { blkIdx, blk ->
+                                        // Main Item Sub-Heading Row (e.g. BLOOMER PRINCE (BOX) — 10 Pcs Box Packing)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(Color(0xFFF1F5F9))
+                                                .clickable { editingItem = blk.item }
+                                                .padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(modifier = Modifier.weight(1f).padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    blk.heading,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = RateCardNavy,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (blk.packingHeader.isNotBlank()) {
+                                                    Text(
+                                                        " — ${blk.packingHeader}",
+                                                        fontSize = 10.5.sp,
+                                                        color = RateCardCrimson,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            Icon(
+                                                Icons.Default.Edit,
+                                                contentDescription = "Edit Variant Rates",
+                                                tint = BrandBlue,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        HorizontalDivider(color = Color(0xFFE2E8F0))
+
+                                        // Grouped Same-Rate Variant Rows
+                                        blk.rows.forEachIndexed { rIdx, r ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(if (rIdx % 2 == 1) Color(0xFFFAFCFF) else Color.White)
+                                                    .clickable { editingItem = blk.item }
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    r.sizesLabel,
+                                                    fontSize = 12.sp,
+                                                    color = TextDark,
+                                                    fontWeight = FontWeight.Medium,
+                                                    modifier = Modifier.weight(1.25f).padding(end = 4.dp)
+                                                )
+                                                Text(
+                                                    "₹${fmtRcPrice(r.rate)}",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = RateCardNavy,
+                                                    textAlign = TextAlign.End,
+                                                    modifier = Modifier.weight(0.78f).padding(end = 6.dp)
+                                                )
+                                                Text(
+                                                    r.packing,
+                                                    fontSize = 10.8.sp,
+                                                    color = Color(0xFF334155),
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(0.95f).padding(end = 4.dp)
+                                                )
+                                                Text(
+                                                    r.remark,
+                                                    fontSize = 10.5.sp,
+                                                    color = TextMuted,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1.05f)
+                                                )
+                                            }
+                                            if (rIdx < blk.rows.lastIndex || blkIdx < sec.items.lastIndex) {
+                                                HorizontalDivider(color = Color(0xFFE2E8F0))
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -606,40 +786,282 @@ fun RateCardEditorSheet(
     }
 
     editingItem?.let { target ->
-        var wholeText by remember { mutableStateOf(target.wholeRate.toString()) }
-        var saleText by remember { mutableStateOf(target.saleRate.toString()) }
-        var gstText by remember { mutableStateOf(target.gst.toString()) }
-        var unitText by remember { mutableStateOf(target.unit) }
-
-        AlertDialog(
-            onDismissRequest = { editingItem = null },
-            title = { Text("Edit Rate: ${target.name}", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = wholeText, onValueChange = { wholeText = it }, label = { Text("Wholesale Rate (₹)") }, singleLine = true)
-                    OutlinedTextField(value = saleText, onValueChange = { saleText = it }, label = { Text("Retail Sale Rate (₹)") }, singleLine = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = gstText, onValueChange = { gstText = it }, label = { Text("GST %") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = unitText, onValueChange = { unitText = it }, label = { Text("Pack/Unit") }, singleLine = true, modifier = Modifier.weight(1f))
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onSaveItem(
-                        target.copy(
-                            wholeRate = wholeText.toDoubleOrNull() ?: target.wholeRate,
-                            saleRate = saleText.toDoubleOrNull() ?: target.saleRate,
-                            gst = gstText.toDoubleOrNull() ?: target.gst,
-                            unit = unitText.trim().ifBlank { target.unit }
-                        )
-                    )
-                    editingItem = null
-                }) { Text("Update") }
-            },
-            dismissButton = { TextButton(onClick = { editingItem = null }) { Text("Cancel") } }
+        VariantRateCardEditDialog(
+            item = target,
+            isWholesaleMode = wholesaleMode,
+            existingRanges = existingRangeTitles,
+            onDismiss = { editingItem = null },
+            onSave = { updatedItem, updatedMeta ->
+                AppPrefs.setItemMeta(context, updatedItem.id, updatedMeta)
+                onSaveItem(updatedItem)
+                metaRefreshTick += 1
+                editingItem = null
+                Toast.makeText(context, "Rate Card Updated!", Toast.LENGTH_SHORT).show()
+            }
         )
     }
+}
+
+private data class RcVariantDraft(
+    val orig: SizeVariant,
+    val rateText: String,
+    val remarkText: String
+)
+
+@Composable
+private fun VariantRateCardEditDialog(
+    item: ItemEntity,
+    isWholesaleMode: Boolean,
+    existingRanges: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (ItemEntity, ItemExtraMeta) -> Unit
+) {
+    val context = LocalContext.current
+    val curMeta = remember(item.id) { AppPrefs.getItemMeta(context, item.id) }
+    val rawVariants = remember(item.id) {
+        parseVariants(item.variantsJson).sortedWith { a, b -> NativeExportUtils.compareSizeNames(a.name, b.name) }
+    }
+
+    var rangeText by remember(item.id) { mutableStateOf(curMeta.rateRangeGroup.orEmpty()) }
+    var packingText by remember(item.id) { mutableStateOf(curMeta.packingLabel.orEmpty()) }
+    var defaultRemarkText by remember(item.id) { mutableStateOf(curMeta.rateRemark.orEmpty()) }
+    var wholeText by remember(item.id) { mutableStateOf(fmtRcPrice(item.wholeRate)) }
+    var saleText by remember(item.id) { mutableStateOf(fmtRcPrice(item.saleRate)) }
+    var gstText by remember(item.id) { mutableStateOf(fmtRcPrice(item.gst)) }
+    var unitText by remember(item.id) { mutableStateOf(item.unit) }
+
+    val drafts = remember(item.id, isWholesaleMode) {
+        mutableStateListOf<RcVariantDraft>().apply {
+            rawVariants.forEach { v ->
+                val eff = if (isWholesaleMode) {
+                    if (v.wholeRate > 0.0) v.wholeRate else if (v.rate > 0.0) v.rate else item.wholeRate
+                } else {
+                    if (v.rate > 0.0) v.rate else item.saleRate
+                }
+                add(
+                    RcVariantDraft(
+                        orig = v,
+                        rateText = if (eff > 0.0) fmtRcPrice(eff) else "",
+                        remarkText = v.remark.orEmpty()
+                    )
+                )
+            }
+        }
+    }
+
+    val bulkSelected = remember(item.id) { mutableStateListOf<Int>() }
+    var bulkRateText by remember { mutableStateOf("") }
+    var bulkRemarkText by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(item.name, fontWeight = FontWeight.Bold, fontSize = 15.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (isWholesaleMode) "Editing Wholesale Variant Rates" else "Editing Retail Variant Rates",
+                    fontSize = 11.sp,
+                    color = BrandBlue,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = rangeText,
+                    onValueChange = { rangeText = it },
+                    label = { Text("Range / Category Heading") },
+                    placeholder = { Text("e.g. BLOOMER RANGE") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (existingRanges.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        existingRanges.forEach { rg ->
+                            FilterChip(
+                                selected = rangeText.equals(rg, ignoreCase = true),
+                                onClick = { rangeText = rg },
+                                label = { Text(rg, fontSize = 10.sp) }
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = packingText,
+                        onValueChange = { packingText = it },
+                        label = { Text("Packing Label") },
+                        placeholder = { Text("10 Pcs / Box") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.2f)
+                    )
+                    OutlinedTextField(
+                        value = unitText,
+                        onValueChange = { unitText = it },
+                        label = { Text("Unit") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.75f)
+                    )
+                }
+                OutlinedTextField(
+                    value = defaultRemarkText,
+                    onValueChange = { defaultRemarkText = it },
+                    label = { Text("Default Remark") },
+                    placeholder = { Text("GST Included") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = wholeText,
+                        onValueChange = { wholeText = it },
+                        label = { Text("Whole (₹)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = saleText,
+                        onValueChange = { saleText = it },
+                        label = { Text("Retail (₹)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedTextField(
+                    value = gstText,
+                    onValueChange = { gstText = it },
+                    label = { Text("GST %") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (drafts.isNotEmpty()) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    Text("Bulk Apply Same Rate to Sizes", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = RateCardNavy)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        drafts.forEachIndexed { idx, d ->
+                            val sel = idx in bulkSelected
+                            FilterChip(
+                                selected = sel,
+                                onClick = { if (sel) bulkSelected.remove(idx) else bulkSelected.add(idx) },
+                                label = { Text(d.orig.name, fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal) }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = bulkRateText,
+                            onValueChange = { bulkRateText = it },
+                            label = { Text("Rate ₹") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(0.85f)
+                        )
+                        OutlinedTextField(
+                            value = bulkRemarkText,
+                            onValueChange = { bulkRemarkText = it },
+                            label = { Text("Remark (Opt)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.15f)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            if (bulkSelected.isNotEmpty() && bulkRateText.isNotBlank()) {
+                                bulkSelected.forEach { idx ->
+                                    val cur = drafts[idx]
+                                    drafts[idx] = cur.copy(
+                                        rateText = bulkRateText.trim(),
+                                        remarkText = if (bulkRemarkText.isNotBlank()) bulkRemarkText.trim() else cur.remarkText
+                                    )
+                                }
+                                bulkSelected.clear()
+                                bulkRateText = ""
+                                bulkRemarkText = ""
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                        modifier = Modifier.fillMaxWidth().height(36.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("Apply to Selected (${bulkSelected.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    Text("Variant-wise Rates (${drafts.size})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = RateCardNavy)
+                    drafts.forEachIndexed { idx, d ->
+                        Surface(color = BgLight, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(d.orig.name, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = RateCardNavy, modifier = Modifier.width(44.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                OutlinedTextField(
+                                    value = d.rateText,
+                                    onValueChange = { drafts[idx] = d.copy(rateText = it) },
+                                    label = { Text("₹") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(0.85f)
+                                )
+                                OutlinedTextField(
+                                    value = d.remarkText,
+                                    onValueChange = { drafts[idx] = d.copy(remarkText = it) },
+                                    label = { Text("Remark") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1.25f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                onClick = {
+                    val updatedVariants = drafts.map { d ->
+                        val parsedRate = d.rateText.toDoubleOrNull() ?: 0.0
+                        val rem = d.remarkText.trim().takeIf { it.isNotEmpty() }
+                        if (isWholesaleMode) {
+                            d.orig.copy(wholeRate = parsedRate, remark = rem)
+                        } else {
+                            d.orig.copy(rate = parsedRate, remark = rem)
+                        }
+                    }
+                    val updItem = item.copy(
+                        wholeRate = wholeText.toDoubleOrNull() ?: item.wholeRate,
+                        saleRate = saleText.toDoubleOrNull() ?: item.saleRate,
+                        gst = gstText.toDoubleOrNull() ?: item.gst,
+                        unit = unitText.trim().ifBlank { item.unit },
+                        variantsJson = if (rawVariants.isNotEmpty()) variantsToJson(updatedVariants) else item.variantsJson
+                    )
+                    val updMeta = curMeta.copy(
+                        rateRangeGroup = rangeText.trim().uppercase(Locale.US).takeIf { it.isNotEmpty() },
+                        packingLabel = packingText.trim().takeIf { it.isNotEmpty() },
+                        rateRemark = defaultRemarkText.trim().takeIf { it.isNotEmpty() }
+                    )
+                    onSave(updItem, updMeta)
+                }
+            ) { Text("Update") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

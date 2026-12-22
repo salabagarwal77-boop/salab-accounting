@@ -220,7 +220,8 @@ private fun estimateTxnProfit(t: TxnEntity, itemsById: Map<Long, ItemEntity>): D
     return sign * ls.sumOf { l ->
         val itm = itemsById[l.itemId]
         val qtyBase = if (l.baseQty > 0.0) l.baseQty else l.qty
-        val cost = (itm?.purchRate ?: 0.0) * qtyBase
+        val uFactor = if (l.qty > 0.0) qtyBase / l.qty else 1.0
+        val cost = (itm?.purchRate ?: 0.0) * (qtyBase + l.freeQty.coerceAtLeast(0.0) * uFactor)
         (l.taxable * bd.discFactor) - cost
     }
 }
@@ -361,7 +362,7 @@ fun buildReportDataset(
             val totIn = list.sumOf { t ->
                 when (t.type) {
                     "Sale", "Delivery Challan", "Purchase Return" -> t.paidAmt
-                    "Payment-In", "Loan Receipt", "Asset Sale" -> t.total
+                    "Payment-In", "Other Income", "Loan Receipt", "Asset Sale" -> t.total
                     "Cash Adjust", "Bank Adjust" -> if (!t.partyName.contains("(-)")) t.total else 0.0
                     else -> 0.0
                 }
@@ -395,7 +396,11 @@ fun buildReportDataset(
                 val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
                 val ls = safeParseLines(t.itemsJson)
                 val taxable = sign * bd.netTaxable
-                val cost = sign * ls.sumOf { (itemById[it.itemId]?.purchRate ?: 0.0) * (if (it.baseQty > 0) it.baseQty else it.qty) }
+                val cost = sign * ls.sumOf { l ->
+                    val qB = if (l.baseQty > 0) l.baseQty else l.qty
+                    val uF = if (l.qty > 0.0) qB / l.qty else 1.0
+                    (itemById[l.itemId]?.purchRate ?: 0.0) * (qB + l.freeQty.coerceAtLeast(0.0) * uF)
+                }
                 val prof = taxable - cost
                 val margin = if (abs(taxable) > 0.01) (prof / abs(taxable) * 100.0) else 0.0
                 totSale += taxable; totCost += cost; totProf += prof
@@ -431,8 +436,11 @@ fun buildReportDataset(
             rows.add(listOf("COGS", "Cost of Goods Sold (COGS)", r2(pnl.cogs)))
             rows.add(listOf("Gross Result", "Gross Profit / (Loss)", r2(pnl.grossProfit)))
             if (abs(pnl.roundOffNet) > 0.01) rows.add(listOf("Indirect", "Round Off (Net)", r2(pnl.roundOffNet)))
+            if (pnl.otherIncome > 0.01) rows.add(listOf("Indirect Inc", "Other Income", r2(pnl.otherIncome)))
+            if (pnl.paymentDiscountReceived > 0.01) rows.add(listOf("Indirect Inc", "Discount Received (Payments)", r2(pnl.paymentDiscountReceived)))
             if (abs(pnl.assetGainLoss) > 0.01) rows.add(listOf("Indirect", "Asset Sale Gain / (Loss)", r2(pnl.assetGainLoss)))
             rows.add(listOf("Indirect Exp", "Operating Expenses", r2(-pnl.operatingExpenses)))
+            if (pnl.paymentDiscountAllowed > 0.01) rows.add(listOf("Indirect Exp", "Discount Allowed (Payments)", r2(-pnl.paymentDiscountAllowed)))
             if (pnl.loanInterestExpense > 0.01) rows.add(listOf("Indirect Exp", "Loan Interest Expense", r2(-pnl.loanInterestExpense)))
             rows.add(listOf("Net Result", "Net Profit / (Loss)", r2(pnl.netProfit)))
             val fn = buildString {
@@ -498,11 +506,24 @@ fun buildReportDataset(
                 .sumOf { (if (it.type == "Sale Return") -1.0 else 1.0) * AccountingEngine.effectiveBillTaxBreakdown(it).netTax }
             val inGst = asOnTxns.filter { it.type == "Purchase" || it.type == "Purchase Return" }
                 .sumOf { (if (it.type == "Purchase Return") -1.0 else 1.0) * AccountingEngine.effectiveBillTaxBreakdown(it).netTax }
+            var tcsPay = 0.0; var tcsRecv = 0.0; var tdsPay = 0.0; var tdsRecv = 0.0
+            asOnTxns.forEach { t ->
+                when (t.type) {
+                    "Sale" -> { val b = AccountingEngine.effectiveBillTaxBreakdown(t); tcsPay += b.tcsAmt; tdsRecv += b.tdsAmt }
+                    "Sale Return" -> { val b = AccountingEngine.effectiveBillTaxBreakdown(t); tcsPay -= b.tcsAmt; tdsRecv -= b.tdsAmt }
+                    "Purchase" -> { val b = AccountingEngine.effectiveBillTaxBreakdown(t); tdsPay += b.tdsAmt; tcsRecv += b.tcsAmt }
+                    "Purchase Return" -> { val b = AccountingEngine.effectiveBillTaxBreakdown(t); tdsPay -= b.tdsAmt; tcsRecv -= b.tcsAmt }
+                }
+            }
+            val tcsRecvPos = tcsRecv.coerceAtLeast(0.0)
+            val tdsRecvPos = tdsRecv.coerceAtLeast(0.0)
+            val tcsPayPos = tcsPay.coerceAtLeast(0.0)
+            val tdsPayPos = tdsPay.coerceAtLeast(0.0)
             val netGstLiab = (outGst - inGst).coerceAtLeast(0.0)
             val itcAsset = (inGst - outGst).coerceAtLeast(0.0)
             val pnl = AccountingEngine.computePnLSummary(filter.fromDate, asOn, items, txns, productions)
-            val totalAssets = recv + stockVal + cashBal + bankBal + unassignedBank + fixedAssets + itcAsset
-            val totalLiab = pay + loanLiab + netGstLiab
+            val totalAssets = recv + stockVal + cashBal + bankBal + unassignedBank + fixedAssets + itcAsset + tcsRecvPos + tdsRecvPos
+            val totalLiab = pay + loanLiab + netGstLiab + tcsPayPos + tdsPayPos
             val totalEquity = totalAssets - totalLiab
             val openingCapital = totalEquity - pnl.netProfit
             val rows = mutableListOf(
@@ -514,9 +535,13 @@ fun buildReportDataset(
             if (abs(unassignedBank) > 0.01) rows.add(listOf("Assets", "Unassigned / Orphaned Bank UPI", r2(unassignedBank)))
             rows.add(listOf("Assets", "Fixed Assets (${assets.size})", r2(fixedAssets)))
             rows.add(listOf("Assets", "Input GST Credit (ITC)", r2(itcAsset)))
+            if (tcsRecvPos > 0.01) rows.add(listOf("Assets", "TCS Receivable", r2(tcsRecvPos)))
+            if (tdsRecvPos > 0.01) rows.add(listOf("Assets", "TDS Receivable", r2(tdsRecvPos)))
             rows.add(listOf("Liabilities", "Sundry Creditors (Payable)", r2(pay)))
             rows.add(listOf("Liabilities", "Loans Outstanding (${loans.size})", r2(loanLiab)))
             rows.add(listOf("Liabilities", "Net GST Payable (Net of CN/DN)", r2(netGstLiab)))
+            if (tcsPayPos > 0.01) rows.add(listOf("Liabilities", "TCS Payable", r2(tcsPayPos)))
+            if (tdsPayPos > 0.01) rows.add(listOf("Liabilities", "TDS Payable", r2(tdsPayPos)))
             rows.add(listOf("Capital", "Opening Capital / Retained Equity", r2(openingCapital)))
             rows.add(listOf("Capital", "Period Net Profit / (Loss)", r2(pnl.netProfit)))
             rows.add(listOf("Capital", "Total Owner Equity / Net Worth", r2(totalEquity)))
@@ -955,9 +980,10 @@ fun buildReportDataset(
                 safeParseLines(t.itemsJson).forEach { l ->
                     val acc = map.getOrPut(l.name) { Acc() }
                     val qBase = if (l.baseQty > 0) l.baseQty else l.qty
+                    val uF = if (l.qty > 0.0) qBase / l.qty else 1.0
                     acc.qty += sign * l.qty
                     acc.sale += sign * (l.taxable * bd.discFactor)
-                    acc.cost += sign * (itemById[l.itemId]?.purchRate ?: 0.0) * qBase
+                    acc.cost += sign * (itemById[l.itemId]?.purchRate ?: 0.0) * (qBase + l.freeQty.coerceAtLeast(0.0) * uF)
                 }
             }
             val rows = map.entries.sortedByDescending { it.value.sale - it.value.cost }.map { (nm, a) ->
@@ -1019,7 +1045,9 @@ fun buildReportDataset(
                     safeParseLines(t.itemsJson).forEach { l ->
                         if (l.itemId == 0L) return@forEach
                         val c = map[l.itemId] ?: (0.0 to 0.0)
-                        val q = if (l.baseQty > 0) l.baseQty else l.qty
+                        val qBase = if (l.baseQty > 0) l.baseQty else l.qty
+                        val uF = if (l.qty > 0.0) qBase / l.qty else 1.0
+                        val q = qBase + l.freeQty.coerceAtLeast(0.0) * uF
                         when (t.type) {
                             "Purchase", "Sale Return" -> map[l.itemId] = (c.first + q) to c.second
                             "Sale", "Delivery Challan", "Purchase Return" -> map[l.itemId] = c.first to (c.second + q)
@@ -1181,7 +1209,13 @@ fun buildReportDataset(
             base(
                 kpis = listOf(ReportKpi("Batches", "${rangedProds.size}", "#1565C0"), ReportKpi("Produced Qty", r0(totQty), "#15803D"), ReportKpi("Total Mfg Cost", rs(totCost), "#0F172A")),
                 headers = listOf("Date", "Finished Good", "Qty Produced", "Unit Cost", "Batch Cost", "Note"),
-                rows = rangedProds.map { p -> listOf(p.date, p.fgName, r2(p.qtyProduced), r2(p.unitCost), r2(p.totalCost), p.note.ifBlank { "-" }) },
+                rows = rangedProds.map { p ->
+                    val pv = AccountingEngine.parseProdVariant(p)
+                    val fgLabel = if (pv.isNotBlank()) "${p.fgName} ($pv)" else p.fgName
+                    val pm = AccountingEngine.parseProdPayMode(p)
+                    val cleanNote = AccountingEngine.stripInternalTags(p.note).ifBlank { if (pm != "Cost Only") "OH: $pm" else "-" }
+                    listOf(p.date, fgLabel, r2(p.qtyProduced), r2(p.unitCost), r2(p.totalCost), cleanNote)
+                },
                 totals = listOf("Total", "${rangedProds.size} batches", r2(totQty), "", r2(totCost), ""),
                 weights = listOf(1.0f, 1.9f, 0.95f, 0.95f, 1.0f, 1.0f),
                 numCols = setOf(2, 3, 4)
@@ -1193,12 +1227,20 @@ fun buildReportDataset(
             data class RmAcc(var qty: Double = 0.0, var cost: Double = 0.0, var unit: String = "")
             val map = linkedMapOf<String, RmAcc>()
             rangedProds.forEach { p ->
-                val bom = bomById[p.bomId] ?: return@forEach
-                val factor = if (bom.outQty > 0) p.qtyProduced / bom.outQty else 1.0
-                parseBomMaterials(bom.materialsJson).forEach { m ->
-                    val a = map.getOrPut(m.name) { RmAcc(unit = m.unit) }
-                    val used = m.qty * factor
-                    a.qty += used; a.cost += used * m.rate
+                val matsSnap = AccountingEngine.parseProdMatsSnapshot(p)
+                if (matsSnap.isNotEmpty()) {
+                    matsSnap.forEach { m ->
+                        val a = map.getOrPut(m.name) { RmAcc(unit = m.unit) }
+                        a.qty += m.qty; a.cost += m.qty * m.rate
+                    }
+                } else {
+                    val bom = bomById[p.bomId] ?: return@forEach
+                    val factor = if (bom.outQty > 0) p.qtyProduced / bom.outQty else 1.0
+                    parseBomMaterials(bom.materialsJson).forEach { m ->
+                        val a = map.getOrPut(m.name) { RmAcc(unit = m.unit) }
+                        val used = m.qty * factor
+                        a.qty += used; a.cost += used * m.rate
+                    }
                 }
             }
             val totCost = map.values.sumOf { it.cost }
@@ -1260,12 +1302,13 @@ fun buildReportDataset(
         "discount_report" -> {
             val rows = mutableListOf<List<String>>()
             var totItemDisc = 0.0; var totBillDisc = 0.0
-            rangedTxns.filter { it.type in listOf("Sale", "Purchase") }.forEach { t ->
-                val iDisc = safeParseLines(t.itemsJson).sumOf { it.discountAmt }
-                val bDisc = parseTxnMeta(t.note, "").billDiscAmt
+            rangedTxns.filter { it.type in listOf("Sale", "Purchase", "Payment-In", "Payment-Out") }.forEach { t ->
+                val m = parseTxnMeta(t.note, "")
+                val iDisc = if (t.type == "Sale" || t.type == "Purchase") safeParseLines(t.itemsJson).sumOf { it.discountAmt } else 0.0
+                val bDisc = if (t.type == "Sale" || t.type == "Purchase") m.billDiscAmt else m.paymentDiscount
                 if (iDisc > 0.0 || bDisc > 0.0) {
                     totItemDisc += iDisc; totBillDisc += bDisc
-                    rows.add(listOf(t.date, "${t.type} #${t.no}", t.partyName, r2(iDisc), r2(bDisc), r2(iDisc + bDisc)))
+                    rows.add(listOf(t.date, "${t.type} #${t.no.ifBlank { "-" }}", t.partyName, r2(iDisc), r2(bDisc), r2(iDisc + bDisc)))
                 }
             }
             base(
@@ -1310,30 +1353,49 @@ fun buildReportDataset(
         }
 
         "form_27eq", "tcs_receivable", "tds_payable", "tds_receivable" -> {
-            val kw = when (def.id) {
-                "form_27eq", "tcs_receivable" -> "TCS"
-                else -> "TDS"
-            }
-            val matchTxns = rangedTxns.filter { t ->
-                val isDirOk = when (def.id) {
-                    "tds_payable" -> t.type in listOf("Purchase", "Expense", "Payment-Out")
-                    "tds_receivable", "tcs_receivable", "form_27eq" -> t.type in listOf("Sale", "Payment-In")
+            val isTcs = def.id == "form_27eq" || def.id == "tcs_receivable"
+            val kw = if (isTcs) "TCS" else "TDS"
+            val rowsData = mutableListOf<Triple<TxnEntity, Double, Double>>()
+            rangedTxns.forEach { t ->
+                val m = parseTxnMeta(t.note, "")
+                val matchesDir = when (def.id) {
+                    "tds_payable" -> t.type in listOf("Purchase", "Purchase Return", "Expense", "Payment-Out")
+                    "tds_receivable", "form_27eq" -> t.type in listOf("Sale", "Sale Return", "Payment-In")
+                    "tcs_receivable" -> t.type in listOf("Sale", "Sale Return", "Purchase", "Purchase Return")
                     else -> true
                 }
-                isDirOk && t.note.contains(kw, ignoreCase = true)
+                if (!matchesDir) return@forEach
+                val pct = if (isTcs) m.tcsPct else m.tdsPct
+                val amtRaw = if (isTcs) m.tcsAmt else m.tdsAmt
+                val sign = if (t.type == "Sale Return" || t.type == "Purchase Return") -1.0 else 1.0
+                if (amtRaw > 0.005 || m.userNote.contains(kw, ignoreCase = true)) {
+                    rowsData.add(Triple(t, pct, sign * amtRaw))
+                }
             }
-            val totAmt = matchTxns.sumOf { it.total }
+            val totBill = rowsData.sumOf { it.first.total }
+            val totTaxAmt = rowsData.sumOf { it.third }
             base(
-                kpis = listOf(ReportKpi("Matched Docs", "${matchTxns.size}", "#1565C0"), ReportKpi("Bill Total", rs(totAmt), "#0F172A"), ReportKpi("$kw Tracked", "₹ 0", "#64748B")),
-                headers = listOf("Date", "Type / No", "Party", "PAN/GSTIN", "Bill Value", "Note ($kw)"),
-                rows = matchTxns.map { t ->
-                    val cleanNote = parseTxnMeta(t.note, "").userNote
-                    listOf(t.date, "${t.type} #${t.no}", t.partyName, partyById[t.partyId]?.gstin?.ifBlank { "-" } ?: "-", r2(t.total), cleanNote.ifBlank { "-" })
+                kpis = listOf(
+                    ReportKpi("Matched Docs", "${rowsData.size}", "#1565C0"),
+                    ReportKpi("Bill Total", rs(totBill), "#0F172A"),
+                    ReportKpi("$kw Amount", rs(totTaxAmt), if (isTcs) "#15803D" else "#EA580C")
+                ),
+                headers = listOf("Date", "Type / No", "Party", "GSTIN", "Rate %", "$kw Amt", "Bill Value"),
+                rows = rowsData.map { (t, pct, amt) ->
+                    listOf(
+                        t.date,
+                        "${t.type} #${t.no.ifBlank { "-" }}",
+                        t.partyName,
+                        partyById[t.partyId]?.gstin?.ifBlank { "-" } ?: "-",
+                        if (pct > 0.0) "%.2f%%".format(pct) else "-",
+                        r2(amt),
+                        r2(t.total)
+                    )
                 },
-                totals = listOf("Total", "${matchTxns.size}", "", "", r2(totAmt), ""),
-                weights = listOf(0.95f, 1.0f, 1.5f, 1.2f, 1.0f, 1.4f),
-                numCols = setOf(4),
-                footnote = "Separate $kw deduction columns are not yet stored in the offline DB. Bills mentioning '$kw' in Note appear here for quick reference."
+                totals = listOf("Total", "${rowsData.size}", "", "", "", r2(totTaxAmt), r2(totBill)),
+                weights = listOf(0.9f, 1.05f, 1.45f, 1.15f, 0.7f, 0.9f, 0.95f),
+                numCols = setOf(5, 6),
+                footnote = "Reflects actual $kw collected/deducted on invoices (plus any bill mentioning '$kw' in Note)."
             )
         }
 
@@ -1396,7 +1458,7 @@ fun buildReportDataset(
 
         // ---------- 8. SALE / PURCHASE ORDER REPORTS ----------
         "order_txn" -> {
-            val orders = rangedTxns.filter { it.type == "Sale Order" || it.type == "Purchase Order" || it.type == "Quotation" }
+            val orders = rangedTxns.filter { it.type == "Sale Order" || it.type == "Purchase Order" || it.type == "Quotation" || it.type == "Proforma Invoice" }
             val sAmt = orders.filter { it.type == "Sale Order" }.sumOf { it.total }
             val pAmt = orders.filter { it.type == "Purchase Order" }.sumOf { it.total }
             base(
@@ -1410,13 +1472,13 @@ fun buildReportDataset(
         }
 
         "order_item" -> {
-            val orders = rangedTxns.filter { it.type == "Sale Order" || it.type == "Purchase Order" || it.type == "Quotation" }
+            val orders = rangedTxns.filter { it.type == "Sale Order" || it.type == "Purchase Order" || it.type == "Quotation" || it.type == "Proforma Invoice" }
             val map = linkedMapOf<String, Triple<Double, Double, Double>>() // Item -> (SO Qty, PO Qty, Value)
             orders.forEach { t ->
                 safeParseLines(t.itemsJson).forEach { l ->
                     val c = map[l.name] ?: Triple(0.0, 0.0, 0.0)
                     when (t.type) {
-                        "Sale Order", "Quotation" -> map[l.name] = Triple(c.first + l.qty, c.second, c.third + l.total)
+                        "Sale Order", "Quotation", "Proforma Invoice" -> map[l.name] = Triple(c.first + l.qty, c.second, c.third + l.total)
                         "Purchase Order" -> map[l.name] = Triple(c.first, c.second + l.qty, c.third + l.total)
                     }
                 }
