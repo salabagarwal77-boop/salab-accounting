@@ -12,8 +12,8 @@ android {
         applicationId = "com.salab.accounting"
         minSdk = 24
         targetSdk = 34
-        versionCode = 12
-        versionName = "1.0.0-phase11.1"
+        versionCode = 18
+        versionName = "1.0.0-phase17"
     }
 
     buildTypes {
