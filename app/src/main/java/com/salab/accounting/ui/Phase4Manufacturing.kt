@@ -34,6 +34,7 @@ import com.salab.accounting.data.BankEntity
 import com.salab.accounting.data.BomEntity
 import com.salab.accounting.data.ItemEntity
 import com.salab.accounting.data.ProductionEntity
+import com.salab.accounting.data.TxnEntity
 import com.salab.accounting.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.*
