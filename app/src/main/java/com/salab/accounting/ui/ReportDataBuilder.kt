@@ -704,7 +704,7 @@ fun buildReportDataset(
 
         "receivable_ageing", "payable_ageing" -> {
             val isRec = def.id == "receivable_ageing"
-            val asOn = toDate.ifBlank { todayIso() }
+            val asOn = filter.toDate.ifBlank { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()) }
             val rows = mutableListOf<List<String>>()
             var tot0_30 = 0.0
             var tot31_60 = 0.0

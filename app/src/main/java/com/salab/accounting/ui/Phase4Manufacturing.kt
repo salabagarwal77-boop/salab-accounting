@@ -1178,27 +1178,27 @@ fun ManufacturingProduceScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Raw Materials", fontSize = 11.5.sp, color = TextMuted)
                                 Text(fmtMfgAmt(rmTotalCost), fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                                if (batchMats.isNotEmpty() && liveRmRates.isNotEmpty()) {
+                                if (baseMats.isNotEmpty() && liveRmRates.isNotEmpty()) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
                                         TextButton(
                                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                                             onClick = {
-                                                val updated = batchMats.map { m ->
+                                                val updated = baseMats.map { m ->
                                                     m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "LATEST", liveRmRates))
                                                 }
-                                                batchMats.clear()
-                                                batchMats.addAll(updated)
+                                                baseMats.clear()
+                                                baseMats.addAll(updated)
                                                 Toast.makeText(context, "Synced to Latest Purchase Rate", Toast.LENGTH_SHORT).show()
                                             }
                                         ) { Text("Latest", fontSize = 10.sp) }
                                         TextButton(
                                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                                             onClick = {
-                                                val updated = batchMats.map { m ->
+                                                val updated = baseMats.map { m ->
                                                     m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "WEIGHTED_AVG", liveRmRates))
                                                 }
-                                                batchMats.clear()
-                                                batchMats.addAll(updated)
+                                                baseMats.clear()
+                                                baseMats.addAll(updated)
                                                 Toast.makeText(context, "Synced to Weighted Avg Rate", Toast.LENGTH_SHORT).show()
                                             }
                                         ) { Text("Avg", fontSize = 10.sp) }
