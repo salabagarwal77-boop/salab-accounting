@@ -70,6 +70,16 @@ data class FyBackupResult(
 
 object NativeExportUtils {
 
+    private fun showToastSafe(context: Context, message: String, duration: Int = Toast.LENGTH_LONG) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            Toast.makeText(context, message, duration).show()
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                Toast.makeText(context, message, duration).show()
+            }
+        }
+    }
+
     // Flip to true later when Play Store branding / watermark tier work begins
     const val SHOW_INVOICE_APP_BRANDING = false
 
@@ -84,7 +94,7 @@ object NativeExportUtils {
             }
             context.startActivity(Intent.createChooser(intent, title))
         } catch (e: Exception) {
-            Toast.makeText(context, "Share error: ${e.message}", Toast.LENGTH_LONG).show()
+            showToastSafe(context, "Share error: ${e.message}", Toast.LENGTH_LONG)
         }
     }
 
@@ -112,11 +122,11 @@ object NativeExportUtils {
                     values.clear()
                     values.put(MediaStore.Downloads.IS_PENDING, 0)
                     resolver.update(uri, values, null, null)
-                    Toast.makeText(context, "Saved: Downloads/SalabAccounting/$safeName", Toast.LENGTH_LONG).show()
+                    showToastSafe(context, "Saved: Downloads/SalabAccounting/$safeName", Toast.LENGTH_LONG)
                     return
                 }
             } catch (e: Exception) {
-                Toast.makeText(context, "Download fallback to share: ${e.message}", Toast.LENGTH_SHORT).show()
+                showToastSafe(context, "Download fallback to share: ${e.message}", Toast.LENGTH_SHORT)
             }
         }
         val file = File(context.cacheDir, safeName)
@@ -353,7 +363,7 @@ object NativeExportUtils {
                 shareTitle = "Save / Share Excel (.xlsx)"
             )
         } catch (e: Exception) {
-            Toast.makeText(context, "Excel export error: ${e.message}", Toast.LENGTH_LONG).show()
+            showToastSafe(context, "Excel export error: ${e.message}", Toast.LENGTH_LONG)
         }
     }
 
@@ -457,7 +467,7 @@ object NativeExportUtils {
         try {
             context.startActivity(Intent.createChooser(intent, "Share Report Summary"))
         } catch (e: Exception) {
-            Toast.makeText(context, "Share error: ${e.message}", Toast.LENGTH_SHORT).show()
+            showToastSafe(context, "Share error: ${e.message}", Toast.LENGTH_SHORT)
         }
     }
 
@@ -732,7 +742,7 @@ object NativeExportUtils {
                 shareTitle = "Save / Share Report PDF"
             )
         } catch (e: Exception) {
-            Toast.makeText(context, "PDF export error: ${e.message}", Toast.LENGTH_LONG).show()
+            showToastSafe(context, "PDF export error: ${e.message}", Toast.LENGTH_LONG)
         }
     }
 
@@ -923,7 +933,7 @@ object NativeExportUtils {
             }
         } catch (e: Exception) {
             if (!autoSilent) {
-                Toast.makeText(context, "Backup error: ${e.message}", Toast.LENGTH_LONG).show()
+                showToastSafe(context, "Backup error: ${e.message}", Toast.LENGTH_LONG)
             }
             false
         }
@@ -945,7 +955,7 @@ object NativeExportUtils {
         try {
             context.startActivity(Intent.createChooser(intent, "Share Bank Details"))
         } catch (e: Exception) {
-            Toast.makeText(context, "Share error: ${e.message}", Toast.LENGTH_SHORT).show()
+            showToastSafe(context, "Share error: ${e.message}", Toast.LENGTH_SHORT)
         }
     }
 
@@ -1146,7 +1156,7 @@ object NativeExportUtils {
             }
             context.startActivity(Intent.createChooser(intent, "Share / Email FY Backup"))
         } catch (e: Exception) {
-            Toast.makeText(context, "Share error: ${e.message}", Toast.LENGTH_LONG).show()
+            showToastSafe(context, "Share error: ${e.message}", Toast.LENGTH_LONG)
         }
     }
 
@@ -1456,7 +1466,7 @@ object NativeExportUtils {
         try {
             context.startActivity(Intent.createChooser(intent, "Share Invoice Summary"))
         } catch (e: Exception) {
-            Toast.makeText(context, "Share error: ${e.message}", Toast.LENGTH_SHORT).show()
+            showToastSafe(context, "Share error: ${e.message}", Toast.LENGTH_SHORT)
         }
     }
 
@@ -4457,7 +4467,7 @@ object NativeExportUtils {
             pdf.close()
             shareFile(context, file, "application/pdf", "Save / Share $modeTag Rate Card PDF")
         } catch (e: Exception) {
-            Toast.makeText(context, "Rate Card PDF error: ${e.message}", Toast.LENGTH_LONG).show()
+            showToastSafe(context, "Rate Card PDF error: ${e.message}", Toast.LENGTH_LONG)
         }
     }
 
