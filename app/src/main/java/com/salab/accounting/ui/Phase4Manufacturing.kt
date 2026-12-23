@@ -627,7 +627,7 @@ fun BomFormulaEditorScreen(
                                     selected = selectedVariant.equals(v.name, true),
                                     onClick = {
                                         selectedVariant = v.name
-                                        val exact = boms.find { it.fgId == selectedFg?.id && it.variantName.trim().equals(v.name.trim(), true) }
+                                        val exact = allBoms.find { it.fgId == selectedFg?.id && it.variantName.trim().equals(v.name.trim(), true) }
                                         if (exact != null) {
                                             outQtyText = fmtMfgNum(exact.outQty)
                                             mats.clear(); mats.addAll(parseBomMaterials(exact.materialsJson))
