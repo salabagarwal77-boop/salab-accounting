@@ -889,11 +889,12 @@ object AccountingEngine {
     private suspend fun applyStockDelta(dao: AppDao, itemId: Long, variantName: String, delta: Double) {
         if (itemId == 0L || delta == 0.0) return
         val fresh = dao.getItemById(itemId) ?: return
-        if (variantName.isNotBlank()) {
+        val cleanV = variantName.trim()
+        if (cleanV.isNotBlank()) {
             val vars = parseVariants(fresh.variantsJson)
-            if (vars.any { it.name.equals(variantName, true) }) {
+            if (vars.any { it.name.trim().equals(cleanV, true) }) {
                 val updatedVars = vars.map { v ->
-                    if (v.name.equals(variantName, true)) v.copy(stock = v.stock + delta) else v
+                    if (v.name.trim().equals(cleanV, true)) v.copy(stock = v.stock + delta) else v
                 }
                 dao.insertItem(fresh.copy(stock = updatedVars.sumOf { it.stock }, variantsJson = variantsToJson(updatedVars)))
             } else {
