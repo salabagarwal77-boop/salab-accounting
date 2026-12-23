@@ -534,12 +534,12 @@ fun AddItemToBillScreen(
     }
     var hsnText by remember(existingLine, formKey) { mutableStateOf(existingLine?.hsn ?: "") }
     var discPctText by remember(existingLine, formKey) {
-        mutableStateOf(if ((existingLine?.discountPct ?: 0.0) > 0.0) existingLine?.discountPct?.let { fmtCleanNum(it) } else "")
+        mutableStateOf(if ((existingLine?.discountPct ?: 0.0) > 0.0) existingLine?.discountPct?.let { fmtCleanNum(it) } ?: "" else "")
     }
     var description by remember(existingLine, formKey) { mutableStateOf(existingLine?.description ?: "") }
     var batchNo by remember(existingLine, formKey) { mutableStateOf(existingLine?.batchNo ?: "") }
     var mfgDate by remember(existingLine, formKey) { mutableStateOf(existingLine?.mfgDate ?: "") }
-    var freeQtyText by remember(existingLine, formKey) { mutableStateOf(if ((existingLine?.freeQty ?: 0.0) > 0.0) existingLine?.freeQty?.let { fmtCleanNum(it) } else "") }
+    var freeQtyText by remember(existingLine, formKey) { mutableStateOf(if ((existingLine?.freeQty ?: 0.0) > 0.0) existingLine?.freeQty?.let { fmtCleanNum(it) } ?: "" else "") }
     var countText by remember(existingLine, formKey) { mutableStateOf(existingLine?.countVal ?: "") }
 
     var customSizeInput by remember { mutableStateOf("") }
@@ -1600,7 +1600,7 @@ fun InvoiceEntrySheet(
         mutableStateOf(if (initialMeta.billDiscAmt > 0.0) fmtCleanNum(initialMeta.billDiscAmt) else "0.0")
     }
     var extraChargeText by remember(editingTxn?.id) {
-        mutableStateOf(if ((editingTxn?.extraCharge ?: 0.0) != 0.0) editingTxn?.extraCharge?.let { fmtCleanNum(it) } else "")
+        mutableStateOf(if ((editingTxn?.extraCharge ?: 0.0) != 0.0) editingTxn?.extraCharge?.let { fmtCleanNum(it) } ?: "" else "")
     }
     var autoRoundOff by remember(editingTxn?.id) {
         mutableStateOf(editingTxn?.let { it.roundOff != 0.0 } ?: txnSettings.roundOffEnabled)
@@ -1609,7 +1609,7 @@ fun InvoiceEntrySheet(
         mutableStateOf(if (editingTxn != null) editingTxn.paidAmt > 0.0 else (txnSettings.cashSaleByDefault && type == "Sale"))
     }
     var paidText by remember(editingTxn?.id) {
-        mutableStateOf(if ((editingTxn?.paidAmt ?: 0.0) > 0.0) editingTxn?.paidAmt?.let { fmtCleanNum(it) } else "0.0")
+        mutableStateOf(if ((editingTxn?.paidAmt ?: 0.0) > 0.0) editingTxn?.paidAmt?.let { fmtCleanNum(it) } ?: "0.0" else "0.0")
     }
     var showUnsavedDialog by remember { mutableStateOf(false) }
     var showPinGuardFor by remember { mutableStateOf<String?>(null) }
