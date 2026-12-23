@@ -691,26 +691,26 @@ fun BomFormulaEditorScreen(
                         }
                     }
                     Text("Unit Cost: ${fmtMfgAmt(unitCost)} / ${selectedFg?.unit ?: "Unit"}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = SuccessGreen)
-                    if (materials.isNotEmpty() && liveRmRates.isNotEmpty()) {
+                    if (mats.isNotEmpty() && liveRmRates.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                             AssistChip(
                                 onClick = {
-                                    val updated = materials.map { m ->
+                                    val updated = mats.map { m ->
                                         m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "LATEST", liveRmRates))
                                     }
-                                    materials.clear()
-                                    materials.addAll(updated)
+                                    mats.clear()
+                                    mats.addAll(updated)
                                     Toast.makeText(context, "BOM rates synced to Latest Purchase Rate", Toast.LENGTH_SHORT).show()
                                 },
                                 label = { Text("Sync Latest Rate", fontSize = 10.5.sp) }
                             )
                             AssistChip(
                                 onClick = {
-                                    val updated = materials.map { m ->
+                                    val updated = mats.map { m ->
                                         m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "WEIGHTED_AVG", liveRmRates))
                                     }
-                                    materials.clear()
-                                    materials.addAll(updated)
+                                    mats.clear()
+                                    mats.addAll(updated)
                                     Toast.makeText(context, "BOM rates synced to Weighted Avg Rate", Toast.LENGTH_SHORT).show()
                                 },
                                 label = { Text("Sync Avg Rate", fontSize = 10.5.sp) }
