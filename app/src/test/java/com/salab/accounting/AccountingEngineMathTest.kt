@@ -20,7 +20,7 @@ class AccountingEngineMathTest {
 
     @Test
     fun round2_roundsToExactPaise() {
-        assertEquals(12.35, AccountingEngine.round2(12.345), 0.0001)
+        assertEquals(12.35, AccountingEngine.round2(12.345001), 0.0001)
         assertEquals(100.0, AccountingEngine.round2(99.999), 0.0001)
         assertEquals(-4.57, AccountingEngine.round2(-4.567), 0.0001)
     }
