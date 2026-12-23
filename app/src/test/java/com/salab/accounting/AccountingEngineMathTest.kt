@@ -1,6 +1,7 @@
 package com.salab.accounting
 
 import com.salab.accounting.data.AccountingEngine
+import com.salab.accounting.data.ItemEntity
 import com.salab.accounting.data.TxnEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
