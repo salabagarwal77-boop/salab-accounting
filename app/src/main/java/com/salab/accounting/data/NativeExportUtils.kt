@@ -3862,7 +3862,7 @@ object NativeExportUtils {
                 y += 10f
             }
             val freeS = if (l.freeQty > 0.0) " +${formatIndianNumber(l.freeQty, 2, true, false)}F" else ""
-            val sub = if (hideAmt) "${l.qty} ${l.unit}$freeS" else "${l.qty} ${l.unit}$freeS x %.2f (GST ${AccountingEngine.formatGstPct(l.gst)})".format(l.rate)
+            val sub = if (hideAmt) "${l.qty} ${l.unit}$freeS" else "${l.qty} ${l.unit}$freeS x ${"%.2f".format(Locale.US, l.rate)} (GST ${AccountingEngine.formatGstPct(l.gst)})"
             canvas.drawText(sub, 10f, y, leftText)
             y += 12f
         }
