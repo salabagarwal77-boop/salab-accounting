@@ -117,4 +117,42 @@ class AccountingEngineMathTest {
         val b = AccountingEngine.effectiveBillTaxBreakdown(oddTxn)
         assertEquals(b.netTax, AccountingEngine.round2(b.cgst + b.sgst), 0.0001)
     }
+
+    @Test
+    fun billByBillAllocation_explicitAndFifoAgeing() {
+        val tag = AccountingEngine.encodeBillAllocTag(mapOf(101L to 400.0, 102L to 250.5))
+        val parsed = AccountingEngine.parseBillAllocTag("Paid $tag")
+        assertEquals(2, parsed.size)
+        assertEquals(400.0, parsed[0].amount, 0.001)
+        assertEquals("Paid", AccountingEngine.stripInternalTags("Paid $tag"))
+
+        val sale1 = TxnEntity(id = 101L, firmId = 1L, type = "Sale", date = "2026-09-01", partyId = 5L, total = 1000.0, balDue = 1000.0, no = "INV-1")
+        val sale2 = TxnEntity(id = 102L, firmId = 1L, type = "Sale", date = "2026-11-20", partyId = 5L, total = 500.0, balDue = 500.0, no = "INV-2")
+        val payExplicit = TxnEntity(id = 201L, firmId = 1L, type = "Payment-In", date = "2026-12-01", partyId = 5L, total = 300.0, note = "[BILL_ALLOC:102=300.00]")
+        val payFifo = TxnEntity(id = 202L, firmId = 1L, type = "Payment-In", date = "2026-12-05", partyId = 5L, total = 400.0)
+
+        val pending = AccountingEngine.computePendingBills(5L, true, listOf(sale1, sale2, payExplicit, payFifo), "2026-12-23")
+        assertEquals(2, pending.size)
+        assertEquals(600.0, pending[0].remainingDue, 0.01) // sale1 reduced by FIFO 400
+        assertEquals(200.0, pending[1].remainingDue, 0.01) // sale2 reduced by explicit 300
+        assertTrue(pending[0].ageDays >= 90L)
+        assertTrue(pending[1].ageDays in 31L..60L)
+    }
+
+    @Test
+    fun liveBomCosting_computesLatestAndWeightedAvgPurchaseRates() {
+        val rm = ItemEntity(id = 10L, firmId = 1L, name = "SLES Liquid", purchRate = 90.0)
+        val p1 = TxnEntity(
+            id = 301L, firmId = 1L, type = "Purchase", date = "2026-11-01",
+            itemsJson = """[{"itemId":10,"name":"SLES Liquid","qty":10.0,"rate":100.0,"taxable":1000.0,"tax":180.0,"total":1180.0}]"""
+        )
+        val p2 = TxnEntity(
+            id = 302L, firmId = 1L, type = "Purchase", date = "2026-12-01",
+            itemsJson = """[{"itemId":10,"name":"SLES Liquid","qty":30.0,"rate":140.0,"taxable":4200.0,"tax":756.0,"total":4956.0}]"""
+        )
+        val rates = AccountingEngine.computeRawMaterialCostRates(listOf(rm), listOf(p1, p2))
+        val rmRate = rates[10L]!!
+        assertEquals(140.0, rmRate.latestRate, 0.01)
+        assertEquals(130.0, rmRate.weightedAvgRate, 0.01)
+    }
 }
