@@ -251,35 +251,38 @@ private fun extractExpenseCategory(t: TxnEntity): String {
     }
 }
 
-fun buildReportDataset(
-    def: ReportDef,
-    firm: FirmEntity,
-    parties: List<PartyEntity>,
-    items: List<ItemEntity>,
-    txns: List<TxnEntity>,
-    boms: List<BomEntity>,
-    banks: List<BankEntity>,
-    productions: List<ProductionEntity>,
-    cheques: List<ChequeEntity>,
-    loans: List<LoanEntity>,
-    assets: List<AssetEntity>,
-    godowns: List<GodownEntity>,
-    filter: ReportFilterState
-): ReportDataset {
-    val partyById = parties.associateBy { it.id }
-    val itemById = items.associateBy { it.id }
-    val dateLabel = fmtDateRangeLabel(filter.fromDate, filter.toDate)
-    val rangedTxns = txns.filter { inRange(it.date, filter.fromDate, filter.toDate) }
+
+private class ReportBuildContext(
+    val def: ReportDef,
+    val firm: FirmEntity,
+    val parties: List<PartyEntity>,
+    val items: List<ItemEntity>,
+    val txns: List<TxnEntity>,
+    val boms: List<BomEntity>,
+    val banks: List<BankEntity>,
+    val productions: List<ProductionEntity>,
+    val cheques: List<ChequeEntity>,
+    val loans: List<LoanEntity>,
+    val assets: List<AssetEntity>,
+    val godowns: List<GodownEntity>,
+    val filter: ReportFilterState
+) {
+    val partyById: Map<Long, PartyEntity> = parties.associateBy { it.id }
+    val itemById: Map<Long, ItemEntity> = items.associateBy { it.id }
+    val dateLabel: String = fmtDateRangeLabel(filter.fromDate, filter.toDate)
+    val rangedTxns: List<TxnEntity> = txns.filter { inRange(it.date, filter.fromDate, filter.toDate) }
         .sortedWith(compareBy<TxnEntity> { it.date }.thenBy { it.id })
-    val rangedProds = productions.filter { inRange(it.date, filter.fromDate, filter.toDate) }
+    val rangedProds: List<ProductionEntity> = productions.filter { inRange(it.date, filter.fromDate, filter.toDate) }
         .sortedWith(compareBy<ProductionEntity> { it.date }.thenBy { it.id })
 
-    val filterTags = mutableListOf<String>()
-    if (def.supportsTheme) filterTags.add("Theme: ${filter.viewTheme}")
-    if (def.supportsTxnFilter && filter.txnTypeFilter != "All") filterTags.add("Type: ${filter.txnTypeFilter}")
-    if (def.supportsGstFilter && filter.gstSlabFilter != "All") filterTags.add("GST: ${filter.gstSlabFilter}")
-    if (filter.pdfOrientation != "Auto") filterTags.add("PDF: ${filter.pdfOrientation}")
-    val filterSummary = filterTags.joinToString(" | ")
+    val filterSummary: String = run {
+        val tags = mutableListOf<String>()
+        if (def.supportsTheme) tags.add("Theme: ${filter.viewTheme}")
+        if (def.supportsTxnFilter && filter.txnTypeFilter != "All") tags.add("Type: ${filter.txnTypeFilter}")
+        if (def.supportsGstFilter && filter.gstSlabFilter != "All") tags.add("GST: ${filter.gstSlabFilter}")
+        if (filter.pdfOrientation != "Auto") tags.add("PDF: ${filter.pdfOrientation}")
+        tags.joinToString(" | ")
+    }
 
     fun base(
         title: String = def.title,
@@ -305,7 +308,47 @@ fun buildReportDataset(
         numericCols = numCols,
         footnote = footnote
     )
+}
 
+fun buildReportDataset(
+    def: ReportDef,
+    firm: FirmEntity,
+    parties: List<PartyEntity>,
+    items: List<ItemEntity>,
+    txns: List<TxnEntity>,
+    boms: List<BomEntity>,
+    banks: List<BankEntity>,
+    productions: List<ProductionEntity>,
+    cheques: List<ChequeEntity>,
+    loans: List<LoanEntity>,
+    assets: List<AssetEntity>,
+    godowns: List<GodownEntity>,
+    filter: ReportFilterState
+): ReportDataset {
+    val ctx = ReportBuildContext(
+        def = def,
+        firm = firm,
+        parties = parties,
+        items = items,
+        txns = txns,
+        boms = boms,
+        banks = banks,
+        productions = productions,
+        cheques = cheques,
+        loans = loans,
+        assets = assets,
+        godowns = godowns,
+        filter = filter
+    )
+    return ctx.buildTxnReports()
+        ?: ctx.buildPartyReports()
+        ?: ctx.buildGstReports()
+        ?: ctx.buildItemStockReports()
+        ?: ctx.buildMiscReports()
+        ?: ctx.base(headers = listOf("Info"), rows = listOf(listOf("Report not found")))
+}
+
+private fun ReportBuildContext.buildTxnReports(): ReportDataset? {
     return when (def.id) {
         // ---------- 1. TRANSACTION REPORTS ----------
         "sale_report" -> {
@@ -584,6 +627,12 @@ fun buildReportDataset(
             )
         }
 
+        else -> null
+    }
+}
+
+private fun ReportBuildContext.buildPartyReports(): ReportDataset? {
+    return when (def.id) {
         // ---------- 2. PARTY REPORTS ----------
         "party_statement" -> {
             val p = partyById[filter.selectedPartyId]
@@ -797,6 +846,12 @@ fun buildReportDataset(
             )
         }
 
+        else -> null
+    }
+}
+
+private fun ReportBuildContext.buildGstReports(): ReportDataset? {
+    return when (def.id) {
         // ---------- 3. GST REPORTS ----------
         "gstr1_b2b" -> {
             val sales = rangedTxns.filter { it.type == "Sale" }
@@ -1113,6 +1168,12 @@ fun buildReportDataset(
             )
         }
 
+        else -> null
+    }
+}
+
+private fun ReportBuildContext.buildItemStockReports(): ReportDataset? {
+    return when (def.id) {
         // ---------- 4. ITEM / STOCK REPORTS ----------
         "stock_summary" -> {
             val totQty = items.sumOf { it.stock }
@@ -1437,6 +1498,12 @@ fun buildReportDataset(
             )
         }
 
+        else -> null
+    }
+}
+
+private fun ReportBuildContext.buildMiscReports(): ReportDataset? {
+    return when (def.id) {
         // ---------- 5. BUSINESS STATUS ----------
         "bank_statement" -> {
             val targetBankName = filter.selectedBankName.ifBlank { banks.firstOrNull()?.name ?: "" }
@@ -1707,7 +1774,6 @@ fun buildReportDataset(
                 extraFilter = if (selLoan != null) "Loan: ${selLoan.title}" else ""
             )
         }
-
-        else -> base(headers = listOf("Info"), rows = listOf(listOf("Report not found")))
+        else -> null
     }
 }
