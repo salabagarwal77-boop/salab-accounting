@@ -696,7 +696,7 @@ fun AddItemToBillScreen(
             return
         }
         val targetTotal = rawInput.toDoubleOrNull()
-        if (targetTotal == null || targetTotal < 0.0) {
+        if (targetTotal == null || !targetTotal.isFinite() || targetTotal < 0.0) {
             totalAdjustMsg = ""
             return
         }
@@ -710,9 +710,24 @@ fun AddItemToBillScreen(
             return
         }
         val taxFactor = if (withTax) 1.0 else (1.0 + gVal / 100.0)
-        val newRate = targetTotal / (qVal * discFactor * taxFactor)
-        rateText = fmtRateUpTo4(newRate)
-        totalAdjustMsg = "Rate auto-adjusted: ₹${fmtRateUpTo4(newRate)} / $unit"
+        val denom = qVal * discFactor * taxFactor
+        if (!denom.isFinite() || denom <= 0.000001) {
+            totalAdjustMsg = ""
+            return
+        }
+        val newRate = targetTotal / denom
+        if (!newRate.isFinite() || newRate < 0.0) {
+            totalAdjustMsg = ""
+            return
+        }
+        val safeRate = newRate.coerceAtMost(1e12)
+        val formattedRate = try {
+            fmtRateUpTo4(safeRate)
+        } catch (_: Exception) {
+            "%.2f".format(Locale.US, safeRate.coerceAtMost(999999999.0))
+        }
+        rateText = formattedRate
+        totalAdjustMsg = "Rate auto-adjusted: ₹$formattedRate / $unit"
     }
 
     fun buildAndCommit(addAnother: Boolean) {
