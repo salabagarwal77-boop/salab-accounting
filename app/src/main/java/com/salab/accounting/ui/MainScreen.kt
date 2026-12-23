@@ -166,6 +166,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     var showCalculator by remember { mutableStateOf(false) }
     var showVerifyData by remember { mutableStateOf(false) }
     var showRecycleBin by remember { mutableStateOf(false) }
+    var showAuditTrail by remember { mutableStateOf(false) }
     var showBulkTax by remember { mutableStateOf(false) }
     var showCloseFY by remember { mutableStateOf(false) }
     var showDateLock by remember { mutableStateOf(false) }
@@ -196,6 +197,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         showDeskCrud ||
         showDashboard ||
         showRecycleBin ||
+        showAuditTrail ||
         showVerifyData ||
         showCalculator ||
         showBulkTax ||
@@ -220,6 +222,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             showQuickAddSheet -> showQuickAddSheet = false
             showPinDialog -> showPinDialog = false
             showRecycleBin -> showRecycleBin = false
+            showAuditTrail -> showAuditTrail = false
             showVerifyData -> showVerifyData = false
             showCalculator -> showCalculator = false
             showBulkTax -> showBulkTax = false
@@ -377,7 +380,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     )
                 )
                 AppPrefs.removeReconciledTxnId(context, t.firmId, t.id)
-                scope.launch(Dispatchers.IO) { AccountingEngine.deleteTransaction(db, t) }
+                scope.launch(Dispatchers.IO) {
+                    AccountingEngine.deleteTransaction(db, t)
+                    AppPrefs.recordAuditLog(context, t.firmId, "DELETE", t.type, t.no, t.partyName, t.total, 0.0, "Date: ${t.date}")
+                }
                 Toast.makeText(context, "${t.type} moved to Recycle Bin", Toast.LENGTH_SHORT).show()
             }
         )
@@ -427,7 +433,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     )
                 )
                 AppPrefs.removeReconciledTxnId(context, target.firmId, target.id)
-                scope.launch(Dispatchers.IO) { AccountingEngine.deleteTransaction(db, target) }
+                scope.launch(Dispatchers.IO) {
+                        AccountingEngine.deleteTransaction(db, target)
+                        AppPrefs.recordAuditLog(context, target.firmId, "DELETE", target.type, target.no, target.partyName, target.total, 0.0, "Date: ${target.date}")
+                    }
                 invoiceSheetType = null
                 editingInvoiceTxn = null
                 startInvoiceInViewMode = false
@@ -455,7 +464,15 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     return@InvoiceEntrySheet
                 }
                 scope.launch(Dispatchers.IO) {
-                    if (prevEdit != null) AccountingEngine.replaceTransaction(db, prevEdit, txn)
+                    if (prevEdit != null) {
+                        AccountingEngine.replaceTransaction(db, prevEdit, txn)
+                        val diffNote = buildString {
+                            if (prevEdit.date != txn.date) append("Date ${prevEdit.date}→${txn.date} ")
+                            if (prevEdit.partyName != txn.partyName) append("Party ${prevEdit.partyName}→${txn.partyName} ")
+                            if (isEmpty()) append("Date: ${txn.date}")
+                        }.trim()
+                        AppPrefs.recordAuditLog(context, txn.firmId, "EDIT", txn.type, txn.no, txn.partyName, prevEdit.total, txn.total, diffNote)
+                    }
                     else AccountingEngine.saveNewTransaction(db, txn)
                     if (prevEdit == null && txn.type == "Sale" && itemCfgMain.updateSalePriceFromTxn) {
                         AccountingEngine.safeParseBillLines(txn.itemsJson).forEach { line ->
@@ -651,6 +668,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             boms = boms,
             productions = productions,
             banks = banks,
+            txns = txns,
             initialFgItemId = mfgDirectFgId,
             initialVariantName = mfgDirectVariant,
             startInProduce = mfgStartInProduce,
@@ -1027,6 +1045,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                             "opening_adj" -> if (activeFirm != null) showOpeningAdj = true else showAddFirmDialog = true
                             "date_lock" -> if (activeFirm != null) showDateLock = true else showAddFirmDialog = true
                             "recycle_bin" -> if (activeFirmId != null) showRecycleBin = true else showAddFirmDialog = true
+                                "audit_trail" -> if (activeFirm != null) showAuditTrail = true else showAddFirmDialog = true
                             "calculator" -> showCalculator = true
                             "bulk_tax" -> if (items.isNotEmpty()) showBulkTax = true else Toast.makeText(context, "Pehle items add karein", Toast.LENGTH_SHORT).show()
                             "close_fy" -> if (activeFirm != null) showCloseFY = true else showAddFirmDialog = true
@@ -1709,6 +1728,13 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             onThemeChanged = onThemeChanged
         )
     }
+    if (showAuditTrail && activeFirm != null) {
+        AuditTrailDialog(
+            firm = activeFirm,
+            onDismiss = { showAuditTrail = false }
+        )
+    }
+
     if (showRecycleBin && activeFirmId != null) {
         RecycleBinDialog(
             firmId = activeFirmId!!,
@@ -1735,6 +1761,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                     statusMsg = "Already in ledger — cleared duplicate from Recycle Bin"
                                 } else {
                                     AccountingEngine.saveNewTransaction(db, relinkedT)
+                                AppPrefs.recordAuditLog(context, fid, "RESTORE", relinkedT.type, relinkedT.no, relinkedT.partyName, 0.0, relinkedT.total, "Restored from Recycle Bin")
                                 }
                             }
                             "PARTY" -> {
@@ -2157,6 +2184,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             type = paymentDialogType!!,
             parties = parties,
             banks = banks,
+            txns = txns,
             initialParty = initialPartyForVoucher,
             onDismiss = { paymentDialogType = null; initialPartyForVoucher = null },
             onSave = { txn, _ ->

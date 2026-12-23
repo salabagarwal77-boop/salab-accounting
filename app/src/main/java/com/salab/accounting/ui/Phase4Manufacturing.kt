@@ -73,6 +73,7 @@ fun ManufacturingSheet(
     boms: List<BomEntity>,
     productions: List<ProductionEntity>,
     banks: List<BankEntity> = emptyList(),
+    txns: List<TxnEntity> = emptyList(),
     initialFgItemId: Long? = null,
     initialVariantName: String = "",
     startInProduce: Boolean = false,
@@ -108,6 +109,7 @@ fun ManufacturingSheet(
     onDeleteProduction: (ProductionEntity) -> Unit
 ) {
     val context = LocalContext.current
+    val liveRmRates = remember(items, txns) { AccountingEngine.computeRawMaterialCostRates(items, txns) }
     var selectedSubTab by remember { mutableStateOf("boms") }
 
     var showBomEditor by remember(startInBomEditor, initialFgItemId) { mutableStateOf(startInBomEditor) }
@@ -130,6 +132,7 @@ fun ManufacturingSheet(
             firmId = firmId,
             items = items,
             allBoms = boms,
+            liveRmRates = liveRmRates,
             existingBom = editingBom,
             preselectFgId = bomEditorPreselectFgId,
             preselectVariant = bomEditorPreselectVariant,
@@ -162,6 +165,7 @@ fun ManufacturingSheet(
             firmId = firmId,
             items = items,
             boms = boms,
+            liveRmRates = liveRmRates,
             banks = banks,
             initialBom = producingBom,
             initialFgItemId = producePreselectFgId ?: producingBom?.fgId ?: editingProd?.fgId,
@@ -264,6 +268,11 @@ fun ManufacturingSheet(
                             val extras = parseBomExtras(b.extraListJson)
                             val batchCost = mats.sumOf { it.qty * it.rate } + extras.sumOf { it.amount }
                             val unitCost = if (b.outQty > 0) batchCost / b.outQty else batchCost
+                            val liveBatchCost = mats.sumOf { m ->
+                                val lr = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "LATEST", liveRmRates)
+                                m.qty * lr
+                            } + extras.sumOf { it.amount }
+                            val liveUnitCost = if (b.outQty > 0) liveBatchCost / b.outQty else liveBatchCost
                             val fgItm = items.find { it.id == b.fgId }
                             val unitLbl = fgItm?.unit ?: "Unit"
                             Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
@@ -300,6 +309,16 @@ fun ManufacturingSheet(
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = SuccessGreen
                                             )
+                                            if (kotlin.math.abs(liveUnitCost - unitCost) > 0.01) {
+                                                val saleR = fgItm?.saleRate ?: 0.0
+                                                val marginStr = if (saleR > 0.0) " • Est. Margin: ${fmtMfgAmt(saleR - liveUnitCost)}" else ""
+                                                Text(
+                                                    "Live RM Cost: ${fmtMfgAmt(liveUnitCost)} / $unitLbl$marginStr",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = BrandBlue
+                                                )
+                                            }
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             IconButton(modifier = Modifier.size(34.dp), onClick = {
@@ -436,6 +455,7 @@ fun BomFormulaEditorScreen(
     firmId: Long,
     items: List<ItemEntity>,
     allBoms: List<BomEntity>,
+    liveRmRates: Map<Long, AccountingEngine.LiveRmRate> = emptyMap(),
     existingBom: BomEntity? = null,
     preselectFgId: Long? = null,
     preselectVariant: String = "",
@@ -671,6 +691,32 @@ fun BomFormulaEditorScreen(
                         }
                     }
                     Text("Unit Cost: ${fmtMfgAmt(unitCost)} / ${selectedFg?.unit ?: "Unit"}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = SuccessGreen)
+                    if (materials.isNotEmpty() && liveRmRates.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            AssistChip(
+                                onClick = {
+                                    val updated = materials.map { m ->
+                                        m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "LATEST", liveRmRates))
+                                    }
+                                    materials.clear()
+                                    materials.addAll(updated)
+                                    Toast.makeText(context, "BOM rates synced to Latest Purchase Rate", Toast.LENGTH_SHORT).show()
+                                },
+                                label = { Text("Sync Latest Rate", fontSize = 10.5.sp) }
+                            )
+                            AssistChip(
+                                onClick = {
+                                    val updated = materials.map { m ->
+                                        m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "WEIGHTED_AVG", liveRmRates))
+                                    }
+                                    materials.clear()
+                                    materials.addAll(updated)
+                                    Toast.makeText(context, "BOM rates synced to Weighted Avg Rate", Toast.LENGTH_SHORT).show()
+                                },
+                                label = { Text("Sync Avg Rate", fontSize = 10.5.sp) }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -772,6 +818,7 @@ fun ManufacturingProduceScreen(
     items: List<ItemEntity>,
     boms: List<BomEntity>,
     banks: List<BankEntity>,
+    liveRmRates: Map<Long, AccountingEngine.LiveRmRate> = emptyMap(),
     initialBom: BomEntity? = null,
     initialFgItemId: Long? = null,
     initialVariantName: String = "",
@@ -1131,6 +1178,32 @@ fun ManufacturingProduceScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Raw Materials", fontSize = 11.5.sp, color = TextMuted)
                                 Text(fmtMfgAmt(rmTotalCost), fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                if (batchMats.isNotEmpty() && liveRmRates.isNotEmpty()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                        TextButton(
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                            onClick = {
+                                                val updated = batchMats.map { m ->
+                                                    m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "LATEST", liveRmRates))
+                                                }
+                                                batchMats.clear()
+                                                batchMats.addAll(updated)
+                                                Toast.makeText(context, "Synced to Latest Purchase Rate", Toast.LENGTH_SHORT).show()
+                                            }
+                                        ) { Text("Latest", fontSize = 10.sp) }
+                                        TextButton(
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                            onClick = {
+                                                val updated = batchMats.map { m ->
+                                                    m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "WEIGHTED_AVG", liveRmRates))
+                                                }
+                                                batchMats.clear()
+                                                batchMats.addAll(updated)
+                                                Toast.makeText(context, "Synced to Weighted Avg Rate", Toast.LENGTH_SHORT).show()
+                                            }
+                                        ) { Text("Avg", fontSize = 10.sp) }
+                                    }
+                                }
                             }
                             Text("+", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextMuted)
                             Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {

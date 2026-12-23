@@ -344,6 +344,7 @@ fun SalabSideDrawerContent(
                     DrawerSubRow(Icons.Default.EditNote, "Opening Adj Voucher", onRowClick = { onClose(); onAction("opening_adj") })
                     DrawerSubRow(Icons.Default.LockClock, "Date / FY Lock", onRowClick = { onClose(); onAction("date_lock") })
                     DrawerSubRow(Icons.Default.DeleteSweep, "Recycle Bin / Restore", onRowClick = { onClose(); onAction("recycle_bin") })
+                        DrawerSubRow(Icons.Default.History, "Audit Trail (Edit/Delete Log)", onRowClick = { onClose(); onAction("audit_trail") })
                     DrawerSubRow(Icons.Default.Calculate, "Open Calculator", onRowClick = { onClose(); onAction("calculator") })
                     DrawerSubRow(Icons.Default.Percent, "Bulk Update Tax Slab", onRowClick = { onClose(); onAction("bulk_tax") })
                     DrawerSubRow(Icons.Default.Share, "Export Transactions CSV", onRowClick = { onClose(); onAction("export_txns_csv") })
@@ -356,7 +357,7 @@ fun SalabSideDrawerContent(
 
             Spacer(Modifier.height(14.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Version : 1.0.0-phase42", fontSize = 12.sp, color = TextMuted)
+                Text("Version : 1.0.0-phase47", fontSize = 12.sp, color = TextMuted)
                 Text("Offline SQLite • Multi-Firm Edition", fontSize = 11.sp, color = TextMuted.copy(alpha = 0.75f))
             }
         }
@@ -704,7 +705,9 @@ fun AutoBackupSettingsDialog(
     onRunNow: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     var mode by remember { mutableStateOf(currentMode) }
+    val rollingFiles = remember(lastBackupLabel) { NativeExportUtils.listRollingAutoBackups(context) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -737,7 +740,26 @@ fun AutoBackupSettingsDialog(
                 OutlinedButton(onClick = onRunNow, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Backup, null, modifier = Modifier.size(16.dp), tint = SuccessGreen)
                     Spacer(Modifier.width(6.dp))
-                    Text("Run Auto Backup Now", color = SuccessGreen, fontWeight = FontWeight.Bold)
+                    Text("Run Auto Backup Now (Rolling)", color = SuccessGreen, fontWeight = FontWeight.Bold)
+                }
+                if (rollingFiles.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text("7-Day Rolling Backups (${rollingFiles.size})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                    rollingFiles.forEach { rf ->
+                        val dateTag = rf.name.removePrefix("Salab_AutoBackup_").removeSuffix(".json")
+                        val kb = (rf.length() / 1024L).coerceAtLeast(1L)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("$dateTag • ${kb} KB", fontSize = 11.sp, color = TextMuted)
+                            TextButton(
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                onClick = { NativeExportUtils.shareRollingBackupFile(context, rf) }
+                            ) { Text("Share", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
                 }
             }
         },
@@ -4472,3 +4494,154 @@ fun OpeningAdjVoucherDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
 }
+
+@Composable
+fun AuditTrailDialog(
+    firm: FirmEntity,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var logs by remember(firm.id) { mutableStateOf(AppPrefs.getAuditLogs(context, firm.id)) }
+    var filterAction by remember { mutableStateOf("ALL") }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    val shown = remember(logs, filterAction) {
+        if (filterAction == "ALL") logs else logs.filter { it.action.equals(filterAction, true) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text("Audit Trail (${shown.size})", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text("${firm.name} • Edit / Delete / Restore History", fontSize = 11.5.sp, color = TextMuted)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("ALL", "EDIT", "DELETE", "RESTORE").forEach { tag ->
+                        FilterChip(
+                            selected = filterAction == tag,
+                            onClick = { filterAction = tag },
+                            label = { Text(tag, fontSize = 11.sp) }
+                        )
+                    }
+                }
+                if (shown.isEmpty()) {
+                    Text(
+                        "Abhi koi Edit/Delete/Restore history record nahi hai.\nAage jab bhi koi bill edit ya delete hoga, uska record yahan save hoga.",
+                        fontSize = 12.5.sp,
+                        color = TextMuted,
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
+                    ) {
+                        items(shown) { e ->
+                            val badgeColor = when (e.action) {
+                                "DELETE" -> SaleRed
+                                "RESTORE" -> SuccessGreen
+                                else -> WarningOrange
+                            }
+                            Surface(
+                                color = BgLight,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "${e.action} • ${e.txnType} ${e.invNo}".trim(),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = badgeColor
+                                        )
+                                        Text(e.timestamp, fontSize = 10.sp, color = TextMuted)
+                                    }
+                                    if (e.partyName.isNotBlank()) {
+                                        Text(e.partyName, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextDark)
+                                    }
+                                    Text(
+                                        "₹${"%.2f".format(Locale.US, e.oldTotal)} → ₹${"%.2f".format(Locale.US, e.newTotal)}",
+                                        fontSize = 11.5.sp,
+                                        color = BrandBlue,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    if (e.summary.isNotBlank()) {
+                                        Text(e.summary, fontSize = 10.5.sp, color = TextMuted)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (shown.isNotEmpty()) {
+                    TextButton(onClick = {
+                        val rows = shown.map { e ->
+                            listOf(
+                                e.timestamp,
+                                e.action,
+                                e.txnType,
+                                e.invNo,
+                                e.partyName,
+                                "%.2f".format(Locale.US, e.oldTotal),
+                                "%.2f".format(Locale.US, e.newTotal),
+                                e.summary
+                            )
+                        }
+                        NativeExportUtils.exportCsvReport(
+                            context = context,
+                            fileName = "Audit_Trail_${firm.name.replace(Regex("[^a-zA-Z0-9]+"), "_")}.csv",
+                            header = listOf("Timestamp", "Action", "Voucher Type", "Invoice No", "Party", "Old Total", "New Total", "Details"),
+                            rows = rows
+                        )
+                    }) { Text("Export CSV") }
+                }
+                Button(onClick = onDismiss) { Text("Close") }
+            }
+        },
+        dismissButton = {
+            if (logs.isNotEmpty()) {
+                TextButton(onClick = { confirmClear = true }) { Text("Clear", color = SaleRed) }
+            }
+        }
+    )
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear Audit Trail?", fontWeight = FontWeight.Bold, color = SaleRed) },
+            text = { Text("Is firm ki saari Edit/Delete history log clear ho jayegi. Accounting data par koi asar nahi padega.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        AppPrefs.clearAuditLogs(context, firm.id)
+                        logs = emptyList()
+                        confirmClear = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SaleRed)
+                ) { Text("Clear Log") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }
+        )
+    }
+}
+

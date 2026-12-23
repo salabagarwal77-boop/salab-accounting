@@ -330,6 +330,7 @@ fun PaymentEntryDialog(
     type: String,
     parties: List<PartyEntity>,
     banks: List<BankEntity> = emptyList(),
+    txns: List<TxnEntity> = emptyList(),
     initialParty: PartyEntity? = null,
     onDismiss: () -> Unit,
     onSave: (txn: TxnEntity, partyUpdate: PartyEntity?) -> Unit
@@ -342,6 +343,7 @@ fun PaymentEntryDialog(
     var bankExpanded by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     var payDiscText by remember { mutableStateOf("") }
+    val selectedBillAllocs = remember(selectedParty?.id, type) { mutableStateMapOf<Long, Double>() }
     val context = LocalContext.current
     val txnSettings = remember { AppPrefs.getTransactionSettings(context) }
     val isNonPartyType = type == "Expense" || type == "Other Income"
@@ -420,6 +422,79 @@ fun PaymentEntryDialog(
                         }
                     }
                 }
+                val pendingBillsForParty = remember(selectedParty?.id, type, txns) {
+                    val p = selectedParty
+                    if (p != null && (type == "Payment-In" || type == "Payment-Out")) {
+                        AccountingEngine.computePendingBills(p.id, type == "Payment-In", txns, today)
+                    } else emptyList()
+                }
+                if (pendingBillsForParty.isNotEmpty()) {
+                    Surface(
+                        color = BgLight,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Settle Pending Bills (${pendingBillsForParty.size})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                                if (selectedBillAllocs.isNotEmpty()) {
+                                    Text(
+                                        "Selected: ₹%.2f".format(Locale.US, selectedBillAllocs.values.sum()),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SuccessGreen
+                                    )
+                                }
+                            }
+                            pendingBillsForParty.take(6).forEach { pb ->
+                                val isChecked = selectedBillAllocs.containsKey(pb.txn.id)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            if (isChecked) {
+                                                selectedBillAllocs.remove(pb.txn.id)
+                                            } else {
+                                                selectedBillAllocs[pb.txn.id] = pb.remainingDue
+                                            }
+                                            val sumSel = selectedBillAllocs.values.sum()
+                                            if (sumSel > 0.0) amountText = fmtCleanNum(sumSel)
+                                        }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { chk ->
+                                                if (chk) selectedBillAllocs[pb.txn.id] = pb.remainingDue
+                                                else selectedBillAllocs.remove(pb.txn.id)
+                                                val sumSel = selectedBillAllocs.values.sum()
+                                                if (sumSel > 0.0) amountText = fmtCleanNum(sumSel)
+                                            },
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            "${pb.txn.no.ifBlank { "Bill" }} • ${pb.txn.date} (${pb.ageDays}d)",
+                                            fontSize = 11.sp,
+                                            color = TextDark,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text("₹${fmtCleanNum(pb.remainingDue)}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (pb.ageDays > 60) SaleRed else TextDark)
+                                }
+                            }
+                        }
+                    }
+                }
                 if (!isNonPartyType && txnSettings.discountDuringPayment) {
                     OutlinedTextField(
                         value = payDiscText,
@@ -449,7 +524,20 @@ fun PaymentEntryDialog(
                             val delta = if (type == "Payment-In") -(amt + pDisc) else (amt + pDisc)
                             p.copy(bal = p.bal + delta, lastDate = today)
                         } else null
-                        val encodedPayNote = if (pDisc > 0.0) encodeTxnNote(TxnMeta(userNote = note.trim(), paymentDiscount = pDisc)) else note.trim()
+                        val basePayNote = if (pDisc > 0.0) encodeTxnNote(TxnMeta(userNote = note.trim(), paymentDiscount = pDisc)) else note.trim()
+                        val allocTag = if (!isNonPartyType && selectedBillAllocs.isNotEmpty()) {
+                            var budget = amt + pDisc
+                            val finalAlloc = linkedMapOf<Long, Double>()
+                            selectedBillAllocs.forEach { (tid, due) ->
+                                if (budget > 0.005) {
+                                    val take = minOf(due, budget)
+                                    finalAlloc[tid] = take
+                                    budget = AccountingEngine.round2(budget - take)
+                                }
+                            }
+                            AccountingEngine.encodeBillAllocTag(finalAlloc)
+                        } else ""
+                        val encodedPayNote = listOf(basePayNote, allocTag).filter { it.isNotBlank() }.joinToString(" ")
                         onSave(
                             TxnEntity(
                                 id = AccountingEngine.nextId(),

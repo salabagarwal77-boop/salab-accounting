@@ -48,10 +48,15 @@ val ALL_REPORT_DEFS: List<ReportDef> = listOf(
     ReportDef("party_wise_pl", "Party Wise Profit & Loss", "Party reports"),
     ReportDef("all_parties", "All Parties Report", "Party reports"),
     ReportDef("party_by_items", "Party Report by Items", "Party reports", needsParty = false),
+    ReportDef("receivable_ageing", "Receivable Ageing (30/60/90)", "Party reports"),
+    ReportDef("payable_ageing", "Payable Ageing (30/60/90)", "Party reports"),
     ReportDef("sale_purch_by_party", "Sale/Purchase by Party", "Party reports"),
 
     // 3. GST reports (7)
     ReportDef("gstr_1", "GSTR-1", "GST reports", supportsGstFilter = true),
+    ReportDef("gstr1_b2b", "GSTR-1 B2B (GSTIN-wise)", "GST reports", supportsGstFilter = true),
+    ReportDef("gstr1_b2c", "GSTR-1 B2C Summary", "GST reports", supportsGstFilter = true),
+    ReportDef("gstr1_cdnr", "GSTR-1 CDNR (Credit/Debit Notes)", "GST reports", supportsGstFilter = true),
     ReportDef("gstr_2", "GSTR-2", "GST reports", supportsGstFilter = true),
     ReportDef("gstr_3b", "GSTR-3B", "GST reports"),
     ReportDef("gst_txn_report", "GST Transaction report", "GST reports", supportsGstFilter = true, supportsTxnFilter = true),
@@ -697,6 +702,52 @@ fun buildReportDataset(
             )
         }
 
+        "receivable_ageing", "payable_ageing" -> {
+            val isRec = def.id == "receivable_ageing"
+            val asOn = toDate.ifBlank { todayIso() }
+            val rows = mutableListOf<List<String>>()
+            var tot0_30 = 0.0
+            var tot31_60 = 0.0
+            var tot61_90 = 0.0
+            var tot90p = 0.0
+            var grandDue = 0.0
+            parties.sortedBy { it.name.lowercase() }.forEach { p ->
+                val pbs = AccountingEngine.computePendingBills(p.id, isRec, txns, asOn)
+                if (pbs.isNotEmpty()) {
+                    var b0 = 0.0; var b30 = 0.0; var b60 = 0.0; var b90 = 0.0
+                    var maxDays = 0L
+                    pbs.forEach { pb ->
+                        if (pb.ageDays > maxDays) maxDays = pb.ageDays
+                        when {
+                            pb.ageDays <= 30L -> b0 += pb.remainingDue
+                            pb.ageDays <= 60L -> b30 += pb.remainingDue
+                            pb.ageDays <= 90L -> b60 += pb.remainingDue
+                            else -> b90 += pb.remainingDue
+                        }
+                    }
+                    val rowTot = AccountingEngine.round2(b0 + b30 + b60 + b90)
+                    if (rowTot > 0.005) {
+                        tot0_30 += b0; tot31_60 += b30; tot61_90 += b60; tot90p += b90; grandDue += rowTot
+                        rows.add(listOf(p.name, r2(b0), r2(b30), r2(b60), r2(b90), r2(rowTot), "${maxDays}d (${pbs.size})"))
+                    }
+                }
+            }
+            base(
+                kpis = listOf(
+                    ReportKpi(if (isRec) "Total Receivable" else "Total Payable", rs(grandDue), if (isRec) "#15803D" else "#D93025"),
+                    ReportKpi("0–30 Days", rs(tot0_30), "#1565C0"),
+                    ReportKpi("31–60 Days", rs(tot31_60), "#EA580C"),
+                    ReportKpi("90+ Overdue", rs(tot90p), "#E53935")
+                ),
+                headers = listOf("Party Name", "0–30d", "31–60d", "61–90d", "90+d", "Total Due", "Oldest"),
+                rows = rows,
+                totals = listOf("TOTAL", r2(tot0_30), r2(tot31_60), r2(tot61_90), r2(tot90p), r2(grandDue), "${rows.size}"),
+                weights = listOf(1.6f, 0.85f, 0.85f, 0.85f, 0.85f, 0.95f, 0.8f),
+                numCols = setOf(1, 2, 3, 4, 5),
+                footnote = "Bill-by-bill ageing computed as on $asOn using explicit bill allocations + FIFO fallback for unallocated payments."
+            )
+        }
+
         "party_by_items" -> {
             val map = linkedMapOf<Pair<String, String>, Triple<Double, Double, Double>>() // (Party, Item) -> (SaleQty, PurchQty, Amt)
             rangedTxns.filter { it.type == "Sale" || it.type == "Purchase" }.forEach { t ->
@@ -747,6 +798,125 @@ fun buildReportDataset(
         }
 
         // ---------- 3. GST REPORTS ----------
+        "gstr1_b2b" -> {
+            val sales = rangedTxns.filter { it.type == "Sale" }
+            var totTxbl = 0.0; var totIgst = 0.0; var totCgst = 0.0; var totSgst = 0.0; var totVal = 0.0
+            val rows = mutableListOf<List<String>>()
+            sales.forEach { t ->
+                val gstin = (partyById[t.partyId]?.gstin ?: "").trim().uppercase()
+                if (gstin.length < 10) return@forEach
+                val ls = safeParseLines(t.itemsJson).filter { gstSlabMatches(it.gst, filter.gstSlabFilter) }
+                if (filter.gstSlabFilter != "All" && ls.isEmpty()) return@forEach
+                val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                val txbl = AccountingEngine.round2(ls.sumOf { it.taxable } * bd.discFactor)
+                val tax = AccountingEngine.round2(ls.sumOf { it.tax } * bd.discFactor)
+                val igst = if (t.isInterState) tax else 0.0
+                val cgst = if (!t.isInterState) AccountingEngine.round2(tax / 2.0) else 0.0
+                val sgst = if (!t.isInterState) AccountingEngine.round2(tax - cgst) else 0.0
+                val invVal = if (filter.gstSlabFilter == "All") t.total else AccountingEngine.round2(txbl + tax)
+                totTxbl += txbl; totIgst += igst; totCgst += cgst; totSgst += sgst; totVal += invVal
+                rows.add(listOf(gstin, t.partyName, t.no.ifBlank { "-" }, t.date, if (t.isInterState) "Inter" else "Intra", r2(txbl), r2(igst), r2(cgst), r2(sgst), r2(invVal)))
+            }
+            base(
+                kpis = listOf(
+                    ReportKpi("B2B Invoices", "${rows.size}", "#1565C0"),
+                    ReportKpi("B2B Taxable", rs(totTxbl), "#0F172A"),
+                    ReportKpi("B2B GST", rs(totIgst + totCgst + totSgst), "#E53935"),
+                    ReportKpi("Invoice Value", rs(totVal), "#15803D")
+                ),
+                headers = listOf("GSTIN", "Receiver Name", "Inv No", "Date", "Type", "Taxable", "IGST", "CGST", "SGST", "Total"),
+                rows = rows,
+                totals = listOf("TOTAL", "${rows.size} B2B", "", "", "", r2(totTxbl), r2(totIgst), r2(totCgst), r2(totSgst), r2(totVal)),
+                weights = listOf(1.45f, 1.4f, 0.7f, 0.9f, 0.6f, 0.9f, 0.75f, 0.75f, 0.75f, 0.95f),
+                numCols = setOf(5, 6, 7, 8, 9),
+                footnote = "CA-ready GSTR-1 B2B table (Registered parties with GSTIN >= 10 chars)."
+            )
+        }
+
+        "gstr1_b2c" -> {
+            val sales = rangedTxns.filter { it.type == "Sale" }
+            data class B2cAcc(var count: Int = 0, var txbl: Double = 0.0, var igst: Double = 0.0, var cgst: Double = 0.0, var sgst: Double = 0.0)
+            val map = sortedMapOf<String, B2cAcc>()
+            sales.forEach { t ->
+                val gstin = (partyById[t.partyId]?.gstin ?: "").trim()
+                if (gstin.length >= 10) return@forEach
+                val ls = safeParseLines(t.itemsJson).filter { gstSlabMatches(it.gst, filter.gstSlabFilter) }
+                if (filter.gstSlabFilter != "All" && ls.isEmpty()) return@forEach
+                val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                val supplyType = if (t.isInterState) "Inter-State" else "Intra-State"
+                ls.forEach { l ->
+                    val key = "${supplyType}|${AccountingEngine.formatGstPct(l.gst)}"
+                    val acc = map.getOrPut(key) { B2cAcc() }
+                    acc.count += 1
+                    val txbl = l.taxable * bd.discFactor
+                    val tax = l.tax * bd.discFactor
+                    acc.txbl += txbl
+                    if (t.isInterState) {
+                        acc.igst += tax
+                    } else {
+                        val c = AccountingEngine.round2(tax / 2.0)
+                        acc.cgst += c
+                        acc.sgst += (tax - c)
+                    }
+                }
+            }
+            var totTxbl = 0.0; var totIgst = 0.0; var totCgst = 0.0; var totSgst = 0.0
+            val rows = map.entries.map { (k, a) ->
+                val parts = k.split("|")
+                val tot = AccountingEngine.round2(a.txbl + a.igst + a.cgst + a.sgst)
+                totTxbl += a.txbl; totIgst += a.igst; totCgst += a.cgst; totSgst += a.sgst
+                listOf(parts[0], parts.getOrElse(1) { "0%" }, "${a.count}", r2(a.txbl), r2(a.igst), r2(a.cgst), r2(a.sgst), r2(tot))
+            }
+            val grandVal = AccountingEngine.round2(totTxbl + totIgst + totCgst + totSgst)
+            base(
+                kpis = listOf(
+                    ReportKpi("B2C Taxable", rs(totTxbl), "#1565C0"),
+                    ReportKpi("B2C GST", rs(totIgst + totCgst + totSgst), "#E53935"),
+                    ReportKpi("B2C Total", rs(grandVal), "#15803D")
+                ),
+                headers = listOf("Supply Type", "GST Rate", "Lines", "Taxable", "IGST", "CGST", "SGST", "Total"),
+                rows = rows,
+                totals = listOf("TOTAL", "", "${rows.size} Slabs", r2(totTxbl), r2(totIgst), r2(totCgst), r2(totSgst), r2(grandVal)),
+                weights = listOf(1.25f, 0.8f, 0.65f, 0.95f, 0.8f, 0.8f, 0.8f, 1.0f),
+                numCols = setOf(2, 3, 4, 5, 6, 7),
+                footnote = "GSTR-1 B2CS summary (Unregistered / Consumer sales grouped by Supply Type & GST Slab)."
+            )
+        }
+
+        "gstr1_cdnr" -> {
+            val notes = rangedTxns.filter { it.type == "Sale Return" }
+            var totTxbl = 0.0; var totIgst = 0.0; var totCgst = 0.0; var totSgst = 0.0; var totVal = 0.0
+            val rows = mutableListOf<List<String>>()
+            notes.forEach { t ->
+                val gstin = (partyById[t.partyId]?.gstin ?: "").trim().uppercase()
+                val seg = if (gstin.length >= 10) "CDNR" else "CDNUR"
+                val ls = safeParseLines(t.itemsJson).filter { gstSlabMatches(it.gst, filter.gstSlabFilter) }
+                if (filter.gstSlabFilter != "All" && ls.isEmpty()) return@forEach
+                val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                val txbl = AccountingEngine.round2(ls.sumOf { it.taxable } * bd.discFactor)
+                val tax = AccountingEngine.round2(ls.sumOf { it.tax } * bd.discFactor)
+                val igst = if (t.isInterState) tax else 0.0
+                val cgst = if (!t.isInterState) AccountingEngine.round2(tax / 2.0) else 0.0
+                val sgst = if (!t.isInterState) AccountingEngine.round2(tax - cgst) else 0.0
+                val noteVal = if (filter.gstSlabFilter == "All") t.total else AccountingEngine.round2(txbl + tax)
+                totTxbl += txbl; totIgst += igst; totCgst += cgst; totSgst += sgst; totVal += noteVal
+                rows.add(listOf(seg, gstin.ifBlank { "URD" }, t.partyName, t.no.ifBlank { "-" }, t.date, r2(txbl), r2(igst), r2(cgst), r2(sgst), r2(noteVal)))
+            }
+            base(
+                kpis = listOf(
+                    ReportKpi("Credit Notes", "${rows.size}", "#1565C0"),
+                    ReportKpi("Taxable Return", rs(totTxbl), "#EA580C"),
+                    ReportKpi("GST Reversal", rs(totIgst + totCgst + totSgst), "#E53935")
+                ),
+                headers = listOf("Type", "GSTIN", "Party", "Note No", "Date", "Taxable", "IGST", "CGST", "SGST", "Total"),
+                rows = rows,
+                totals = listOf("TOTAL", "", "${rows.size}", "", "", r2(totTxbl), r2(totIgst), r2(totCgst), r2(totSgst), r2(totVal)),
+                weights = listOf(0.7f, 1.35f, 1.4f, 0.7f, 0.9f, 0.9f, 0.75f, 0.75f, 0.75f, 0.95f),
+                numCols = setOf(5, 6, 7, 8, 9),
+                footnote = "GSTR-1 Credit Notes (CDNR for registered parties, CDNUR for unregistered parties)."
+            )
+        }
+
         "gstr_1" -> {
             val sales = rangedTxns.filter { it.type == "Sale" || it.type == "Sale Return" }
             var totTaxable = 0.0; var totTax = 0.0; var totVal = 0.0
@@ -825,10 +995,20 @@ fun buildReportDataset(
             val outTot = outIgst + outCs
             val inTot = inIgst + inCs
             val net = outTot - inTot
+            var exemptOut = 0.0
+            outTxns.forEach { t ->
+                val s = if (t.type == "Sale Return") -1.0 else 1.0
+                val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                safeParseLines(t.itemsJson).filter { it.gst <= 0.001 }.forEach { l ->
+                    exemptOut += s * l.taxable * bd.discFactor
+                }
+            }
+            val taxableOutOnly = outTxbl - exemptOut
             val rows = listOf(
-                listOf("3.1 Outward Taxable Supplies", r2(outTxbl), r2(outIgst), r2(outCs / 2.0), r2(outCs / 2.0), r2(outTot)),
-                listOf("4.0 Eligible ITC (Purchases)", r2(inTxbl), r2(inIgst), r2(inCs / 2.0), r2(inCs / 2.0), r2(inTot)),
-                listOf(if (net >= 0) "Net Tax Payable" else "Net ITC Carried Forward", "-", r2(outIgst - inIgst), r2((outCs - inCs) / 2.0), r2((outCs - inCs) / 2.0), r2(net))
+                listOf("3.1(a) Outward Taxable Supplies", r2(taxableOutOnly), r2(outIgst), r2(outCs / 2.0), r2(outCs / 2.0), r2(outTot)),
+                listOf("3.1(c) Nil-Rated / Exempt Outward", r2(exemptOut), "0.00", "0.00", "0.00", "0.00"),
+                listOf("4(A) Eligible ITC (Purchases)", r2(inTxbl), r2(inIgst), r2(inCs / 2.0), r2(inCs / 2.0), r2(inTot)),
+                listOf(if (net >= 0) "6.1 Net Tax Payable" else "Net ITC Carried Forward", "-", r2(outIgst - inIgst), r2((outCs - inCs) / 2.0), r2((outCs - inCs) / 2.0), r2(net))
             )
             base(
                 kpis = listOf(ReportKpi("Output GST", rs(outTot), "#E53935"), ReportKpi("Input ITC", rs(inTot), "#15803D"), ReportKpi(if (net >= 0) "Net Payable" else "Net ITC", rs(abs(net)), "#1565C0")),

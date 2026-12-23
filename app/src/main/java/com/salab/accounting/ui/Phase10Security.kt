@@ -311,6 +311,17 @@ data class FirmPrefixes(
     }
 }
 
+data class AuditLogEntry(
+    val timestamp: String = "",
+    val action: String = "EDIT",
+    val txnType: String = "",
+    val invNo: String = "",
+    val partyName: String = "",
+    val oldTotal: Double = 0.0,
+    val newTotal: Double = 0.0,
+    val summary: String = ""
+)
+
 object AppPrefs {
     private const val PREF_NAME = "salab_accounting_prefs"
     private const val KEY_PIN = "app_lock_pin"
@@ -774,6 +785,54 @@ object AppPrefs {
         }
         setReconciledTxnIds(context, firmId, cur)
         return nowCleared
+    }
+
+    // --- Audit Trail (Per-Firm Edit / Delete / Restore History Log) ---
+    private const val KEY_AUDIT_LOG_PREFIX = "audit_log_firm_"
+
+    fun getAuditLogs(context: Context, firmId: Long): List<AuditLogEntry> {
+        val raw = prefs(context).getString("$KEY_AUDIT_LOG_PREFIX$firmId", "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val type = object : com.google.gson.reflect.TypeToken<List<AuditLogEntry>>() {}.type
+            com.google.gson.Gson().fromJson<List<AuditLogEntry>>(raw, type) ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun recordAuditLog(
+        context: Context,
+        firmId: Long,
+        action: String,
+        txnType: String,
+        invNo: String,
+        partyName: String,
+        oldTotal: Double,
+        newTotal: Double,
+        summary: String = ""
+    ) {
+        try {
+            val ts = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+            val entry = AuditLogEntry(
+                timestamp = ts,
+                action = action,
+                txnType = txnType,
+                invNo = invNo,
+                partyName = partyName,
+                oldTotal = oldTotal,
+                newTotal = newTotal,
+                summary = summary
+            )
+            val list = getAuditLogs(context, firmId).toMutableList()
+            list.add(0, entry)
+            val capped = if (list.size > 400) list.take(400) else list
+            prefs(context).edit().putString("$KEY_AUDIT_LOG_PREFIX$firmId", com.google.gson.Gson().toJson(capped)).apply()
+        } catch (_: Exception) {}
+    }
+
+    fun clearAuditLogs(context: Context, firmId: Long) {
+        prefs(context).edit().remove("$KEY_AUDIT_LOG_PREFIX$firmId").apply()
     }
 
     fun removeReconciledTxnId(context: Context, firmId: Long, txnId: Long) {
