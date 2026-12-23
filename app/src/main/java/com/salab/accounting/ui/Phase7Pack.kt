@@ -232,7 +232,7 @@ fun DeskCrudManagerSheet(
                     "loans" -> items(loans, key = { it.id }) { l ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) {
-                                ListCard(l.title, "${l.lender} • ${l.rate}% • Prin: ₹%.0f".format(l.principal), "₹ %.2f".format(l.balance), "Loan Bal", SaleRed)
+                                ListCard(l.title, "${l.lender} • ${l.rate}% • Prin: ₹${"%.0f".format(Locale.US, l.principal)}", "₹ %.2f".format(Locale.US, l.balance), "Loan Bal", SaleRed)
                             }
                             TextButton(onClick = { payingLoan = l }) {
                                 Text("Pay EMI", fontSize = 11.5.sp, color = BrandBlue, fontWeight = FontWeight.Bold)

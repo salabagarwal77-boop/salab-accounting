@@ -301,19 +301,24 @@ private fun recalculateLineForTaxMode(line: BillLine, isGstIncl: Boolean, itemMr
     return line.copy(discountAmt = discAmt, taxable = taxable, tax = tax, total = AccountingEngine.round2(taxable + tax))
 }
 
+private fun safeNum(v: Double): Double = if (v.isFinite()) v else 0.0
+
 private fun fmtCleanNum(v: Double): String {
-    return if (v % 1.0 == 0.0) "%.0f".format(Locale.US, v) else "%.2f".format(Locale.US, v)
+    val sv = safeNum(v).coerceIn(-1e11, 1e11)
+    return if (sv % 1.0 == 0.0) "%.0f".format(Locale.US, sv) else "%.2f".format(Locale.US, sv)
 }
 
 private fun fmtQtyNum(v: Double): String {
+    val sv = safeNum(v).coerceIn(-1e11, 1e11)
     val dec = AppPrefs.cachedQtyDecimalPlaces.coerceIn(0, 4)
-    if (v % 1.0 == 0.0 || dec == 0) return "%.0f".format(Locale.US, v)
-    return "%.${dec}f".format(Locale.US, v).trimEnd('0').trimEnd('.')
+    if (sv % 1.0 == 0.0 || dec == 0) return "%.0f".format(Locale.US, sv)
+    return "%.${dec}f".format(Locale.US, sv).trimEnd('0').trimEnd('.')
 }
 
 private fun fmtRateUpTo4(v: Double): String {
-    return if (v % 1.0 == 0.0) "%.0f".format(Locale.US, v)
-    else "%.4f".format(Locale.US, v).trimEnd('0').trimEnd('.')
+    val sv = safeNum(v).coerceIn(-1e11, 1e11)
+    return if (sv % 1.0 == 0.0) "%.0f".format(Locale.US, sv)
+    else "%.4f".format(Locale.US, sv).trimEnd('0').trimEnd('.')
 }
 
 // ---------- PAYMENT ENTRY DIALOG ----------
@@ -529,12 +534,12 @@ fun AddItemToBillScreen(
     }
     var hsnText by remember(existingLine, formKey) { mutableStateOf(existingLine?.hsn ?: "") }
     var discPctText by remember(existingLine, formKey) {
-        mutableStateOf(if ((existingLine?.discountPct ?: 0.0) > 0.0) fmtCleanNum(existingLine!!.discountPct) else "")
+        mutableStateOf(if ((existingLine?.discountPct ?: 0.0) > 0.0) existingLine?.discountPct?.let { fmtCleanNum(it) } else "")
     }
     var description by remember(existingLine, formKey) { mutableStateOf(existingLine?.description ?: "") }
     var batchNo by remember(existingLine, formKey) { mutableStateOf(existingLine?.batchNo ?: "") }
     var mfgDate by remember(existingLine, formKey) { mutableStateOf(existingLine?.mfgDate ?: "") }
-    var freeQtyText by remember(existingLine, formKey) { mutableStateOf(if ((existingLine?.freeQty ?: 0.0) > 0.0) fmtCleanNum(existingLine!!.freeQty) else "") }
+    var freeQtyText by remember(existingLine, formKey) { mutableStateOf(if ((existingLine?.freeQty ?: 0.0) > 0.0) existingLine?.freeQty?.let { fmtCleanNum(it) } else "") }
     var countText by remember(existingLine, formKey) { mutableStateOf(existingLine?.countVal ?: "") }
 
     var customSizeInput by remember { mutableStateOf("") }
@@ -871,7 +876,7 @@ fun AddItemToBillScreen(
                                 itemNameText = txt
                                 itemDropdownExpanded = true
                                 val exact = items.find { it.name.equals(txt.trim(), ignoreCase = true) }
-                                if (exact == null && matchedItem != null && !matchedItem!!.name.equals(txt.trim(), ignoreCase = true)) {
+                                if (exact == null && matchedItem?.name?.equals(txt.trim(), ignoreCase = true) == false) {
                                     matchedItem = null
                                 }
                             },
@@ -1006,7 +1011,14 @@ fun AddItemToBillScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = rateText,
-                            onValueChange = { rateText = it; totalAdjustMsg = "" },
+                            onValueChange = { raw ->
+                                val cleaned = raw.filter { it.isDigit() || it == '.' }
+                                val dotCount = cleaned.count { it == '.' }
+                                if (dotCount <= 1) {
+                                    rateText = cleaned
+                                    totalAdjustMsg = ""
+                                }
+                            },
                             label = { Text("Rate (Price/Unit)") },
                             placeholder = { Text("0.00") },
                             singleLine = true,
@@ -1090,10 +1102,10 @@ fun AddItemToBillScreen(
                             Text("Barcode / Item Code: ${mi.code}", fontSize = 11.sp, color = BrandBlue, fontWeight = FontWeight.Medium)
                         }
                     }
-                    if (txnSettings.displayPurchasePrice && matchedItem != null && matchedItem!!.purchRate > 0.0) {
-                        val estProfit = if (qVal > 0.0) taxableVal - (matchedItem!!.purchRate * qVal) else 0.0
+                    matchedItem?.takeIf { txnSettings.displayPurchasePrice && it.purchRate > 0.0 }?.let { mi ->
+                        val estProfit = if (qVal > 0.0) taxableVal - (mi.purchRate * qVal) else 0.0
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Purchase Cost: ₹%.2f / ${matchedItem!!.unit}".format(matchedItem!!.purchRate), fontSize = 11.sp, color = TextMuted, fontWeight = FontWeight.Medium)
+                            Text("Purchase Cost: ₹%.2f / ${mi.unit}".format(mi.purchRate), fontSize = 11.sp, color = TextMuted, fontWeight = FontWeight.Medium)
                             if (txnSettings.showProfitWhileMakingSale && type.startsWith("Sale") && qVal > 0.0) {
                                 Text("Est. Profit: ₹%.2f".format(estProfit), fontSize = 11.sp, color = if (estProfit >= 0.0) SuccessGreen else SaleRed, fontWeight = FontWeight.Bold)
                             }
@@ -1121,7 +1133,7 @@ fun AddItemToBillScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        "Taxable: ₹%.2f  •  GST ${AccountingEngine.formatGstPct(gVal)}: ₹%.2f".format(taxableVal, taxVal),
+                                        "Taxable: ₹${"%.2f".format(Locale.US, taxableVal)}  •  GST ${AccountingEngine.formatGstPct(gVal)}: ₹${"%.2f".format(Locale.US, taxVal)}",
                                         fontSize = 11.sp,
                                         color = BrandBlue,
                                         maxLines = 1,
@@ -1588,7 +1600,7 @@ fun InvoiceEntrySheet(
         mutableStateOf(if (initialMeta.billDiscAmt > 0.0) fmtCleanNum(initialMeta.billDiscAmt) else "0.0")
     }
     var extraChargeText by remember(editingTxn?.id) {
-        mutableStateOf(if ((editingTxn?.extraCharge ?: 0.0) != 0.0) fmtCleanNum(editingTxn!!.extraCharge) else "")
+        mutableStateOf(if ((editingTxn?.extraCharge ?: 0.0) != 0.0) editingTxn?.extraCharge?.let { fmtCleanNum(it) } else "")
     }
     var autoRoundOff by remember(editingTxn?.id) {
         mutableStateOf(editingTxn?.let { it.roundOff != 0.0 } ?: txnSettings.roundOffEnabled)
@@ -1597,7 +1609,7 @@ fun InvoiceEntrySheet(
         mutableStateOf(if (editingTxn != null) editingTxn.paidAmt > 0.0 else (txnSettings.cashSaleByDefault && type == "Sale"))
     }
     var paidText by remember(editingTxn?.id) {
-        mutableStateOf(if ((editingTxn?.paidAmt ?: 0.0) > 0.0) fmtCleanNum(editingTxn!!.paidAmt) else "0.0")
+        mutableStateOf(if ((editingTxn?.paidAmt ?: 0.0) > 0.0) editingTxn?.paidAmt?.let { fmtCleanNum(it) } else "0.0")
     }
     var showUnsavedDialog by remember { mutableStateOf(false) }
     var showPinGuardFor by remember { mutableStateOf<String?>(null) }
@@ -1774,7 +1786,7 @@ fun InvoiceEntrySheet(
         return
     }
 
-    val creditExceeded = selectedParty != null && selectedParty!!.creditLimit > 0 && type == "Sale" && (selectedParty!!.bal + balDue) > selectedParty!!.creditLimit
+    val creditExceeded = selectedParty?.let { sp -> sp.creditLimit > 0 && type == "Sale" && (sp.bal + balDue) > sp.creditLimit } == true
     val titleText = when (type) {
         "Quotation" -> "Estimate / Quotation"
         "Sale Order", "Purchase Order", "Delivery Challan" -> type
@@ -2035,7 +2047,7 @@ fun InvoiceEntrySheet(
                         if (creditExceeded && !isViewMode) {
                             Surface(color = Color(0xFFFEE2E2), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 Text(
-                                    "Credit Limit Alert: New balance ₹%.0f exceeds limit ₹%.0f!".format(selectedParty!!.bal + balDue, selectedParty!!.creditLimit),
+                                    selectedParty?.let { sp -> "Credit Limit Alert: New balance ₹%.0f exceeds limit ₹%.0f!".format(sp.bal + balDue, sp.creditLimit) } ?: "",
                                     color = SaleRed,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
