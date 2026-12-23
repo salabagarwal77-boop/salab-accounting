@@ -196,12 +196,190 @@ object AccountingEngine {
     }
 
     fun stripInternalTags(note: String): String = note
-        .replace(Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|GDN_XFER|STK_ADJ|OP_ADJ|XFER|USED|MFG_OH|PROD_ID|VAR|PAY|BANK|MATS|EX|BNAME|PONO|PODT|TIME|RCM|AF1|AF2|ECL|PDISC|TXNTX|TCS|TDS):[^\\]]*]"), "")
+        .replace(Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|GDN_XFER|STK_ADJ|OP_ADJ|XFER|USED|MFG_OH|PROD_ID|VAR|PAY|BANK|MATS|EX|BNAME|PONO|PODT|TIME|RCM|AF1|AF2|ECL|PDISC|TXNTX|TCS|TDS|BILL_ALLOC):[^\\]]*]"), "")
         .replace(Regex("\\s{2,}"), " ")
         .trim()
 
     private fun readTag(note: String, key: String): String? =
         Regex("\\[$key:([^\\]]*)]").find(note)?.groupValues?.get(1)?.trim()
+
+
+    // ---------- LIVE BOM RAW MATERIAL COSTING (LATEST & WEIGHTED AVG PURCHASE RATE) ----------
+    data class LiveRmRate(
+        val latestRate: Double,
+        val weightedAvgRate: Double
+    )
+
+    fun computeRawMaterialCostRates(
+        items: List<ItemEntity>,
+        txns: List<TxnEntity>
+    ): Map<Long, LiveRmRate> {
+        val latestMap = mutableMapOf<Long, Double>()
+        val qtySumMap = mutableMapOf<Long, Double>()
+        val valSumMap = mutableMapOf<Long, Double>()
+
+        val purchases = txns
+            .filter { it.type == "Purchase" }
+            .sortedWith(compareBy<TxnEntity> { it.date }.thenBy { it.id })
+
+        purchases.forEach { t ->
+            val bd = effectiveBillTaxBreakdown(t)
+            safeParseBillLines(t.itemsJson).forEach { l ->
+                if (l.itemId <= 0L) return@forEach
+                val effQty = if (l.baseQty > 0.0) l.baseQty else l.qty
+                if (effQty <= 0.0001) return@forEach
+                val effTaxable = if (l.taxable > 0.0) l.taxable * bd.discFactor else (l.rate * effQty * bd.discFactor)
+                val unitRate = round2(effTaxable / effQty)
+                if (unitRate > 0.0) {
+                    latestMap[l.itemId] = unitRate
+                    qtySumMap[l.itemId] = (qtySumMap[l.itemId] ?: 0.0) + effQty
+                    valSumMap[l.itemId] = (valSumMap[l.itemId] ?: 0.0) + effTaxable
+                }
+            }
+        }
+
+        val out = mutableMapOf<Long, LiveRmRate>()
+        items.forEach { itm ->
+            val fallback = itm.purchRate.coerceAtLeast(0.0)
+            val latest = latestMap[itm.id] ?: fallback
+            val qSum = qtySumMap[itm.id] ?: 0.0
+            val vSum = valSumMap[itm.id] ?: 0.0
+            val wAvg = if (qSum > 0.0001) round2(vSum / qSum) else latest
+            out[itm.id] = LiveRmRate(latestRate = latest, weightedAvgRate = wAvg)
+        }
+        return out
+    }
+
+    fun resolveLiveRmRate(
+        itemId: Long,
+        fallbackRate: Double,
+        mode: String,
+        rateMap: Map<Long, LiveRmRate>
+    ): Double {
+        val r = rateMap[itemId] ?: return fallbackRate
+        val picked = if (mode.equals("WEIGHTED_AVG", true)) r.weightedAvgRate else r.latestRate
+        return if (picked > 0.0) picked else fallbackRate
+    }
+
+    // ---------- BILL-BY-BILL PAYMENT TRACKING & 30/60/90 AGEING ----------
+    data class BillAllocation(val txnId: Long, val amount: Double)
+
+    data class PendingBillRow(
+        val txn: TxnEntity,
+        val originalDue: Double,
+        val allocatedPaid: Double,
+        val remainingDue: Double,
+        val ageDays: Long
+    )
+
+    fun encodeBillAllocTag(allocs: Map<Long, Double>): String {
+        val parts = allocs.entries
+            .filter { it.key > 0L && it.value > 0.005 }
+            .map { "${it.key}=${"%.2f".format(Locale.US, round2(it.value))}" }
+        return if (parts.isEmpty()) "" else "[BILL_ALLOC:${parts.joinToString(",")}]"
+    }
+
+    fun parseBillAllocTag(note: String): List<BillAllocation> {
+        val raw = readTag(note, "BILL_ALLOC") ?: return emptyList()
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",").mapNotNull { entry ->
+            val kv = entry.trim().split("=")
+            if (kv.size != 2) return@mapNotNull null
+            val tid = kv[0].trim().toLongOrNull() ?: return@mapNotNull null
+            val amt = kv[1].trim().toDoubleOrNull() ?: return@mapNotNull null
+            if (tid > 0L && amt > 0.0) BillAllocation(tid, round2(amt)) else null
+        }
+    }
+
+    fun daysBetweenIso(fromIso: String, toIso: String): Long {
+        return try {
+            val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val d1 = sdf.parse(fromIso.take(10)) ?: return 0L
+            val d2 = sdf.parse(toIso.take(10)) ?: return 0L
+            ((d2.time - d1.time) / 86_400_000L).coerceAtLeast(0L)
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    fun computePendingBills(
+        partyId: Long,
+        isReceivable: Boolean,
+        txns: List<TxnEntity>,
+        asOnIso: String
+    ): List<PendingBillRow> {
+        val billType = if (isReceivable) "Sale" else "Purchase"
+        val payType = if (isReceivable) "Payment-In" else "Payment-Out"
+        val retType = if (isReceivable) "Sale Return" else "Purchase Return"
+        val partyTxns = txns.filter { it.partyId == partyId }
+
+        val bills = partyTxns
+            .filter { it.type == billType && it.balDue > 0.005 }
+            .sortedWith(compareBy<TxnEntity> { it.date }.thenBy { it.id })
+        if (bills.isEmpty()) return emptyList()
+
+        val remainingById = linkedMapOf<Long, Double>()
+        val paidById = linkedMapOf<Long, Double>()
+        bills.forEach { b ->
+            remainingById[b.id] = round2(b.balDue)
+            paidById[b.id] = 0.0
+        }
+
+        // 1. Apply explicit [BILL_ALLOC:...] allocations from Payment txns
+        var unallocatedCredit = 0.0
+        partyTxns.filter { it.type == payType }.forEach { p ->
+            val pDisc = readTag(p.note, "PDISC")?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+            val payTotal = round2(p.total + pDisc)
+            val allocs = parseBillAllocTag(p.note)
+            if (allocs.isNotEmpty()) {
+                var used = 0.0
+                allocs.forEach { a ->
+                    val rem = remainingById[a.txnId] ?: 0.0
+                    if (rem > 0.005) {
+                        val take = minOf(rem, a.amount)
+                        remainingById[a.txnId] = round2(rem - take)
+                        paidById[a.txnId] = round2((paidById[a.txnId] ?: 0.0) + take)
+                        used += take
+                    }
+                }
+                val leftover = round2(payTotal - used)
+                if (leftover > 0.005) unallocatedCredit = round2(unallocatedCredit + leftover)
+            } else {
+                unallocatedCredit = round2(unallocatedCredit + payTotal)
+            }
+        }
+
+        // Include credit from Returns (balDue portion) in FIFO pool
+        partyTxns.filter { it.type == retType && it.balDue > 0.005 }.forEach { r ->
+            unallocatedCredit = round2(unallocatedCredit + r.balDue)
+        }
+
+        // 2. Apply unallocated payments/returns FIFO (oldest bill first)
+        if (unallocatedCredit > 0.005) {
+            for (b in bills) {
+                if (unallocatedCredit <= 0.005) break
+                val rem = remainingById[b.id] ?: 0.0
+                if (rem > 0.005) {
+                    val take = minOf(rem, unallocatedCredit)
+                    remainingById[b.id] = round2(rem - take)
+                    paidById[b.id] = round2((paidById[b.id] ?: 0.0) + take)
+                    unallocatedCredit = round2(unallocatedCredit - take)
+                }
+            }
+        }
+
+        return bills.mapNotNull { b ->
+            val rem = round2(remainingById[b.id] ?: 0.0)
+            if (rem <= 0.005) null
+            else PendingBillRow(
+                txn = b,
+                originalDue = round2(b.balDue),
+                allocatedPaid = round2(paidById[b.id] ?: 0.0),
+                remainingDue = rem,
+                ageDays = daysBetweenIso(b.date, asOnIso)
+            )
+        }
+    }
 
     fun parseChequeId(note: String): Long = readTag(note, "CHQ_ID")?.toLongOrNull() ?: 0L
     fun parseLoanId(note: String): Long = readTag(note, "LOAN_ID")?.toLongOrNull() ?: 0L

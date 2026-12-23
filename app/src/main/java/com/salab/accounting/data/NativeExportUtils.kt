@@ -883,6 +883,13 @@ object NativeExportUtils {
             if (autoSilent) {
                 val dir = File(context.filesDir, "auto_backups").apply { if (!exists()) mkdirs() }
                 File(dir, "Salab_AutoBackup_Latest.json").writeBytes(bytes)
+                val dayStamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                File(dir, "Salab_AutoBackup_$dayStamp.json").writeBytes(bytes)
+                // Keep only the latest 7 rolling daily backups
+                val dailyFiles = dir.listFiles { f ->
+                    f.isFile && f.name.startsWith("Salab_AutoBackup_") && f.name != "Salab_AutoBackup_Latest.json" && f.name.endsWith(".json")
+                }?.sortedByDescending { it.name } ?: emptyList()
+                dailyFiles.drop(7).forEach { oldF -> try { oldF.delete() } catch (_: Exception) {} }
                 // Also drop a copy in Downloads/SalabAccounting on Android 10+
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     try {
@@ -1139,6 +1146,31 @@ object NativeExportUtils {
             )
         } catch (e: Exception) {
             FyBackupResult(ok = false, error = e.message ?: "Backup write error")
+        }
+    }
+
+    fun listRollingAutoBackups(context: Context): List<File> {
+        val dir = File(context.filesDir, "auto_backups")
+        if (!dir.exists()) return emptyList()
+        return dir.listFiles { f ->
+            f.isFile && f.name.startsWith("Salab_AutoBackup_") && f.name != "Salab_AutoBackup_Latest.json" && f.name.endsWith(".json")
+        }?.sortedByDescending { it.name }?.take(7) ?: emptyList()
+    }
+
+    fun shareRollingBackupFile(context: Context, file: File) {
+        try {
+            val cacheCopy = File(context.cacheDir, file.name)
+            file.copyTo(cacheCopy, overwrite = true)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheCopy)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Salab Accounting Rolling Backup — ${file.name}")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share Rolling Backup (Drive / Email / WhatsApp)"))
+        } catch (e: Exception) {
+            showToastSafe(context, "Share error: ${e.message}", Toast.LENGTH_LONG)
         }
     }
 
@@ -4513,12 +4545,26 @@ object NativeExportUtils {
             ))
         }
         val balLabel = if (party.bal >= 0) "Receivable" else "Payable"
+        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val pendingBills = AccountingEngine.computePendingBills(party.id, party.bal >= 0.0, txns, todayStr)
+        val ageingNote = if (pendingBills.isNotEmpty()) {
+            var b0 = 0.0; var b30 = 0.0; var b60 = 0.0; var b90 = 0.0
+            pendingBills.forEach { pb ->
+                when {
+                    pb.ageDays <= 30L -> b0 += pb.remainingDue
+                    pb.ageDays <= 60L -> b30 += pb.remainingDue
+                    pb.ageDays <= 90L -> b60 += pb.remainingDue
+                    else -> b90 += pb.remainingDue
+                }
+            }
+            " | Pending Bills (${pendingBills.size}) Ageing — 0-30d: Rs.${"%.2f".format(Locale.US, b0)}, 31-60d: Rs.${"%.2f".format(Locale.US, b30)}, 61-90d: Rs.${"%.2f".format(Locale.US, b60)}, 90+d: Rs.${"%.2f".format(Locale.US, b90)}"
+        } else ""
         val data = ReportDataset(
             reportId = "party_statement",
             title = "Party Statement — ${party.name}",
             category = "Party reports",
             dateRangeLabel = "All Transactions",
-            filterSummary = "Ph: ${party.phone.ifBlank { "-" }} | GSTIN: ${party.gstin.ifBlank { "-" }}",
+            filterSummary = "Ph: ${party.phone.ifBlank { "-" }} | GSTIN: ${party.gstin.ifBlank { "-" }}$ageingNote",
             kpis = listOf(
                 ReportKpi("Total Debit", "Rs. %.2f".format(totalDr), "#1565C0"),
                 ReportKpi("Total Credit", "Rs. %.2f".format(totalCr), "#15803D"),
