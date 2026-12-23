@@ -560,7 +560,7 @@ fun BomFormulaEditorScreen(
                                 } else {
                                     onSave(
                                         BomEntity(
-                                            id = existingBom?.id ?: System.currentTimeMillis(),
+                                            id = existingBom?.id ?: AccountingEngine.nextId(),
                                             firmId = firmId,
                                             fgId = fg.id,
                                             fgName = fg.name,
@@ -793,6 +793,7 @@ fun ManufacturingProduceScreen(
 ) {
     val context = LocalContext.current
     val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+    var pendingRmWarning by remember { mutableStateOf<Pair<List<String>, () -> Unit>?>(null) }
 
     var selectedFg by remember(editingProduction?.id, initialFgItemId, initialBom?.id) {
         mutableStateOf(
@@ -969,18 +970,42 @@ fun ManufacturingProduceScreen(
                             materialsJson = Gson().toJson(scaledMats),
                             extraListJson = Gson().toJson(scaledExtras)
                         )
-                        onConfirmProduce(
-                            bomToUse,
-                            qtyProducedVal,
-                            scaledMats,
-                            scaledExtras,
-                            dateIso.ifBlank { today },
-                            selectedVariant,
-                            payMode,
-                            if (payMode == "Bank / UPI") (selectedBank?.name ?: "") else "",
-                            "",
-                            alsoUpdateBom
-                        )
+                        val proceedAction = {
+                            onConfirmProduce(
+                                bomToUse,
+                                qtyProducedVal,
+                                scaledMats,
+                                scaledExtras,
+                                dateIso.ifBlank { today },
+                                selectedVariant,
+                                payMode,
+                                if (payMode == "Bank / UPI") (selectedBank?.name ?: "") else "",
+                                "",
+                                alsoUpdateBom
+                            )
+                        }
+                        val oldUsedMap = editingProduction?.let { ep ->
+                            AccountingEngine.parseProdUsedList(ep.note)
+                                .filter { !it.isFg && it.itemId != 0L }
+                                .groupBy { it.itemId }
+                                .mapValues { (_, list) -> list.sumOf { it.qty } }
+                        } ?: emptyMap()
+                        val warnings = scaledMats.mapNotNull { sm ->
+                            if (sm.itemId == 0L || sm.qty <= 0.0) null
+                            else {
+                                val rmItem = items.find { it.id == sm.itemId }
+                                val avail = (rmItem?.stock ?: 0.0) + (oldUsedMap[sm.itemId] ?: 0.0)
+                                val after = avail - sm.qty
+                                if (avail <= 0.0 || after < -0.0001) {
+                                    "${rmItem?.name ?: sm.name}: Avail ${fmtMfgNum(avail)} → After ${fmtMfgNum(after)} ${rmItem?.unit ?: sm.unit}"
+                                } else null
+                            }
+                        }
+                        if (warnings.isNotEmpty()) {
+                            pendingRmWarning = warnings to proceedAction
+                        } else {
+                            proceedAction()
+                        }
                     }
                 ) {
                     Text(
@@ -1263,6 +1288,35 @@ fun ManufacturingProduceScreen(
                 if (idx != null && idx in baseMats.indices) baseMats[idx] = normalizedRm else baseMats.add(normalizedRm)
                 showRmDialog = false
                 editingRmIdx = null
+            }
+        )
+    }
+
+    pendingRmWarning?.let { (warnLines, proceed) ->
+        AlertDialog(
+            onDismissRequest = { pendingRmWarning = null },
+            title = { Text("Low / Zero Raw Material Warning", fontWeight = FontWeight.Bold, color = WarningOrange) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Is batch se yeh raw materials 0 ya negative stock me ja rahe hain:", fontSize = 12.5.sp, color = TextDark)
+                    warnLines.forEach { w ->
+                        Text("• $w", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SaleRed)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text("Kya aap phir bhi batch save karna chahte hain? Applied rate snapshot batch cost me lock rahega.", fontSize = 11.sp, color = TextMuted)
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = WarningOrange),
+                    onClick = {
+                        pendingRmWarning = null
+                        proceed()
+                    }
+                ) { Text("Proceed Anyway") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRmWarning = null }) { Text("Cancel") }
             }
         )
     }

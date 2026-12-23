@@ -227,7 +227,7 @@ fun AddEditPartyDialog(
                 onClick = {
                     if (name.isNotBlank()) {
                         val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-                        val partyId = existing?.id ?: System.currentTimeMillis()
+                        val partyId = existing?.id ?: AccountingEngine.nextId()
                         AppPrefs.setPartyMeta(
                             context,
                             partyId,
@@ -255,7 +255,7 @@ fun AddEditPartyDialog(
                                 shipAddr = shipAddr.trim(),
                                 state = existing?.state ?: "09-Uttar Pradesh",
                                 groupName = groupName.trim().ifBlank { "General" },
-                                bal = balText.toDoubleOrNull() ?: 0.0,
+                                bal = existing?.bal ?: (balText.toDoubleOrNull() ?: 0.0),
                                 creditLimit = creditLimitText.toDoubleOrNull() ?: 0.0,
                                 lastDate = existing?.lastDate?.ifBlank { today } ?: today
                             )
@@ -611,7 +611,7 @@ fun PartyDetailsSheet(
                                 )
                             }
                             DropdownMenu(expanded = showFilterMenu, onDismissRequest = { showFilterMenu = false }) {
-                                listOf("All", "Sale", "Purchase", "Payment-In", "Payment-Out", "Quotation", "Delivery Challan", "Sale Return", "Due Only").forEach { f ->
+                                listOf("All", "Sale", "Purchase", "Payment-In", "Payment-Out", "Opening Adj", "Quotation", "Delivery Challan", "Sale Return", "Due Only").forEach { f ->
                                     DropdownMenuItem(
                                         text = {
                                             Text(
@@ -1300,10 +1300,24 @@ fun ItemDetailsSheet(
     }
 
     if (confirmDelete) {
+        val usedInBoms = boms.count { b -> b.fgId == item.id || parseBomMaterials(b.materialsJson).any { it.itemId == item.id } }
+        val usedInTxns = txns.count { t -> AccountingEngine.safeParseBillLines(t.itemsJson).any { it.itemId == item.id } }
+        val usedInProds = productions.count { p -> p.fgId == item.id }
+        val depWarning = buildString {
+            if (abs(item.stock) > 0.001) append("\n• Current Stock: ${fmtItemStock1(item.stock)} ${item.unit}")
+            if (usedInBoms > 0) append("\n• Used in $usedInBoms BOM formula(s)")
+            if (usedInTxns > 0) append("\n• Referenced in $usedInTxns voucher(s)")
+            if (usedInProds > 0) append("\n• Used in $usedInProds production batch(es)")
+        }
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete Item Permanently?", fontWeight = FontWeight.Bold, color = SaleRed) },
-            text = { Text("\"${item.name}\" ko delete karna chahte hain? Purane bills me item name safe rahega, par ye item master & BOM list se hat jayega.") },
+            title = { Text("Move Item to Recycle Bin?", fontWeight = FontWeight.Bold, color = SaleRed) },
+            text = {
+                Text(
+                    "\"${item.name}\" Recycle Bin me move hoga (metadata ke saath restore ho sakta hai)." +
+                        if (depWarning.isNotEmpty()) "\n\nWarning:$depWarning" else ""
+                )
+            },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
@@ -1425,7 +1439,7 @@ fun ItemEditorScreen(
             Toast.makeText(context, "Item Name enter karein", Toast.LENGTH_SHORT).show()
             return null
         }
-        val itemId = existing?.id ?: System.currentTimeMillis()
+        val itemId = existing?.id ?: AccountingEngine.nextId()
         val saleR = saleRateText.toDoubleOrNull() ?: 0.0
         val wholeR = wholeRateText.toDoubleOrNull() ?: 0.0
         val purchR = purchRateText.toDoubleOrNull() ?: 0.0
@@ -1433,6 +1447,7 @@ fun ItemEditorScreen(
         val convVal = convText.toDoubleOrNull() ?: 0.0
         val minStk = minStockText.toDoubleOrNull() ?: 0.0
 
+        val origVarsAuthoritative = existing?.let { parseVariants(it.variantsJson) } ?: emptyList()
         val renamedMap = linkedMapOf<String, String>()
         val cleanVariants = variantRows
             .filter { it.name.trim().isNotBlank() }
@@ -1441,9 +1456,14 @@ fun ItemEditorScreen(
                 if (vr.origName.isNotBlank() && !vr.origName.equals(vName, ignoreCase = false)) {
                     renamedMap[vr.origName] = vName
                 }
+                val authoritativeStock = if (existing != null && vr.origName.isNotBlank()) {
+                    origVarsAuthoritative.find { it.name.equals(vr.origName, true) }?.stock ?: (vr.stockText.toDoubleOrNull() ?: 0.0)
+                } else {
+                    vr.stockText.toDoubleOrNull() ?: 0.0
+                }
                 SizeVariant(
                     name = vName,
-                    stock = vr.stockText.toDoubleOrNull() ?: 0.0,
+                    stock = authoritativeStock,
                     rate = vr.rateText.toDoubleOrNull() ?: saleR,
                     wholeRate = vr.wholeRate,
                     remark = vr.remark
@@ -1836,6 +1856,9 @@ fun ItemEditorScreen(
                             }
 
                             if (taxCfg.gstEnabled && !taxCfg.compositeScheme) {
+                                var showCustomGstBox by remember { mutableStateOf(false) }
+                                var customGstInput by remember { mutableStateOf("") }
+                                var localSlabs by remember { mutableStateOf(taxCfg.taxSlabs) }
                                 HorizontalDivider(color = Color(0xFFF1F5F9))
                                 Text("Taxes", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = TextDark)
                                 ExposedDropdownMenuBox(expanded = gstExp, onExpandedChange = { gstExp = !gstExp }) {
@@ -1848,10 +1871,42 @@ fun ItemEditorScreen(
                                         modifier = Modifier.menuAnchor().fillMaxWidth()
                                     )
                                     ExposedDropdownMenu(expanded = gstExp, onDismissRequest = { gstExp = false }) {
-                                        taxCfg.taxSlabs.forEach { sVal ->
-                                            val slab = if (sVal % 1.0 == 0.0) sVal.toInt().toString() else sVal.toString()
-                                            DropdownMenuItem(text = { Text("GST@${slab}%") }, onClick = { gstText = slab; gstExp = false })
+                                        localSlabs.forEach { sVal ->
+                                            val slabLbl = AccountingEngine.formatGstPct(sVal).removeSuffix("%")
+                                            DropdownMenuItem(
+                                                text = { Text("GST@${slabLbl}%") },
+                                                onClick = { gstText = slabLbl; showCustomGstBox = false; gstExp = false }
+                                            )
                                         }
+                                        DropdownMenuItem(
+                                            text = { Text("+ Custom Rate %...", fontWeight = FontWeight.Bold, color = BrandBlue) },
+                                            onClick = { customGstInput = gstText; showCustomGstBox = true; gstExp = false }
+                                        )
+                                    }
+                                }
+                                if (showCustomGstBox) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedTextField(
+                                            value = customGstInput,
+                                            onValueChange = { customGstInput = it },
+                                            label = { Text("Custom GST %") },
+                                            placeholder = { Text("e.g. 1.5, 3, 7.5, 40") },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Button(onClick = {
+                                            val v = customGstInput.trim().toDoubleOrNull()?.let { AccountingEngine.round2(it) }
+                                            if (v != null && v in 0.0..100.0) {
+                                                val updatedCfg = AppPrefs.addTaxSlab(context, v)
+                                                localSlabs = updatedCfg.taxSlabs
+                                                gstText = AccountingEngine.formatGstPct(v).removeSuffix("%")
+                                                showCustomGstBox = false
+                                                Toast.makeText(context, "GST@${gstText}% set & saved to Tax List", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                Toast.makeText(context, "0 se 100 ke beech valid GST % dalein", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }) { Text("Apply") }
                                     }
                                 }
                             }
@@ -1957,13 +2012,21 @@ fun ItemEditorScreen(
                                 }
                             } else {
                                 Surface(color = Color(0xFFDCFCE7), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        "Total Stock (Sum of ${variantRows.size} variants): ${fmtItemStock1(variantTotalStock)} $unit",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = SuccessGreen,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                    )
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            "Total Stock (Sum of ${variantRows.size} variants): ${fmtItemStock1(variantTotalStock)} $unit",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SuccessGreen
+                                        )
+                                        if (existing != null) {
+                                            Text(
+                                                "Existing variant stock locked hai — badalne ke liye Item Details → Adjust Stock ya Opening Adj Voucher use karein.",
+                                                fontSize = 10.5.sp,
+                                                color = TextMuted
+                                            )
+                                        }
+                                    }
                                 }
                                 variantRows.forEachIndexed { idx, vr ->
                                     Surface(
@@ -1985,10 +2048,13 @@ fun ItemEditorScreen(
                                                     singleLine = true,
                                                     modifier = Modifier.weight(1.2f)
                                                 )
+                                                val isLockedVar = existing != null && vr.origName.isNotBlank()
                                                 OutlinedTextField(
                                                     value = vr.stockText,
-                                                    onValueChange = { variantRows[idx] = vr.copy(stockText = it) },
-                                                    label = { Text("Stock") },
+                                                    onValueChange = { if (!isLockedVar) variantRows[idx] = vr.copy(stockText = it) },
+                                                    readOnly = isLockedVar,
+                                                    enabled = !isLockedVar,
+                                                    label = { Text(if (isLockedVar) "Locked" else "Opening") },
                                                     singleLine = true,
                                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                                     modifier = Modifier.weight(0.9f)
@@ -2189,7 +2255,7 @@ fun AddEditItemDialog(
                         val totalStock = if (newVars.isNotEmpty()) newVars.sumOf { it.stock } else (stockText.toDoubleOrNull() ?: 0.0)
                         onSave(
                             ItemEntity(
-                                id = existing?.id ?: System.currentTimeMillis(),
+                                id = existing?.id ?: AccountingEngine.nextId(),
                                 firmId = firmId,
                                 name = name.trim(),
                                 type = existing?.type ?: "Goods",

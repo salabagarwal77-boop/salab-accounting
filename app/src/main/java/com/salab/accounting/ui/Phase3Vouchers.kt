@@ -287,17 +287,18 @@ private fun updateDescriptionWithVariantQtys(currentDesc: String, qtyMap: Map<St
 }
 
 private fun recalculateLineForTaxMode(line: BillLine, isGstIncl: Boolean, itemMrp: Double = 0.0, useMrpTax: Boolean = false): BillLine {
-    val gross = line.qty * line.rate
-    val discAmt = gross * (line.discountPct / 100.0)
-    val netBase = (gross - discAmt).coerceAtLeast(0.0)
+    val gross = AccountingEngine.round2(line.qty * line.rate)
+    val discAmt = AccountingEngine.round2(gross * (line.discountPct / 100.0))
+    val netBase = AccountingEngine.round2((gross - discAmt).coerceAtLeast(0.0))
     if (useMrpTax && itemMrp > 0.0 && line.gst > 0.0) {
         val mrpBase = itemMrp * line.qty
-        val tax = mrpBase - (mrpBase / (1.0 + line.gst / 100.0))
-        return line.copy(discountAmt = discAmt, taxable = (netBase - tax).coerceAtLeast(0.0), tax = tax, total = netBase)
+        val tax = AccountingEngine.round2(mrpBase - (mrpBase / (1.0 + line.gst / 100.0)))
+        val taxable = AccountingEngine.round2((netBase - tax).coerceAtLeast(0.0))
+        return line.copy(discountAmt = discAmt, taxable = taxable, tax = tax, total = netBase)
     }
-    val taxable = if (isGstIncl) netBase / (1.0 + line.gst / 100.0) else netBase
-    val tax = if (isGstIncl) netBase - taxable else netBase * (line.gst / 100.0)
-    return line.copy(discountAmt = discAmt, taxable = taxable, tax = tax, total = taxable + tax)
+    val taxable = AccountingEngine.round2(if (isGstIncl) netBase / (1.0 + line.gst / 100.0) else netBase)
+    val tax = AccountingEngine.round2(if (isGstIncl) netBase - taxable else netBase * (line.gst / 100.0))
+    return line.copy(discountAmt = discAmt, taxable = taxable, tax = tax, total = AccountingEngine.round2(taxable + tax))
 }
 
 private fun fmtCleanNum(v: Double): String {
@@ -446,7 +447,7 @@ fun PaymentEntryDialog(
                         val encodedPayNote = if (pDisc > 0.0) encodeTxnNote(TxnMeta(userNote = note.trim(), paymentDiscount = pDisc)) else note.trim()
                         onSave(
                             TxnEntity(
-                                id = System.currentTimeMillis(),
+                                id = AccountingEngine.nextId(),
                                 firmId = firmId,
                                 type = type,
                                 date = today,
@@ -634,19 +635,23 @@ fun AddItemToBillScreen(
     val netBaseVal = (grossVal - dAmtVal).coerceAtLeast(0.0)
     val itemMrp = matchedItem?.let { AppPrefs.getItemMeta(context, it.id).mrp } ?: 0.0
     val mrpTaxBase = if (gstActive && itemCfg.calculateTaxOnMrp && itemMrp > 0.0) itemMrp * qVal else 0.0
+    val rawNetBase = AccountingEngine.round2(netBaseVal)
+    val taxableVal = when {
+        !gstActive -> rawNetBase
+        mrpTaxBase > 0.0 -> {
+            val mrpTax = AccountingEngine.round2(mrpTaxBase - mrpTaxBase / (1.0 + gVal / 100.0))
+            AccountingEngine.round2((rawNetBase - mrpTax).coerceAtLeast(0.0))
+        }
+        withTax -> AccountingEngine.round2(rawNetBase / (1.0 + gVal / 100.0))
+        else -> rawNetBase
+    }
     val taxVal = when {
         !gstActive -> 0.0
-        mrpTaxBase > 0.0 -> (mrpTaxBase - mrpTaxBase / (1.0 + gVal / 100.0))
-        withTax -> netBaseVal - (netBaseVal / (1.0 + gVal / 100.0))
-        else -> netBaseVal * (gVal / 100.0)
+        mrpTaxBase > 0.0 -> AccountingEngine.round2(mrpTaxBase - mrpTaxBase / (1.0 + gVal / 100.0))
+        withTax -> AccountingEngine.round2(rawNetBase - taxableVal)
+        else -> AccountingEngine.round2(taxableVal * (gVal / 100.0))
     }
-    val taxableVal = when {
-        !gstActive -> netBaseVal
-        mrpTaxBase > 0.0 -> (netBaseVal - taxVal).coerceAtLeast(0.0)
-        withTax -> netBaseVal / (1.0 + gVal / 100.0)
-        else -> netBaseVal
-    }
-    val lineTotalVal = if (mrpTaxBase > 0.0) netBaseVal else taxableVal + taxVal
+    val lineTotalVal = if (mrpTaxBase > 0.0) rawNetBase else AccountingEngine.round2(taxableVal + taxVal)
 
     val filteredInventory = remember(itemNameText, items) {
         if (itemNameText.isBlank()) items
@@ -1101,7 +1106,7 @@ fun AddItemToBillScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        "Taxable: ₹%.2f  •  GST %.0f%%: ₹%.2f".format(taxableVal, gVal, taxVal),
+                                        "Taxable: ₹%.2f  •  GST ${AccountingEngine.formatGstPct(gVal)}: ₹%.2f".format(taxableVal, taxVal),
                                         fontSize = 11.sp,
                                         color = BrandBlue,
                                         maxLines = 1,
@@ -1619,30 +1624,32 @@ fun InvoiceEntrySheet(
     val supplyStateCode = stateOfSupply.take(2).ifBlank { selectedParty?.state?.take(2) ?: firmStateCode }
     val isInterState = firmStateCode.isNotBlank() && supplyStateCode.isNotBlank() && firmStateCode != supplyStateCode
 
-    val itemsTotal = lines.sumOf { it.total }
-    val billDiscAmtVal = (billDiscAmtText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, itemsTotal)
+    val itemsTotal = AccountingEngine.round2(lines.sumOf { it.total })
+    val billDiscAmtVal = AccountingEngine.round2((billDiscAmtText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, itemsTotal))
     val billDiscPctVal = if (itemsTotal > 0) (billDiscAmtVal / itemsTotal * 100.0) else (billDiscPctText.toDoubleOrNull() ?: 0.0)
-    val afterDisc = (itemsTotal - billDiscAmtVal).coerceAtLeast(0.0)
+    val afterDisc = AccountingEngine.round2((itemsTotal - billDiscAmtVal).coerceAtLeast(0.0))
     val billTaxPctVal = if (txnSettings.transactionWiseTax) (billTaxPctText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0
-    val billTaxExtra = afterDisc * (billTaxPctVal / 100.0)
-    val extraCharge = extraChargeText.toDoubleOrNull() ?: 0.0
+    val billTaxExtra = AccountingEngine.round2(afterDisc * (billTaxPctVal / 100.0))
+    val extraCharge = AccountingEngine.round2(extraChargeText.toDoubleOrNull() ?: 0.0)
     val tcsPctVal = if (taxCfg.tcsEnabled && type == "Sale") (tcsPctText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 50.0) else 0.0
     val tdsPctVal = if (taxCfg.tdsEnabled) (tdsPctText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 50.0) else 0.0
-    val tcsAmtVal = (afterDisc + billTaxExtra) * (tcsPctVal / 100.0)
-    val tdsAmtVal = (afterDisc + billTaxExtra) * (tdsPctVal / 100.0)
-    val rawGrandTotal = (afterDisc + billTaxExtra + extraCharge + tcsAmtVal - tdsAmtVal).coerceAtLeast(0.0)
+    val tcsAmtVal = AccountingEngine.round2((afterDisc + billTaxExtra) * (tcsPctVal / 100.0))
+    val tdsAmtVal = AccountingEngine.round2((afterDisc + billTaxExtra) * (tdsPctVal / 100.0))
+    val rawGrandTotal = AccountingEngine.round2((afterDisc + billTaxExtra + extraCharge + tcsAmtVal - tdsAmtVal).coerceAtLeast(0.0))
     val roundUnit = txnSettings.roundOffTo.coerceAtLeast(1).toDouble()
     val roundedTotal = if (autoRoundOff) {
-        when (txnSettings.roundOffMethod) {
-            "Upward" -> kotlin.math.ceil(rawGrandTotal / roundUnit) * roundUnit
-            "Downward" -> kotlin.math.floor(rawGrandTotal / roundUnit) * roundUnit
-            else -> round(rawGrandTotal / roundUnit) * roundUnit
-        }
+        AccountingEngine.round2(
+            when (txnSettings.roundOffMethod) {
+                "Upward" -> kotlin.math.ceil(rawGrandTotal / roundUnit) * roundUnit
+                "Downward" -> kotlin.math.floor(rawGrandTotal / roundUnit) * roundUnit
+                else -> round(rawGrandTotal / roundUnit) * roundUnit
+            }
+        )
     } else rawGrandTotal
-    val roundOffVal = roundedTotal - rawGrandTotal
+    val roundOffVal = AccountingEngine.round2(roundedTotal - rawGrandTotal)
     val autoCashPaid = editingTxn == null && txnSettings.cashSaleByDefault && type == "Sale" && receivedChecked && (paidText.toDoubleOrNull() ?: 0.0) == 0.0
-    val paidAmt = if (autoCashPaid) roundedTotal else if (receivedChecked) (paidText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0
-    val balDue = (roundedTotal - paidAmt).coerceAtLeast(0.0)
+    val paidAmt = AccountingEngine.round2(if (autoCashPaid) roundedTotal else if (receivedChecked) (paidText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0)
+    val balDue = AccountingEngine.round2((roundedTotal - paidAmt).coerceAtLeast(0.0))
 
     fun buildCurrentTxnEntity(): TxnEntity {
         val p = selectedParty
@@ -1670,7 +1677,7 @@ fun InvoiceEntrySheet(
             )
         )
         return TxnEntity(
-            id = editingTxn?.id ?: System.currentTimeMillis(),
+            id = editingTxn?.id ?: AccountingEngine.nextId(),
             firmId = firm.id,
             type = type,
             no = invNo.trim(),
@@ -2147,7 +2154,7 @@ fun InvoiceEntrySheet(
                                 } else {
                                     lines.forEachIndexed { idx, l ->
                                         val unitTaxableRate = if (l.qty > 0.0) l.taxable / l.qty else l.rate
-                                        val taxTag = if (isInterState) "IGST@%.0f%%".format(l.gst) else "CGST+SGST@%.0f%%".format(l.gst)
+                                        val taxTag = if (isInterState) "IGST@${AccountingEngine.formatGstPct(l.gst)}" else "CGST+SGST@${AccountingEngine.formatGstPct(l.gst)}"
                                         Surface(
                                             color = Color(0xFFF8FAFC),
                                             shape = RoundedCornerShape(10.dp),
@@ -2713,7 +2720,7 @@ fun InvoiceEntrySheet(
                     }
                     Text("A4 Invoice PDF Template", fontSize = 12.sp, color = TextMuted, fontWeight = FontWeight.Bold)
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Boxed", "Tally", "Classic", "Compact").forEach { tpl ->
+                        listOf("Boxed", "Traditional", "Tally", "Classic", "Compact").forEach { tpl ->
                             FilterChip(selected = pdfTemplate == tpl, onClick = { pdfTemplate = tpl }, label = { Text(tpl) })
                         }
                     }

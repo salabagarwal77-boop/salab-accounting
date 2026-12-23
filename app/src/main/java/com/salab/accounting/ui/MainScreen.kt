@@ -168,6 +168,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     var showRecycleBin by remember { mutableStateOf(false) }
     var showBulkTax by remember { mutableStateOf(false) }
     var showCloseFY by remember { mutableStateOf(false) }
+    var showDateLock by remember { mutableStateOf(false) }
+    var showOpeningAdj by remember { mutableStateOf(false) }
     var editingFirmTarget by remember { mutableStateOf<FirmEntity?>(null) }
     var backupPickerDest by remember { mutableStateOf<String?>(null) }
     var showAutoBackupDialog by remember { mutableStateOf(false) }
@@ -198,6 +200,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         showCalculator ||
         showBulkTax ||
         showCloseFY ||
+        showDateLock ||
+        showOpeningAdj ||
         showCompanySwitcher ||
         showQuickAddSheet ||
         showAutoBackupDialog ||
@@ -220,6 +224,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             showCalculator -> showCalculator = false
             showBulkTax -> showBulkTax = false
             showCloseFY -> showCloseFY = false
+            showDateLock -> showDateLock = false
+            showOpeningAdj -> showOpeningAdj = false
             showAutoBackupDialog -> showAutoBackupDialog = false
             showCompanySwitcher -> showCompanySwitcher = false
             showPartyDialog -> { showPartyDialog = false; editingParty = null }
@@ -295,7 +301,15 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 showPartyDialog = true
             },
             onDelete = {
+                val hasLockedPartyTxn = txns.any { t ->
+                    AccountingEngine.txnTouchesParty(t, latestParty) && AppPrefs.isDateLocked(context, latestParty.firmId, t.date)
+                }
+                if (hasLockedPartyTxn) {
+                    Toast.makeText(context, "Party delete blocked: locked date (<= ${AppPrefs.getFirmLockDate(context, latestParty.firmId)}) ki entries maujood hain.", Toast.LENGTH_LONG).show()
+                    return@PartyDetailsSheet
+                }
                 val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                val partyMetaSnapshot = Gson().toJson(AppPrefs.getPartyMeta(context, latestParty.id))
                 AppPrefs.addTrashEntry(
                     context,
                     TrashEntry(
@@ -306,7 +320,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         subtitle = latestParty.phone.ifBlank { latestParty.groupName },
                         amount = latestParty.bal,
                         deletedAt = delTime,
-                        payloadJson = Gson().toJson(latestParty)
+                        payloadJson = Gson().toJson(latestParty),
+                        metaJson = partyMetaSnapshot
                     )
                 )
                 AppPrefs.clearPartyMeta(context, latestParty.id)
@@ -343,6 +358,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 }
             },
             onDeleteTxn = { t ->
+                if (AppPrefs.isDateLocked(context, t.firmId, t.date)) {
+                    Toast.makeText(context, "Locked entry (<= ${AppPrefs.getFirmLockDate(context, t.firmId)}) delete nahi ho sakti.", Toast.LENGTH_LONG).show()
+                    return@PartyDetailsSheet
+                }
                 val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
                 AppPrefs.addTrashEntry(
                     context,
@@ -357,6 +376,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         payloadJson = Gson().toJson(t)
                     )
                 )
+                AppPrefs.removeReconciledTxnId(context, t.firmId, t.id)
                 scope.launch(Dispatchers.IO) { AccountingEngine.deleteTransaction(db, t) }
                 Toast.makeText(context, "${t.type} moved to Recycle Bin", Toast.LENGTH_SHORT).show()
             }
@@ -388,6 +408,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 Toast.makeText(context, "Party Added: ${newP.name}", Toast.LENGTH_SHORT).show()
             },
             onDeleteTxn = { target ->
+                if (AppPrefs.isDateLocked(context, target.firmId, target.date)) {
+                    Toast.makeText(context, "Locked entry (<= ${AppPrefs.getFirmLockDate(context, target.firmId)}) delete nahi ho sakti.", Toast.LENGTH_LONG).show()
+                    return@InvoiceEntrySheet
+                }
                 val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
                 AppPrefs.addTrashEntry(
                     context,
@@ -402,6 +426,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         payloadJson = Gson().toJson(target)
                     )
                 )
+                AppPrefs.removeReconciledTxnId(context, target.firmId, target.id)
                 scope.launch(Dispatchers.IO) { AccountingEngine.deleteTransaction(db, target) }
                 invoiceSheetType = null
                 editingInvoiceTxn = null
@@ -411,6 +436,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             },
             onConvertTxn = { target, destType ->
                 val convDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                if (AppPrefs.isDateLocked(context, activeFirm.id, convDate)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, activeFirm.id)}).", Toast.LENGTH_LONG).show()
+                    return@InvoiceEntrySheet
+                }
                 scope.launch(Dispatchers.IO) {
                     AccountingEngine.convertTransaction(db, activeFirm, target, destType, convDate, AppPrefs.getFirmPrefixes(context, activeFirm.id).prefixFor(destType))
                 }
@@ -421,6 +450,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 Toast.makeText(context, "Converted to $destType!", Toast.LENGTH_SHORT).show()
             },
             onSave = { txn, _, _ ->
+                if (AppPrefs.isDateLocked(context, txn.firmId, txn.date) || (prevEdit != null && AppPrefs.isDateLocked(context, prevEdit.firmId, prevEdit.date))) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, txn.firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                    return@InvoiceEntrySheet
+                }
                 scope.launch(Dispatchers.IO) {
                     if (prevEdit != null) AccountingEngine.replaceTransaction(db, prevEdit, txn)
                     else AccountingEngine.saveNewTransaction(db, txn)
@@ -503,7 +536,20 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 showManufacturing = true
             },
             onDeleteItem = {
+                val hasLockedItemRef = txns.any { t ->
+                    AppPrefs.isDateLocked(context, latestItem.firmId, t.date) &&
+                        (AccountingEngine.safeParseBillLines(t.itemsJson).any { it.itemId == latestItem.id } ||
+                            AccountingEngine.parseStockAdjLink(t.note)?.itemId == latestItem.id)
+                } || productions.any { p ->
+                    AppPrefs.isDateLocked(context, latestItem.firmId, p.date) &&
+                        (p.fgId == latestItem.id || AccountingEngine.parseProdUsedList(p.note).any { it.itemId == latestItem.id })
+                }
+                if (hasLockedItemRef) {
+                    Toast.makeText(context, "Item delete blocked: locked date (<= ${AppPrefs.getFirmLockDate(context, latestItem.firmId)}) ke bills/batches me use hua hai.", Toast.LENGTH_LONG).show()
+                    return@ItemDetailsSheet
+                }
                 val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                val itemMetaSnapshot = Gson().toJson(AppPrefs.getItemMeta(context, latestItem.id))
                 AppPrefs.addTrashEntry(
                     context,
                     TrashEntry(
@@ -514,7 +560,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         subtitle = "Stock: ${latestItem.stock} ${latestItem.unit}",
                         amount = latestItem.saleRate,
                         deletedAt = delTime,
-                        payloadJson = Gson().toJson(latestItem)
+                        payloadJson = Gson().toJson(latestItem),
+                        metaJson = itemMetaSnapshot
                     )
                 )
                 AppPrefs.clearItemMeta(context, latestItem.id)
@@ -547,12 +594,40 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             },
             onDelete = editingItem?.let { delItm ->
                 {
-                    AppPrefs.clearItemMeta(context, delItm.id)
-                    scope.launch(Dispatchers.IO) { dao.deleteItem(delItm) }
-                    showItemEditor = false
-                    editingItem = null
-                    if (viewingItem?.id == delItm.id) viewingItem = null
-                    Toast.makeText(context, "Item Deleted", Toast.LENGTH_SHORT).show()
+                    val hasLockedItemRef = txns.any { t ->
+                        AppPrefs.isDateLocked(context, delItm.firmId, t.date) &&
+                            (AccountingEngine.safeParseBillLines(t.itemsJson).any { it.itemId == delItm.id } ||
+                                AccountingEngine.parseStockAdjLink(t.note)?.itemId == delItm.id)
+                    } || productions.any { p ->
+                        AppPrefs.isDateLocked(context, delItm.firmId, p.date) &&
+                            (p.fgId == delItm.id || AccountingEngine.parseProdUsedList(p.note).any { it.itemId == delItm.id })
+                    }
+                    if (hasLockedItemRef) {
+                        Toast.makeText(context, "Item delete blocked: locked date (<= ${AppPrefs.getFirmLockDate(context, delItm.firmId)}) ke bills/batches me use hua hai.", Toast.LENGTH_LONG).show()
+                    } else {
+                        val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                        val itemMetaSnapshot = Gson().toJson(AppPrefs.getItemMeta(context, delItm.id))
+                        AppPrefs.addTrashEntry(
+                            context,
+                            TrashEntry(
+                                id = delItm.id,
+                                firmId = delItm.firmId,
+                                kind = "ITEM",
+                                title = delItm.name,
+                                subtitle = "Stock: ${delItm.stock} ${delItm.unit}",
+                                amount = delItm.saleRate,
+                                deletedAt = delTime,
+                                payloadJson = Gson().toJson(delItm),
+                                metaJson = itemMetaSnapshot
+                            )
+                        )
+                        AppPrefs.clearItemMeta(context, delItm.id)
+                        scope.launch(Dispatchers.IO) { dao.deleteItem(delItm) }
+                        showItemEditor = false
+                        editingItem = null
+                        if (viewingItem?.id == delItm.id) viewingItem = null
+                        Toast.makeText(context, "Item moved to Recycle Bin", Toast.LENGTH_SHORT).show()
+                    }
                 }
             },
             onSave = { updatedItem, renamedVariantMap ->
@@ -592,6 +667,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             onSaveBom = { bom -> scope.launch(Dispatchers.IO) { dao.insertBom(bom) } },
             onDeleteBom = { bom -> scope.launch(Dispatchers.IO) { dao.deleteBom(bom) } },
             onProduceBatch = { bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoUpdateBom ->
+                if (AppPrefs.isDateLocked(context, activeFirmId!!, dt)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, activeFirmId!!)}).", Toast.LENGTH_LONG).show()
+                    return@ManufacturingSheet
+                }
                 scope.launch(Dispatchers.IO) {
                     AccountingEngine.applyBomProduction(
                         db = db,
@@ -628,6 +707,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 ).show()
             },
             onUpdateProduction = { oldProd, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note ->
+                if (AppPrefs.isDateLocked(context, activeFirmId!!, oldProd.date) || AppPrefs.isDateLocked(context, activeFirmId!!, dt)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, activeFirmId!!)}).", Toast.LENGTH_LONG).show()
+                    return@ManufacturingSheet
+                }
                 scope.launch(Dispatchers.IO) {
                     AccountingEngine.replaceProductionBatch(
                         db = db,
@@ -646,6 +729,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 }
             },
             onDeleteProduction = { prod ->
+                if (AppPrefs.isDateLocked(context, prod.firmId, prod.date)) {
+                    Toast.makeText(context, "Locked batch (<= ${AppPrefs.getFirmLockDate(context, prod.firmId)}) delete nahi ho sakta.", Toast.LENGTH_LONG).show()
+                    return@ManufacturingSheet
+                }
                 scope.launch(Dispatchers.IO) {
                     AccountingEngine.rollbackAndDeleteProduction(db, prod)
                 }
@@ -882,16 +969,63 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                 NativeExportUtils.exportCsvReport(context, "Salab_Items_Stock.csv", h, r)
                             }
                             "export_gstr1" -> {
-                                val h = listOf("GSTIN", "Party", "Bill No", "Date", "Total")
-                                val r = txns.filter { it.type == "Sale" }.map { t -> listOf(parties.find { it.id == t.partyId }?.gstin ?: "", t.partyName, t.no, t.date, "%.2f".format(t.total)) }
+                                val h = listOf("Type", "GSTIN", "Party", "Bill No", "Date", "HSN", "Place of Supply", "Taxable", "IGST", "CGST", "SGST", "Total Tax", "Extra Charge", "Round-Off", "Grand Total")
+                                val r = txns.filter { it.type == "Sale" || it.type == "Sale Return" }.map { t ->
+                                    val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                                    val sgn = if (t.type == "Sale Return") -1.0 else 1.0
+                                    val hsns = AccountingEngine.safeParseBillLines(t.itemsJson).mapNotNull { it.hsn.trim().takeIf { x -> x.isNotEmpty() } }.distinct().joinToString(";")
+                                    val pObj = parties.find { it.id == t.partyId }
+                                    val pos = parseTxnMeta(t.note, "").stateOfSupply.ifBlank { pObj?.state ?: "" }
+                                    listOf(
+                                        t.type,
+                                        pObj?.gstin ?: "",
+                                        t.partyName,
+                                        t.no,
+                                        t.date,
+                                        hsns,
+                                        pos,
+                                        "%.2f".format(Locale.US, sgn * bd.netTaxable),
+                                        "%.2f".format(Locale.US, sgn * bd.igst),
+                                        "%.2f".format(Locale.US, sgn * bd.cgst),
+                                        "%.2f".format(Locale.US, sgn * bd.sgst),
+                                        "%.2f".format(Locale.US, sgn * bd.netTax),
+                                        "%.2f".format(Locale.US, sgn * bd.extraCharge),
+                                        "%.2f".format(Locale.US, sgn * bd.roundOff),
+                                        "%.2f".format(Locale.US, sgn * bd.grandTotal)
+                                    )
+                                }
                                 NativeExportUtils.exportCsvReport(context, "Salab_GSTR1.csv", h, r)
                             }
                             "export_gstr2" -> {
-                                val h = listOf("GSTIN", "Supplier", "Bill No", "Date", "Total", "Mode")
-                                val r = txns.filter { it.type == "Purchase" }.map { t -> listOf(parties.find { it.id == t.partyId }?.gstin ?: "", t.partyName, t.no, t.date, "%.2f".format(t.total), t.payMode) }
+                                val h = listOf("Type", "GSTIN", "Supplier", "Bill No", "Date", "HSN", "Mode", "Taxable", "IGST", "CGST", "SGST", "Total Tax", "Extra Charge", "Round-Off", "Grand Total")
+                                val r = txns.filter { it.type == "Purchase" || it.type == "Purchase Return" }.map { t ->
+                                    val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                                    val sgn = if (t.type == "Purchase Return") -1.0 else 1.0
+                                    val hsns = AccountingEngine.safeParseBillLines(t.itemsJson).mapNotNull { it.hsn.trim().takeIf { x -> x.isNotEmpty() } }.distinct().joinToString(";")
+                                    val pObj = parties.find { it.id == t.partyId }
+                                    listOf(
+                                        t.type,
+                                        pObj?.gstin ?: "",
+                                        t.partyName,
+                                        t.no,
+                                        t.date,
+                                        hsns,
+                                        t.payMode,
+                                        "%.2f".format(Locale.US, sgn * bd.netTaxable),
+                                        "%.2f".format(Locale.US, sgn * bd.igst),
+                                        "%.2f".format(Locale.US, sgn * bd.cgst),
+                                        "%.2f".format(Locale.US, sgn * bd.sgst),
+                                        "%.2f".format(Locale.US, sgn * bd.netTax),
+                                        "%.2f".format(Locale.US, sgn * bd.extraCharge),
+                                        "%.2f".format(Locale.US, sgn * bd.roundOff),
+                                        "%.2f".format(Locale.US, sgn * bd.grandTotal)
+                                    )
+                                }
                                 NativeExportUtils.exportCsvReport(context, "Salab_GSTR2.csv", h, r)
                             }
                             "verify_data" -> showVerifyData = true
+                            "opening_adj" -> if (activeFirm != null) showOpeningAdj = true else showAddFirmDialog = true
+                            "date_lock" -> if (activeFirm != null) showDateLock = true else showAddFirmDialog = true
                             "recycle_bin" -> if (activeFirmId != null) showRecycleBin = true else showAddFirmDialog = true
                             "calculator" -> showCalculator = true
                             "bulk_tax" -> if (items.isNotEmpty()) showBulkTax = true else Toast.makeText(context, "Pehle items add karein", Toast.LENGTH_SHORT).show()
@@ -1145,11 +1279,11 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                             modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            listOf("All", "Sale", "Purchase", "Payment-In", "Payment-Out", "Expense", "Sale Return", "Purchase Return", "Quotation", "Proforma Invoice", "Sale Order", "Purchase Order", "Other Income", "Cash Adjust", "Bank Adjust", "Bank Transfer", "Transfer", "Loan Receipt", "Loan EMI", "Asset Purchase", "Asset Sale", "Stock Adjust", "Godown Transfer", "Mfg Overhead").forEach { tf ->
+                                            listOf("All", "Sale", "Purchase", "Payment-In", "Payment-Out", "Expense", "Sale Return", "Purchase Return", "Quotation", "Proforma Invoice", "Sale Order", "Purchase Order", "Other Income", "Cash Adjust", "Bank Adjust", "Bank Transfer", "Transfer", "Loan Receipt", "Loan EMI", "Asset Purchase", "Asset Sale", "Opening Adj", "Stock Adjust", "Godown Transfer", "Mfg Overhead").forEach { tf ->
                                                 FilterChip(
                                                     selected = txnTypeFilter == tf,
                                                     onClick = { txnTypeFilter = tf },
-                                                    label = { Text(when (tf) { "Payment-In" -> "Pay-In"; "Payment-Out" -> "Pay-Out"; "Sale Return" -> "S-Ret"; "Purchase Return" -> "P-Ret"; "Cash Adjust" -> "Cash Adj"; "Bank Adjust" -> "Bank Adj"; "Bank Transfer" -> "B-Xfer"; "Transfer" -> "P-Xfer"; "Loan Receipt" -> "Loan In"; "Asset Purchase" -> "Asset Buy"; "Asset Sale" -> "Asset Sell"; "Stock Adjust" -> "Stk Adj"; "Godown Transfer" -> "Gdn Xfer"; "Mfg Overhead" -> "Mfg OH"; else -> tf }, fontSize = 11.sp) }
+                                                    label = { Text(when (tf) { "Payment-In" -> "Pay-In"; "Payment-Out" -> "Pay-Out"; "Sale Return" -> "S-Ret"; "Purchase Return" -> "P-Ret"; "Cash Adjust" -> "Cash Adj"; "Bank Adjust" -> "Bank Adj"; "Bank Transfer" -> "B-Xfer"; "Transfer" -> "P-Xfer"; "Loan Receipt" -> "Loan In"; "Asset Purchase" -> "Asset Buy"; "Asset Sale" -> "Asset Sell"; "Opening Adj" -> "Op Adj"; "Stock Adjust" -> "Stk Adj"; "Godown Transfer" -> "Gdn Xfer"; "Mfg Overhead" -> "Mfg OH"; else -> tf }, fontSize = 11.sp) }
                                                 )
                                             }
                                         }
@@ -1579,27 +1713,73 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         RecycleBinDialog(
             firmId = activeFirmId!!,
             onRestore = { entry ->
+                val fid = activeFirmId!!
                 scope.launch(Dispatchers.IO) {
+                    var ok = true
+                    var statusMsg = "Restored: ${entry.title}"
                     try {
                         val g = Gson()
                         when (entry.kind) {
                             "TXN" -> {
-                                val t = g.fromJson(entry.payloadJson, TxnEntity::class.java)
-                                AccountingEngine.saveNewTransaction(db, t)
+                                val rawT = g.fromJson(entry.payloadJson, TxnEntity::class.java)
+                                val firmParties = dao.getPartiesForFirm(fid)
+                                val matchedParty = firmParties.find { it.id == rawT.partyId }
+                                    ?: firmParties.find { it.name.trim().equals(rawT.partyName.trim(), true) }
+                                val relinkedT = if (matchedParty != null) {
+                                    rawT.copy(firmId = fid, partyId = matchedParty.id, partyName = matchedParty.name)
+                                } else {
+                                    rawT.copy(firmId = fid)
+                                }
+                                val alreadyExists = if (relinkedT.id != 0L) dao.getTxnById(relinkedT.id) != null else false
+                                if (alreadyExists) {
+                                    statusMsg = "Already in ledger — cleared duplicate from Recycle Bin"
+                                } else {
+                                    AccountingEngine.saveNewTransaction(db, relinkedT)
+                                }
                             }
                             "PARTY" -> {
-                                val p = g.fromJson(entry.payloadJson, PartyEntity::class.java)
-                                dao.insertParty(p)
+                                val p = g.fromJson(entry.payloadJson, PartyEntity::class.java).copy(firmId = fid)
+                                val dupParty = dao.getPartyById(p.id)
+                                if (dupParty != null) {
+                                    statusMsg = "Party already exists — cleared from Recycle Bin"
+                                } else {
+                                    dao.insertParty(p)
+                                    if (entry.metaJson.isNotBlank()) {
+                                        try {
+                                            val pm = g.fromJson(entry.metaJson, PartyExtraMeta::class.java)
+                                            if (pm != null) AppPrefs.setPartyMeta(context, p.id, pm)
+                                        } catch (_: Exception) {}
+                                    }
+                                }
                             }
                             "ITEM" -> {
-                                val itm = g.fromJson(entry.payloadJson, ItemEntity::class.java)
-                                dao.insertItem(itm)
+                                val itm = g.fromJson(entry.payloadJson, ItemEntity::class.java).copy(firmId = fid)
+                                val dupItem = dao.getItemById(itm.id)
+                                if (dupItem != null) {
+                                    statusMsg = "Item already exists — cleared from Recycle Bin"
+                                } else {
+                                    dao.insertItem(itm)
+                                    if (entry.metaJson.isNotBlank()) {
+                                        try {
+                                            val im = g.fromJson(entry.metaJson, ItemExtraMeta::class.java)
+                                            if (im != null) AppPrefs.setItemMeta(context, itm.id, im)
+                                        } catch (_: Exception) {}
+                                    }
+                                }
                             }
                         }
-                    } catch (_: Exception) {}
+                    } catch (_: Exception) {
+                        ok = false
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (ok) {
+                            AppPrefs.removeTrashEntry(context, fid, entry.id, entry.kind)
+                            Toast.makeText(context, statusMsg, Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Restore failed: ${entry.title}", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
-                AppPrefs.removeTrashEntry(context, activeFirmId!!, entry.id, entry.kind)
-                Toast.makeText(context, "Restored: ${entry.title}", Toast.LENGTH_SHORT).show()
             },
             onPermanentDelete = { entry ->
                 AppPrefs.removeTrashEntry(context, activeFirmId!!, entry.id, entry.kind)
@@ -1645,10 +1825,88 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 scope.launch(Dispatchers.IO) {
                     dao.insertItems(items.map { it.copy(gst = newGst) })
                 }
-                Toast.makeText(context, "All ${items.size} items set to ${newGst.toInt()}% GST", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "All ${items.size} items set to ${AccountingEngine.formatGstPct(newGst)} GST", Toast.LENGTH_SHORT).show()
                 showBulkTax = false
             },
             onDismiss = { showBulkTax = false }
+        )
+    }
+    if (showDateLock && activeFirm != null) {
+        val targetFirm = activeFirm
+        DateLockSettingsDialog(
+            firm = targetFirm,
+            currentLockDate = AppPrefs.getFirmLockDate(context, targetFirm.id),
+            onSaveLockDate = { newLock ->
+                AppPrefs.setFirmLockDate(context, targetFirm.id, newLock)
+                showDateLock = false
+                Toast.makeText(
+                    context,
+                    if (newLock.isBlank()) "Date Lock cleared" else "Dates locked up to $newLock",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onDismiss = { showDateLock = false }
+        )
+    }
+    if (showOpeningAdj && activeFirm != null) {
+        val targetFirm = activeFirm
+        OpeningAdjVoucherDialog(
+            firm = targetFirm,
+            parties = parties,
+            items = items,
+            onApplyPartyOpeningAdj = { party, signedDelta, dt, reason ->
+                val tsNow = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                scope.launch(Dispatchers.IO) {
+                    val fresh = dao.getPartyById(party.id) ?: party
+                    val prevBal = fresh.bal
+                    AccountingEngine.applyOpeningPartyAdjust(db, targetFirm.id, fresh, signedDelta, dt, reason)
+                    AppPrefs.addOpeningAuditEntry(
+                        context,
+                        OpeningAuditEntry(
+                            id = AccountingEngine.nextId(),
+                            firmId = targetFirm.id,
+                            kind = "PARTY",
+                            targetId = fresh.id,
+                            targetName = fresh.name,
+                            date = dt,
+                            prevValue = prevBal,
+                            newValue = prevBal + signedDelta,
+                            delta = signedDelta,
+                            unitOrLabel = "₹",
+                            reason = reason,
+                            createdAt = tsNow
+                        )
+                    )
+                }
+                Toast.makeText(context, "Opening Adj posted for ${party.name}", Toast.LENGTH_SHORT).show()
+            },
+            onApplyItemOpeningAdj = { item, vName, signedDelta, dt, reason ->
+                val tsNow = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                scope.launch(Dispatchers.IO) {
+                    val fresh = dao.getItemById(item.id) ?: item
+                    val prevQty = fresh.stock
+                    AccountingEngine.applyManualStockAdjust(db, targetFirm.id, fresh, vName, signedDelta, dt, "Opening Adj: $reason")
+                    AppPrefs.addOpeningAuditEntry(
+                        context,
+                        OpeningAuditEntry(
+                            id = AccountingEngine.nextId(),
+                            firmId = targetFirm.id,
+                            kind = "ITEM",
+                            targetId = fresh.id,
+                            targetName = if (vName.isNotBlank()) "${fresh.name} ($vName)" else fresh.name,
+                            date = dt,
+                            prevValue = prevQty,
+                            newValue = prevQty + signedDelta,
+                            delta = signedDelta,
+                            unitOrLabel = fresh.unit,
+                            reason = reason,
+                            createdAt = tsNow
+                        )
+                    )
+                }
+                Toast.makeText(context, "Opening Stock Adj posted for ${item.name}", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showOpeningAdj = false }
         )
     }
     if (showCloseFY && activeFirm != null) {
@@ -1659,7 +1917,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             items = items,
             txns = txns,
             banks = banks,
-            onConfirmCloseFy = { closingFy, nextFy, newStartDate, keepArchive, clearProds, clearSettledChq ->
+            onConfirmCloseFy = { closingFy, nextFy, newStartDate, keepArchive, clearProds, clearSettledChq, autoLockClosed ->
                 showCloseFY = false
                 scope.launch {
                     val res = withContext(Dispatchers.IO) {
@@ -1672,11 +1930,22 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                             clearProductions = clearProds,
                             clearSettledCheques = clearSettledChq,
                             dao = dao,
-                            context = context
+                            context = context,
+                            db = db
                         )
                     }
                     autoBackupRefreshTick += 1
                     if (res.ok) {
+                        if (autoLockClosed && newStartDate.length == 10) {
+                            try {
+                                val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                                val d = sdf.parse(newStartDate)
+                                if (d != null) {
+                                    val c = Calendar.getInstance().apply { time = d; add(Calendar.DAY_OF_YEAR, -1) }
+                                    AppPrefs.setFirmLockDate(context, targetFirm.id, sdf.format(c.time))
+                                }
+                            } catch (_: Exception) {}
+                        }
                         fyClosedResult = targetFirm to res
                     } else {
                         Toast.makeText(context, "FY Close Aborted: ${res.error}", Toast.LENGTH_LONG).show()
@@ -1770,7 +2039,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 Button(onClick = {
                     if (name.isNotBlank()) {
                         scope.launch(Dispatchers.IO) {
-                            val newId = System.currentTimeMillis()
+                            val newId = AccountingEngine.nextId()
                             dao.insertFirm(FirmEntity(id = newId, name = name.trim(), gstin = gstin.trim().uppercase()))
                             withContext(Dispatchers.Main) {
                                 activeFirmId = newId
@@ -1891,6 +2160,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             initialParty = initialPartyForVoucher,
             onDismiss = { paymentDialogType = null; initialPartyForVoucher = null },
             onSave = { txn, _ ->
+                if (AppPrefs.isDateLocked(context, txn.firmId, txn.date)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, txn.firmId)}).", Toast.LENGTH_LONG).show()
+                    return@PaymentEntryDialog
+                }
                 scope.launch(Dispatchers.IO) {
                     AccountingEngine.saveNewTransaction(db, txn)
                 }

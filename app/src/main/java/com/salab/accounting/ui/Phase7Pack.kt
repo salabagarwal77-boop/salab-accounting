@@ -191,20 +191,36 @@ fun DeskCrudManagerSheet(
                                     if (c.status == "Pending") {
                                         TextButton(onClick = { clearingCheque = c }) { Text("Clear", color = SuccessGreen, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
                                         TextButton(onClick = {
+                                            if (AppPrefs.isDateLocked(context, firmId, c.date)) {
+                                                Toast.makeText(context, "Locked date (<= ${AppPrefs.getFirmLockDate(context, firmId)}).", Toast.LENGTH_LONG).show()
+                                                return@TextButton
+                                            }
                                             scope.launch(Dispatchers.IO) { AccountingEngine.reverseChequeStatus(db, c, "Bounced") }
                                             Toast.makeText(context, "Marked Bounced", Toast.LENGTH_SHORT).show()
                                         }) { Text("Bounce", color = WarningOrange, fontSize = 11.5.sp) }
                                     } else if (c.status == "Cleared") {
                                         TextButton(onClick = {
+                                            if (AppPrefs.isDateLocked(context, firmId, c.date)) {
+                                                Toast.makeText(context, "Locked cheque (<= ${AppPrefs.getFirmLockDate(context, firmId)}) reverse nahi ho sakta.", Toast.LENGTH_LONG).show()
+                                                return@TextButton
+                                            }
                                             scope.launch(Dispatchers.IO) { AccountingEngine.reverseChequeStatus(db, c, "Bounced") }
                                             Toast.makeText(context, "Reversed Bank & Party entry (Bounced)!", Toast.LENGTH_SHORT).show()
                                         }) { Text("Bounce / Reverse", color = WarningOrange, fontSize = 11.sp) }
                                     } else {
                                         TextButton(onClick = {
+                                            if (AppPrefs.isDateLocked(context, firmId, c.date)) {
+                                                Toast.makeText(context, "Locked date (<= ${AppPrefs.getFirmLockDate(context, firmId)}).", Toast.LENGTH_LONG).show()
+                                                return@TextButton
+                                            }
                                             scope.launch(Dispatchers.IO) { AccountingEngine.reverseChequeStatus(db, c, "Pending") }
                                         }) { Text("Set Pending", color = BrandBlue, fontSize = 11.sp) }
                                     }
                                     IconButton(modifier = Modifier.size(32.dp), onClick = {
+                                        if (AppPrefs.isDateLocked(context, firmId, c.date)) {
+                                            Toast.makeText(context, "Locked cheque (<= ${AppPrefs.getFirmLockDate(context, firmId)}) delete nahi ho sakta.", Toast.LENGTH_LONG).show()
+                                            return@IconButton
+                                        }
                                         scope.launch(Dispatchers.IO) { AccountingEngine.deleteChequeWithRollback(db, c) }
                                         Toast.makeText(context, "Cheque deleted & reversed", Toast.LENGTH_SHORT).show()
                                     }) { Icon(Icons.Default.Delete, null, tint = SaleRed, modifier = Modifier.size(18.dp)) }
@@ -369,18 +385,22 @@ fun DeskCrudManagerSheet(
             },
             confirmButton = {
                 Button(onClick = {
+                    if (section != "godowns" && AppPrefs.isDateLocked(context, firmId, today)) {
+                        Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
                     val pName = if (section == "cheques") (f1.trim().ifBlank { selParty?.name ?: "" }) else f1.trim()
                     if (pName.isNotBlank()) {
                         scope.launch(Dispatchers.IO) {
                             when (section) {
                                 "cheques" -> dao.insertCheque(
-                                    ChequeEntity(System.currentTimeMillis(), firmId, pName, bankName = selBank?.name ?: "", chequeNo = f2.trim(), amount = f3.toDoubleOrNull() ?: 0.0, date = today, type = chequeType, status = "Pending")
+                                    ChequeEntity(AccountingEngine.nextId(), firmId, pName, bankName = selBank?.name ?: "", chequeNo = f2.trim(), amount = f3.toDoubleOrNull() ?: 0.0, date = today, type = chequeType, status = "Pending")
                                 )
                                 "loans" -> {
                                     val amt = f3.toDoubleOrNull() ?: 0.0
                                     AccountingEngine.createLoanWithOptionalReceipt(
                                         db = db,
-                                        loan = LoanEntity(System.currentTimeMillis(), firmId, pName, lender = f2.trim(), principal = amt, balance = amt, rate = f4.toDoubleOrNull() ?: 0.0, date = today),
+                                        loan = LoanEntity(AccountingEngine.nextId(), firmId, pName, lender = f2.trim(), principal = amt, balance = amt, rate = f4.toDoubleOrNull() ?: 0.0, date = today),
                                         creditToMoney = linkMoneyEntry,
                                         payMode = payMode,
                                         bankName = selBank?.name ?: ""
@@ -390,13 +410,13 @@ fun DeskCrudManagerSheet(
                                     val v = f3.toDoubleOrNull() ?: 0.0
                                     AccountingEngine.saveAssetWithOptionalPurchase(
                                         db = db,
-                                        asset = AssetEntity(System.currentTimeMillis(), firmId, pName, category = f2.ifBlank { "Equipment" }, value = v, date = today),
+                                        asset = AssetEntity(AccountingEngine.nextId(), firmId, pName, category = f2.ifBlank { "Equipment" }, value = v, date = today),
                                         recordPurchasePayment = linkMoneyEntry,
                                         payMode = payMode,
                                         bankName = selBank?.name ?: ""
                                     )
                                 }
-                                else -> dao.insertGodown(GodownEntity(System.currentTimeMillis(), firmId, pName, location = f2.trim()))
+                                else -> dao.insertGodown(GodownEntity(AccountingEngine.nextId(), firmId, pName, location = f2.trim()))
                             }
                         }
                         showAddDialog = false
@@ -436,6 +456,10 @@ fun DeskCrudManagerSheet(
             },
             confirmButton = {
                 Button(colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen), onClick = {
+                    if (AppPrefs.isDateLocked(context, firmId, clearDate.ifBlank { today })) {
+                        Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
                     val matchedPartyId = parties.find { it.name.trim().equals(c.partyName.trim(), true) }?.id ?: 0L
                     scope.launch(Dispatchers.IO) {
                         AccountingEngine.settleChequeCleared(db, c, matchedPartyId, chosenBank?.name ?: c.bankName, clearDate)
@@ -486,6 +510,10 @@ fun DeskCrudManagerSheet(
             },
             confirmButton = {
                 Button(colors = ButtonDefaults.buttonColors(containerColor = BrandBlue), onClick = {
+                    if (AppPrefs.isDateLocked(context, firmId, emiDate.ifBlank { today })) {
+                        Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
                     if (prin + intr > 0.0) {
                         scope.launch(Dispatchers.IO) {
                             AccountingEngine.payLoanEmiSplit(db, l, prin, intr, emiMode, emiBank?.name ?: "", emiDate, emiNote)
@@ -515,6 +543,11 @@ fun DeskCrudManagerSheet(
             },
             confirmButton = {
                 Button(colors = ButtonDefaults.buttonColors(containerColor = SaleRed), onClick = {
+                    if (rollbackLinks && AppPrefs.isDateLocked(context, firmId, l.date)) {
+                        Toast.makeText(context, "Locked loan entry (<= ${AppPrefs.getFirmLockDate(context, firmId)}) rollback nahi ho sakti.", Toast.LENGTH_LONG).show()
+                        deletingLoan = null
+                        return@Button
+                    }
                     scope.launch(Dispatchers.IO) { AccountingEngine.deleteLoanWithOptionalRollback(db, l, rollbackLinks) }
                     deletingLoan = null
                 }) { Text("Delete") }
@@ -551,6 +584,10 @@ fun DeskCrudManagerSheet(
             },
             confirmButton = {
                 Button(colors = ButtonDefaults.buttonColors(containerColor = WarningOrange), onClick = {
+                    if (AppPrefs.isDateLocked(context, firmId, today)) {
+                        Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
                     if (sAmt >= 0.0) {
                         scope.launch(Dispatchers.IO) { AccountingEngine.sellAsset(db, a, sAmt, sMode, sBank?.name ?: "", today) }
                         Toast.makeText(context, "Asset Sold & Gain/Loss posted!", Toast.LENGTH_SHORT).show()
@@ -578,6 +615,11 @@ fun DeskCrudManagerSheet(
             },
             confirmButton = {
                 Button(colors = ButtonDefaults.buttonColors(containerColor = SaleRed), onClick = {
+                    if (rollbackPurch && AppPrefs.isDateLocked(context, firmId, a.date)) {
+                        Toast.makeText(context, "Locked asset entry (<= ${AppPrefs.getFirmLockDate(context, firmId)}) rollback nahi ho sakti.", Toast.LENGTH_LONG).show()
+                        deletingAsset = null
+                        return@Button
+                    }
                     scope.launch(Dispatchers.IO) { AccountingEngine.deleteAssetWithOptionalRollback(db, a, rollbackPurch) }
                     deletingAsset = null
                 }) { Text("Delete") }
@@ -647,6 +689,10 @@ fun DeskCrudManagerSheet(
             },
             confirmButton = {
                 Button(onClick = {
+                    if (AppPrefs.isDateLocked(context, firmId, today)) {
+                        Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
                     val q = qtyText.toDoubleOrNull() ?: 0.0
                     if (q > 0 && fromG.id != toG.id) {
                         scope.launch(Dispatchers.IO) {

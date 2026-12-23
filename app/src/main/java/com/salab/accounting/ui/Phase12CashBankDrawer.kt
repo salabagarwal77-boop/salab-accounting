@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,41 +116,6 @@ private fun moneyRowTitle(t: TxnEntity): String = when {
     t.type == "Bank Adjust" -> t.partyName.ifBlank { "Bank Adjust" }
     t.partyName.isNotBlank() -> "${t.type} - ${t.partyName}"
     else -> t.type
-}
-
-suspend fun rollbackAndDeleteTxn(txn: TxnEntity, dao: AppDao) {
-    // Legacy non-atomic fallback; UI callers use AccountingEngine.deleteTransaction(db, txn)
-    val party = if (txn.partyId != 0L) dao.getPartyById(txn.partyId) else null
-    if (txn.type == "Transfer") {
-        val link = AccountingEngine.parsePartyXferLink(txn.note)
-        if (link != null) {
-            dao.getPartyById(link.fromPartyId)?.let { dao.insertParty(it.copy(bal = it.bal + txn.total)) }
-            dao.getPartyById(link.toPartyId)?.let { dao.insertParty(it.copy(bal = it.bal - txn.total)) }
-        }
-    } else if (party != null) {
-        dao.insertParty(party.copy(bal = party.bal - AccountingEngine.partyBalanceDelta(txn)))
-    }
-    if (txn.type in listOf("Sale", "Delivery Challan", "Purchase", "Sale Return", "Purchase Return")) {
-        val revDir = when (txn.type) {
-            "Sale", "Delivery Challan", "Purchase Return" -> 1.0
-            "Purchase", "Sale Return" -> -1.0
-            else -> 0.0
-        }
-        AccountingEngine.safeParseBillLines(txn.itemsJson).forEach { l ->
-            if (l.itemId == 0L) return@forEach
-            val item = dao.getItemById(l.itemId) ?: return@forEach
-            val q = if (l.baseQty > 0.0) l.baseQty else l.qty
-            if (l.variantName.isNotBlank()) {
-                val vars = parseVariants(item.variantsJson).map { v ->
-                    if (v.name.equals(l.variantName, ignoreCase = true)) v.copy(stock = v.stock + (revDir * q)) else v
-                }
-                dao.insertItem(item.copy(stock = vars.sumOf { it.stock }, variantsJson = variantsToJson(vars)))
-            } else {
-                dao.insertItem(item.copy(stock = item.stock + (revDir * q)))
-            }
-        }
-    }
-    dao.deleteTxn(txn)
 }
 
 // ---------- EXPANDABLE SIDE DRAWER ----------
@@ -374,6 +341,8 @@ fun SalabSideDrawerContent(
             AnimatedVisibility(visible = expUtilities) {
                 Column(modifier = Modifier.fillMaxWidth().background(BgLight)) {
                     DrawerSubRow(Icons.Default.Verified, "Verify My Data", onRowClick = { onClose(); onAction("verify_data") })
+                    DrawerSubRow(Icons.Default.EditNote, "Opening Adj Voucher", onRowClick = { onClose(); onAction("opening_adj") })
+                    DrawerSubRow(Icons.Default.LockClock, "Date / FY Lock", onRowClick = { onClose(); onAction("date_lock") })
                     DrawerSubRow(Icons.Default.DeleteSweep, "Recycle Bin / Restore", onRowClick = { onClose(); onAction("recycle_bin") })
                     DrawerSubRow(Icons.Default.Calculate, "Open Calculator", onRowClick = { onClose(); onAction("calculator") })
                     DrawerSubRow(Icons.Default.Percent, "Bulk Update Tax Slab", onRowClick = { onClose(); onAction("bulk_tax") })
@@ -387,7 +356,7 @@ fun SalabSideDrawerContent(
 
             Spacer(Modifier.height(14.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Version : 1.0.0-phase28", fontSize = 12.sp, color = TextMuted)
+                Text("Version : 1.0.0-phase35", fontSize = 12.sp, color = TextMuted)
                 Text("Offline SQLite • Multi-Firm Edition", fontSize = 11.sp, color = TextMuted.copy(alpha = 0.75f))
             }
         }
@@ -955,6 +924,9 @@ fun CashInHandSheet(
     var deletingTxn by remember { mutableStateOf<TxnEntity?>(null) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var recFilter by remember { mutableStateOf("all") } // all, cleared, pending
+    var recRefreshTick by remember { mutableStateOf(0) }
+    val reconciledIds = remember(firm.id, recRefreshTick) { AppPrefs.getReconciledTxnIds(context, firm.id) }
 
     val cashEntries = remember(txns) {
         txns.mapNotNull { t ->
@@ -963,10 +935,19 @@ fun CashInHandSheet(
         }
     }
     val cashBalance = cashEntries.sumOf { it.second }
-    val shown = remember(cashEntries, searchQuery) {
-        if (searchQuery.isBlank()) cashEntries
-        else cashEntries.filter { (t, _) ->
-            moneyRowTitle(t).contains(searchQuery, true) || t.date.contains(searchQuery, true) || t.note.contains(searchQuery, true)
+    val clearedCashBalance = remember(cashEntries, reconciledIds) { cashEntries.filter { it.first.id in reconciledIds }.sumOf { it.second } }
+    val clearedCashCount = remember(cashEntries, reconciledIds) { cashEntries.count { it.first.id in reconciledIds } }
+    val pendingCashCount = cashEntries.size - clearedCashCount
+    val shown = remember(cashEntries, searchQuery, recFilter, reconciledIds) {
+        cashEntries.filter { (t, _) ->
+            val matchRec = when (recFilter) {
+                "cleared" -> t.id in reconciledIds
+                "pending" -> t.id !in reconciledIds
+                else -> true
+            }
+            val matchSearch = searchQuery.isBlank() ||
+                moneyRowTitle(t).contains(searchQuery, true) || t.date.contains(searchQuery, true) || t.note.contains(searchQuery, true)
+            matchRec && matchSearch
         }
     }
 
@@ -1066,11 +1047,29 @@ fun CashInHandSheet(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Text(
+                                "Cleared: ₹ %.2f  •  Pending: ₹ %.2f".format(Locale.US, clearedCashBalance, cashBalance - clearedCashBalance),
+                                fontSize = 11.sp,
+                                color = Color(0xFF475569),
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                         IconButton(onClick = { NativeExportUtils.generateCashStatementPdf(context, firm, cashEntries, cashBalance) }) {
                             Icon(Icons.Default.PictureAsPdf, contentDescription = "Cash Statement PDF", tint = TextDark, modifier = Modifier.size(24.dp))
                         }
                     }
+                }
+            }
+
+            // Reconciliation Filter Chips
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(selected = recFilter == "all", onClick = { recFilter = "all" }, label = { Text("All (${cashEntries.size})", fontSize = 11.sp) })
+                    FilterChip(selected = recFilter == "cleared", onClick = { recFilter = "cleared" }, label = { Text("Cleared ($clearedCashCount)", fontSize = 11.sp) })
+                    FilterChip(selected = recFilter == "pending", onClick = { recFilter = "pending" }, label = { Text("Pending ($pendingCashCount)", fontSize = 11.sp) })
                 }
             }
 
@@ -1080,7 +1079,7 @@ fun CashInHandSheet(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Transaction Details", fontSize = 13.sp, color = TextMuted, fontWeight = FontWeight.Medium)
+                    Text("Transaction Details (Tap icon to Clear)", fontSize = 12.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
                     Text("Amount", fontSize = 13.sp, color = TextMuted, fontWeight = FontWeight.Medium)
                 }
             }
@@ -1107,12 +1106,28 @@ fun CashInHandSheet(
                             }
                         }
                     ) {
+                        val isRec = t.id in reconciledIds
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 11.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            IconButton(
+                                onClick = {
+                                    val nowClr = AppPrefs.toggleTxnReconciled(context, firm.id, t.id)
+                                    recRefreshTick++
+                                    Toast.makeText(context, if (nowClr) "Marked Cleared" else "Marked Pending", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    if (isRec) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                    contentDescription = "Toggle Cleared",
+                                    tint = if (isRec) SuccessGreen else TextMuted,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f).padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
                                     moneyRowTitle(t),
                                     fontSize = 14.sp,
@@ -1122,9 +1137,9 @@ fun CashInHandSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    formatTxnDateLong(t.date),
-                                    fontSize = 12.sp,
-                                    color = TextMuted
+                                    "${formatTxnDateLong(t.date)}  •  ${if (isRec) "Cleared" else "Pending"}",
+                                    fontSize = 11.5.sp,
+                                    color = if (isRec) SuccessGreen else TextMuted
                                 )
                             }
                             Text(
@@ -1150,6 +1165,10 @@ fun CashInHandSheet(
             onDismiss = { showCashAdjust = false; editingCashAdjust = null },
             onDelete = editingCashAdjust?.let { target -> { showCashAdjust = false; editingCashAdjust = null; deletingTxn = target } },
             onSave = { updatedTxn ->
+                if (AppPrefs.isDateLocked(context, firm.id, updatedTxn.date) || (editingCashAdjust != null && AppPrefs.isDateLocked(context, firm.id, editingCashAdjust!!.date))) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                    return@CashAdjustDialog
+                }
                 scope.launch(Dispatchers.IO) {
                     if (editingCashAdjust == null) AccountingEngine.saveNewTransaction(db, updatedTxn)
                     else AccountingEngine.replaceTransaction(db, editingCashAdjust!!, updatedTxn)
@@ -1170,6 +1189,10 @@ fun CashInHandSheet(
             onDismiss = { showTransfer = false; editingTransfer = null },
             onDelete = editingTransfer?.let { target -> { showTransfer = false; editingTransfer = null; deletingTxn = target } },
             onSave = { updatedTxn ->
+                if (AppPrefs.isDateLocked(context, firm.id, updatedTxn.date) || (editingTransfer != null && AppPrefs.isDateLocked(context, firm.id, editingTransfer!!.date))) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                    return@BankTransferDialog
+                }
                 scope.launch(Dispatchers.IO) {
                     if (editingTransfer == null) AccountingEngine.saveNewTransaction(db, updatedTxn)
                     else AccountingEngine.replaceTransaction(db, editingTransfer!!, updatedTxn)
@@ -1195,6 +1218,12 @@ fun CashInHandSheet(
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
                     onClick = {
+                        if (AppPrefs.isDateLocked(context, firm.id, target.date)) {
+                            Toast.makeText(context, "Locked entry (<= ${AppPrefs.getFirmLockDate(context, firm.id)}) delete nahi ho sakti.", Toast.LENGTH_LONG).show()
+                            deletingTxn = null
+                            return@Button
+                        }
+                        AppPrefs.removeReconciledTxnId(context, firm.id, target.id)
                         scope.launch(Dispatchers.IO) { AccountingEngine.deleteTransaction(db, target) }
                         Toast.makeText(context, "Entry Deleted & Adjusted", Toast.LENGTH_SHORT).show()
                         deletingTxn = null
@@ -1475,6 +1504,10 @@ fun BankAccountsSheet(
             existing = null,
             onDismiss = { adjustingBank = null },
             onSave = { txn ->
+                if (AppPrefs.isDateLocked(context, firm.id, txn.date)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}).", Toast.LENGTH_LONG).show()
+                    return@BankAdjustDialog
+                }
                 scope.launch(Dispatchers.IO) { AccountingEngine.saveNewTransaction(db, txn) }
                 Toast.makeText(context, "Bank Balance Adjusted!", Toast.LENGTH_SHORT).show()
                 adjustingBank = null
@@ -1491,6 +1524,10 @@ fun BankAccountsSheet(
             initialBank = actionTargetBank ?: banks.firstOrNull(),
             onDismiss = { transferMode = null },
             onSave = { txn ->
+                if (AppPrefs.isDateLocked(context, firm.id, txn.date)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}).", Toast.LENGTH_LONG).show()
+                    return@BankTransferDialog
+                }
                 scope.launch(Dispatchers.IO) { AccountingEngine.saveNewTransaction(db, txn) }
                 Toast.makeText(context, "Transfer Saved!", Toast.LENGTH_SHORT).show()
                 transferMode = null
@@ -1520,7 +1557,7 @@ fun BankAccountsSheet(
                                 txns.filter {
                                     (it.type == "Bank Adjust" && it.bankName.equals(target.name, ignoreCase = true)) ||
                                         (it.type == "Bank Transfer" && it.partyName.split(" → ").any { p -> p.equals(target.name, ignoreCase = true) })
-                                }.forEach { AccountingEngine.deleteTransaction(db, it) }
+                                }.forEach { AppPrefs.removeReconciledTxnId(context, firm.id, it.id); AccountingEngine.deleteTransaction(db, it) }
                             }
                             dao.deleteBank(target)
                         }
@@ -1639,6 +1676,10 @@ private fun BankDetailLedgerSheet(
     var editingTransfer by remember { mutableStateOf<TxnEntity?>(null) }
     var deletingTxn by remember { mutableStateOf<TxnEntity?>(null) }
 
+    var recFilter by remember { mutableStateOf("all") }
+    var recRefreshTick by remember { mutableStateOf(0) }
+    val reconciledIds = remember(firm.id, recRefreshTick) { AppPrefs.getReconciledTxnIds(context, firm.id) }
+
     val entries = remember(txns, bank.name) {
         txns.mapNotNull { t ->
             val imp = calcBankImpact(t, bank.name)
@@ -1646,6 +1687,18 @@ private fun BankDetailLedgerSheet(
         }
     }
     val liveBal = calcBankLiveBalance(bank, txns)
+    val clearedBal = remember(bank.opening, entries, reconciledIds) {
+        bank.opening + entries.filter { it.first.id in reconciledIds }.sumOf { it.second }
+    }
+    val clearedCount = remember(entries, reconciledIds) { entries.count { it.first.id in reconciledIds } }
+    val pendingCount = entries.size - clearedCount
+    val shownEntries = remember(entries, recFilter, reconciledIds) {
+        when (recFilter) {
+            "cleared" -> entries.filter { it.first.id in reconciledIds }
+            "pending" -> entries.filter { it.first.id !in reconciledIds }
+            else -> entries
+        }
+    }
 
     Scaffold(
         containerColor = SoftBankBlue,
@@ -1722,6 +1775,12 @@ private fun BankDetailLedgerSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Text(
+                            "Cleared Bal: ₹ %.2f  •  Unreconciled Diff: ₹ %.2f".format(Locale.US, clearedBal, liveBal - clearedBal),
+                            fontSize = 11.sp,
+                            color = Color(0xFF334155),
+                            fontWeight = FontWeight.SemiBold
+                        )
                         if (bank.ac.isNotBlank() || bank.ifsc.isNotBlank()) {
                             Text(
                                 "A/C: ${bank.ac.ifBlank { "-" }}  |  IFSC: ${bank.ifsc.ifBlank { "-" }}",
@@ -1733,18 +1792,30 @@ private fun BankDetailLedgerSheet(
                 }
             }
 
+            // Reconciliation Filter Chips
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(selected = recFilter == "all", onClick = { recFilter = "all" }, label = { Text("All (${entries.size})", fontSize = 11.sp) })
+                    FilterChip(selected = recFilter == "cleared", onClick = { recFilter = "cleared" }, label = { Text("Cleared ($clearedCount)", fontSize = 11.sp) })
+                    FilterChip(selected = recFilter == "pending", onClick = { recFilter = "pending" }, label = { Text("Pending ($pendingCount)", fontSize = 11.sp) })
+                }
+            }
+
             // White Transactions Header & Rows
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Transactions", fontSize = 13.sp, color = TextMuted, fontWeight = FontWeight.Medium)
+                    Text("Transactions (Tap icon to Clear)", fontSize = 12.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
                     Text("Amount", fontSize = 13.sp, color = TextMuted, fontWeight = FontWeight.Medium)
                 }
             }
 
-            if (entries.isEmpty()) {
+            if (shownEntries.isEmpty()) {
                 item {
                     Surface(
                         color = Color.White,
@@ -1757,7 +1828,7 @@ private fun BankDetailLedgerSheet(
                     }
                 }
             } else {
-                items(entries, key = { it.first.id }) { (t, imp) ->
+                items(shownEntries, key = { it.first.id }) { (t, imp) ->
                     Surface(
                         color = Color.White,
                         shape = RoundedCornerShape(10.dp),
@@ -1773,12 +1844,28 @@ private fun BankDetailLedgerSheet(
                                 }
                             }
                     ) {
+                        val isRec = t.id in reconciledIds
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 11.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            IconButton(
+                                onClick = {
+                                    val nowClr = AppPrefs.toggleTxnReconciled(context, firm.id, t.id)
+                                    recRefreshTick++
+                                    Toast.makeText(context, if (nowClr) "Marked Cleared" else "Marked Pending", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    if (isRec) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                    contentDescription = "Toggle Cleared",
+                                    tint = if (isRec) SuccessGreen else TextMuted,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f).padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
                                     moneyRowTitle(t),
                                     fontSize = 14.sp,
@@ -1788,9 +1875,9 @@ private fun BankDetailLedgerSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    formatDisplayDateSlash(t.date),
-                                    fontSize = 12.sp,
-                                    color = TextMuted
+                                    "${formatDisplayDateSlash(t.date)}  •  ${if (isRec) "Cleared" else "Pending"}",
+                                    fontSize = 11.5.sp,
+                                    color = if (isRec) SuccessGreen else TextMuted
                                 )
                             }
                             Text(
@@ -1818,6 +1905,10 @@ private fun BankDetailLedgerSheet(
             onDismiss = { editingAdjust = null },
             onDelete = { editingAdjust = null; deletingTxn = target },
             onSave = { upd ->
+                if (AppPrefs.isDateLocked(context, firm.id, target.date) || AppPrefs.isDateLocked(context, firm.id, upd.date)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                    return@BankAdjustDialog
+                }
                 scope.launch(Dispatchers.IO) { AccountingEngine.replaceTransaction(db, target, upd) }
                 Toast.makeText(context, "Bank Entry Updated!", Toast.LENGTH_SHORT).show()
                 editingAdjust = null
@@ -1833,6 +1924,10 @@ private fun BankDetailLedgerSheet(
             onDismiss = { editingTransfer = null },
             onDelete = { editingTransfer = null; deletingTxn = target },
             onSave = { upd ->
+                if (AppPrefs.isDateLocked(context, firm.id, target.date) || AppPrefs.isDateLocked(context, firm.id, upd.date)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                    return@BankTransferDialog
+                }
                 scope.launch(Dispatchers.IO) { AccountingEngine.replaceTransaction(db, target, upd) }
                 Toast.makeText(context, "Transfer Updated!", Toast.LENGTH_SHORT).show()
                 editingTransfer = null
@@ -1852,6 +1947,12 @@ private fun BankDetailLedgerSheet(
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
                     onClick = {
+                        if (AppPrefs.isDateLocked(context, firm.id, target.date)) {
+                            Toast.makeText(context, "Locked entry (<= ${AppPrefs.getFirmLockDate(context, firm.id)}) delete nahi ho sakti.", Toast.LENGTH_LONG).show()
+                            deletingTxn = null
+                            return@Button
+                        }
+                        AppPrefs.removeReconciledTxnId(context, firm.id, target.id)
                         scope.launch(Dispatchers.IO) { AccountingEngine.deleteTransaction(db, target) }
                         Toast.makeText(context, "Bank Entry Deleted & Adjusted", Toast.LENGTH_SHORT).show()
                         deletingTxn = null
@@ -1904,7 +2005,7 @@ fun AddEditBankDialog(
                     if (bName.isNotBlank()) {
                         onSave(
                             BankEntity(
-                                id = existing?.id ?: System.currentTimeMillis(),
+                                id = existing?.id ?: AccountingEngine.nextId(),
                                 firmId = firmId,
                                 name = bName.trim(),
                                 ac = ac.trim(),
@@ -1990,7 +2091,7 @@ fun CashAdjustDialog(
                     if (amt > 0.0) {
                         onSave(
                             TxnEntity(
-                                id = existing?.id ?: System.currentTimeMillis(),
+                                id = existing?.id ?: AccountingEngine.nextId(),
                                 firmId = firmId,
                                 type = "Cash Adjust",
                                 date = date.trim().ifBlank { today },
@@ -2105,7 +2206,7 @@ fun BankAdjustDialog(
                     if (amt > 0.0) {
                         onSave(
                             TxnEntity(
-                                id = existing?.id ?: System.currentTimeMillis(),
+                                id = existing?.id ?: AccountingEngine.nextId(),
                                 firmId = firmId,
                                 type = "Bank Adjust",
                                 date = date.trim().ifBlank { today },
@@ -2262,7 +2363,7 @@ fun BankTransferDialog(
                         val primaryBank = if (mode == "cash_to_bank") toBank.name else fromBank.name
                         onSave(
                             TxnEntity(
-                                id = existing?.id ?: System.currentTimeMillis(),
+                                id = existing?.id ?: AccountingEngine.nextId(),
                                 firmId = firmId,
                                 type = "Bank Transfer",
                                 date = date.trim().ifBlank { today },
@@ -2741,7 +2842,7 @@ fun SettingsHubScreen(
                     "taxes_gst" -> {
                         if (matches("Tax List GST Slab")) {
                             val slabsLabel = taxGst.taxSlabs.joinToString(", ") {
-                                if (it % 1.0 == 0.0) "${it.toInt()}%" else "$it%"
+                                AccountingEngine.formatGstPct(it)
                             }
                             SettingsNavRow("Tax List", slabsLabel) { showTaxListDialog = true }
                         }
@@ -2935,6 +3036,7 @@ fun SettingsHubScreen(
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         "Boxed" to "Bordered GST Tax Invoice",
+                        "Traditional" to "Shree Ganeshay Namah Royal Maroon & Gold Invoice",
                         "Tally" to "Tally Grid Tax Invoice",
                         "Classic" to "Classic Blue Modern Invoice",
                         "Compact" to "Compact Teal Invoice"
@@ -2952,6 +3054,30 @@ fun SettingsHubScreen(
                                     Text(desc, fontSize = 11.sp, color = TextMuted)
                                 }
                             }
+                        }
+                    }
+                    if (prn.template == "Traditional") {
+                        var tradHdrDraft by remember(prn.traditionalHeaderText) { mutableStateOf(prn.traditionalHeaderText) }
+                        OutlinedTextField(
+                            value = tradHdrDraft,
+                            onValueChange = {
+                                tradHdrDraft = it
+                                updPrn(prn.copy(traditionalHeaderText = it))
+                            },
+                            label = { Text("Top Invocation Header") },
+                            placeholder = { Text("|| श्री गणेशाय नमः ||") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable { updPrn(prn.copy(showTraditionalSymbols = !prn.showTraditionalSymbols)) }
+                        ) {
+                            Checkbox(
+                                checked = prn.showTraditionalSymbols,
+                                onCheckedChange = { updPrn(prn.copy(showTraditionalSymbols = it)) }
+                            )
+                            Text("Show Om & Swastika Emblems", fontSize = 12.sp, color = TextDark)
                         }
                     }
                     Text("Accent Color", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextMuted)
@@ -3072,7 +3198,7 @@ fun SettingsHubScreen(
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Custom GST % add ya remove karein:", fontSize = 12.sp, color = TextMuted)
                     taxGst.taxSlabs.forEach { slab ->
-                        val sLbl = if (slab % 1.0 == 0.0) "GST@${slab.toInt()}%" else "GST@$slab%"
+                        val sLbl = "GST@${AccountingEngine.formatGstPct(slab)}"
                         Surface(color = BgLight, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -3093,17 +3219,33 @@ fun SettingsHubScreen(
                             value = newSlabText,
                             onValueChange = { newSlabText = it },
                             label = { Text("Add Rate %") },
-                            placeholder = { Text("e.g. 3 or 14") },
+                            placeholder = { Text("e.g. 1.5, 3, 7.5, 40") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.weight(1f)
                         )
                         Button(onClick = {
-                            val v = newSlabText.toDoubleOrNull()
-                            if (v != null && v in 0.0..100.0) {
-                                updTax(taxGst.copy(taxSlabs = (taxGst.taxSlabs + v).distinct().sorted()))
-                                newSlabText = ""
+                            val raw = newSlabText.trim().toDoubleOrNull()
+                            val v = raw?.let { AccountingEngine.round2(it) }
+                            when {
+                                v == null || v !in 0.0..100.0 -> Toast.makeText(context, "0 se 100 ke beech valid GST % dalein", Toast.LENGTH_SHORT).show()
+                                taxGst.taxSlabs.any { kotlin.math.abs(it - v) < 0.005 } -> Toast.makeText(context, "${AccountingEngine.formatGstPct(v)} pehle se list me hai", Toast.LENGTH_SHORT).show()
+                                else -> {
+                                    updTax(taxGst.copy(taxSlabs = (taxGst.taxSlabs + v).distinct().sorted()))
+                                    newSlabText = ""
+                                    Toast.makeText(context, "GST@${AccountingEngine.formatGstPct(v)} added!", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         }) { Text("+ Add") }
+                    }
+                    TextButton(
+                        onClick = {
+                            updTax(taxGst.copy(taxSlabs = listOf(0.0, 5.0, 12.0, 18.0, 28.0)))
+                            Toast.makeText(context, "Default slabs restored", Toast.LENGTH_SHORT).show()
+                        },
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("Reset Default Slabs (0, 5, 12, 18, 28%)", fontSize = 11.5.sp, color = TextMuted)
                     }
                     OutlinedButton(onClick = { showTaxListDialog = false; onBulkTaxUpdate() }, modifier = Modifier.fillMaxWidth()) {
                         Text("Bulk Update Items GST %", fontWeight = FontWeight.Bold, color = BrandBlue)
@@ -3728,6 +3870,7 @@ fun VerifyDataDialog(
                 ReportRow("Deleted-Bank Refs", "${audit.orphanedBankCount}", if (audit.orphanedBankCount > 0) WarningOrange else SuccessGreen)
                 ReportRow("Payment Row Drift", "${audit.badPaymentRowCount}", if (audit.badPaymentRowCount > 0) WarningOrange else SuccessGreen)
                 ReportRow("Duplicate Invoice Nos", "${audit.duplicateInvNoCount}", if (audit.duplicateInvNoCount > 0) WarningOrange else SuccessGreen)
+                ReportRow("GST / Round-Off Drift", "${audit.gstRoundOffMismatchCount}", if (audit.gstRoundOffMismatchCount > 0) WarningOrange else SuccessGreen)
 
                 if ((audit.unassignedBankCount > 0 || audit.orphanedBankCount > 0) && banks.isNotEmpty()) {
                     Spacer(Modifier.height(4.dp))
@@ -3768,6 +3911,8 @@ fun BulkTaxUpdateDialog(
     val bCtx = LocalContext.current
     val slabs = remember { AppPrefs.getTaxGstSettings(bCtx).taxSlabs }
     var selectedGst by remember { mutableStateOf(slabs.firstOrNull { it == 5.0 } ?: slabs.firstOrNull() ?: 5.0) }
+    var customGstText by remember { mutableStateOf("") }
+    var saveCustomToList by remember { mutableStateOf(true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -3777,7 +3922,26 @@ fun BulkTaxUpdateDialog(
                 Text("Sabhi ${items.size} items ka GST % ek saath update karein:", fontSize = 12.sp, color = TextMuted)
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     slabs.forEach { s ->
-                        FilterChip(selected = selectedGst == s, onClick = { selectedGst = s }, label = { Text("${s.toInt()}%") })
+                        FilterChip(
+                            selected = customGstText.isBlank() && selectedGst == s,
+                            onClick = { selectedGst = s; customGstText = "" },
+                            label = { Text(AccountingEngine.formatGstPct(s)) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = customGstText,
+                    onValueChange = { customGstText = it },
+                    label = { Text("Ya Manual Custom GST %") },
+                    placeholder = { Text("e.g. 1.5, 3, 7.5, 40") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (customGstText.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { saveCustomToList = !saveCustomToList }) {
+                        Checkbox(checked = saveCustomToList, onCheckedChange = { saveCustomToList = it })
+                        Text("Tax List me bhi save karein", fontSize = 11.5.sp, color = TextDark)
                     }
                 }
             }
@@ -3785,7 +3949,18 @@ fun BulkTaxUpdateDialog(
         confirmButton = {
             Button(
                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                onClick = { onApply(selectedGst) }
+                onClick = {
+                    val finalGst = if (customGstText.isNotBlank()) {
+                        val parsed = customGstText.trim().toDoubleOrNull()?.let { AccountingEngine.round2(it) }
+                        if (parsed == null || parsed !in 0.0..100.0) {
+                            Toast.makeText(bCtx, "0 se 100 ke beech valid GST % dalein", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        if (saveCustomToList) AppPrefs.addTaxSlab(bCtx, parsed)
+                        parsed
+                    } else selectedGst
+                    onApply(finalGst)
+                }
             ) { Text("Update All (${items.size})") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
@@ -3838,7 +4013,8 @@ fun CloseFinancialYearDialog(
         newFyStartDate: String,
         keepArchiveCopy: Boolean,
         clearProductions: Boolean,
-        clearSettledCheques: Boolean
+        clearSettledCheques: Boolean,
+        autoLockClosedFy: Boolean
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -3856,6 +4032,7 @@ fun CloseFinancialYearDialog(
     var keepArchiveCopy by remember { mutableStateOf(false) }
     var clearProductions by remember { mutableStateOf(true) }
     var clearSettledCheques by remember { mutableStateOf(true) }
+    var autoLockClosedFy by remember { mutableStateOf(true) }
     var showConfirmStep by remember { mutableStateOf(false) }
 
     val startYrParsed = parseFyStartYear(closingFy)
@@ -3933,6 +4110,10 @@ fun CloseFinancialYearDialog(
                     Checkbox(checked = clearSettledCheques, onCheckedChange = { clearSettledCheques = it })
                     Text("Cleared/Bounced cheques hatayein (Pending safe)", fontSize = 11.5.sp, color = TextDark)
                 }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { autoLockClosedFy = !autoLockClosedFy }) {
+                    Checkbox(checked = autoLockClosedFy, onCheckedChange = { autoLockClosedFy = it })
+                    Text("Closed FY end date ko lock rakhein (backdated guard)", fontSize = 11.5.sp, color = TextDark)
+                }
             }
         },
         confirmButton = {
@@ -3971,7 +4152,8 @@ fun CloseFinancialYearDialog(
                             newFyStartDate,
                             keepArchiveCopy,
                             clearProductions,
-                            clearSettledCheques
+                            clearSettledCheques,
+                            autoLockClosedFy
                         )
                     }
                 ) { Text("Yes, Close & Start New FY") }
@@ -3979,4 +4161,314 @@ fun CloseFinancialYearDialog(
             dismissButton = { TextButton(onClick = { showConfirmStep = false }) { Text("Back") } }
         )
     }
+}
+
+
+@Composable
+fun DateLockSettingsDialog(
+    firm: FirmEntity,
+    currentLockDate: String,
+    onSaveLockDate: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var lockText by remember(currentLockDate) { mutableStateOf(currentLockDate) }
+    var pendingSave by remember { mutableStateOf<String?>(null) }
+
+    val cal = remember { Calendar.getInstance() }
+    val curYr = cal.get(Calendar.YEAR)
+    val yesterdayIso = remember {
+        val c = Calendar.getInstance()
+        c.add(Calendar.DAY_OF_YEAR, -1)
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.time)
+    }
+    val mar31Curr = if (cal.get(Calendar.MONTH) >= Calendar.APRIL) "$curYr-03-31" else "${curYr - 1}-03-31"
+    val mar31Prev = if (cal.get(Calendar.MONTH) >= Calendar.APRIL) "${curYr - 1}-03-31" else "${curYr - 2}-03-31"
+
+    fun requestApply(targetDate: String) {
+        val clean = targetDate.trim()
+        if (clean.isNotBlank() && !Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(clean)) {
+            Toast.makeText(context, "Format YYYY-MM-DD rakhein (e.g. 2026-03-31)", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pin = AppPrefs.getPin(context)
+        if (pin.isNotBlank()) pendingSave = clean
+        else onSaveLockDate(clean)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Date / FY Lock Guard", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(firm.name.uppercase(), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                Text(
+                    if (currentLockDate.isBlank()) "Abhi koi date locked nahi hai."
+                    else "Locked Date: $currentLockDate (is din ya pehle ki entries edit/delete/add nahi hongi).",
+                    fontSize = 12.sp,
+                    color = if (currentLockDate.isBlank()) TextMuted else SaleRed,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(selected = lockText == mar31Curr, onClick = { lockText = mar31Curr }, label = { Text("31 Mar ${mar31Curr.take(4)}", fontSize = 11.sp) })
+                    FilterChip(selected = lockText == mar31Prev, onClick = { lockText = mar31Prev }, label = { Text("31 Mar ${mar31Prev.take(4)}", fontSize = 11.sp) })
+                    FilterChip(selected = lockText == yesterdayIso, onClick = { lockText = yesterdayIso }, label = { Text("Yesterday", fontSize = 11.sp) })
+                }
+                OutlinedTextField(
+                    value = lockText,
+                    onValueChange = { lockText = it },
+                    label = { Text("Lock Up To Date (YYYY-MM-DD)") },
+                    placeholder = { Text("e.g. 2026-03-31 (empty = unlock)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (currentLockDate.isNotBlank()) {
+                    TextButton(onClick = { requestApply("") }, contentPadding = PaddingValues(0.dp)) {
+                        Text("Clear / Unlock All Dates", color = SaleRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+                Text("Tip: GSTR-1 / FY close ke baad date lock lagane se purane records safe rehte hain.", fontSize = 10.5.sp, color = TextMuted)
+            }
+        },
+        confirmButton = {
+            Button(
+                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                onClick = { requestApply(lockText) }
+            ) { Text("Save Lock") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+
+    pendingSave?.let { cleanDate ->
+        PinVerifyDialog(
+            expectedPin = AppPrefs.getPin(context),
+            actionLabel = if (cleanDate.isBlank()) "Unlock Dates" else "Set Date Lock ($cleanDate)",
+            onVerified = {
+                pendingSave = null
+                onSaveLockDate(cleanDate)
+            },
+            onDismiss = { pendingSave = null }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OpeningAdjVoucherDialog(
+    firm: FirmEntity,
+    parties: List<PartyEntity>,
+    items: List<ItemEntity>,
+    onApplyPartyOpeningAdj: (party: PartyEntity, signedDelta: Double, date: String, reason: String) -> Unit,
+    onApplyItemOpeningAdj: (item: ItemEntity, variantName: String, signedDelta: Double, date: String, reason: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+    var tab by remember { mutableStateOf("party") } // party, item, log
+    var selectedParty by remember(parties) { mutableStateOf(parties.firstOrNull()) }
+    var partyExp by remember { mutableStateOf(false) }
+    var selectedItem by remember(items) { mutableStateOf(items.firstOrNull()) }
+    var itemExp by remember { mutableStateOf(false) }
+    var selectedVariant by remember(selectedItem?.id) { mutableStateOf("") }
+    var isIncrease by remember { mutableStateOf(true) }
+    var valueText by remember { mutableStateOf("") }
+    var dateText by remember { mutableStateOf(today) }
+    var reasonText by remember { mutableStateOf("") }
+    var logRefreshTick by remember { mutableStateOf(0) }
+
+    val itemVariants = remember(selectedItem?.id) {
+        selectedItem?.let { parseVariants(it.variantsJson) } ?: emptyList()
+    }
+    val auditEntries = remember(firm.id, logRefreshTick) { AppPrefs.getOpeningAuditLog(context, firm.id) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Opening Adj Audit Voucher", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(selected = tab == "party", onClick = { tab = "party" }, label = { Text("Party Adj", fontSize = 11.sp) })
+                    FilterChip(selected = tab == "item", onClick = { tab = "item" }, label = { Text("Item Stock", fontSize = 11.sp) })
+                    FilterChip(selected = tab == "log", onClick = { tab = "log"; logRefreshTick++ }, label = { Text("Audit Log (${auditEntries.size})", fontSize = 11.sp) })
+                }
+
+                when (tab) {
+                    "party" -> {
+                        if (parties.isEmpty()) {
+                            Text("Pehle kam se kam ek party add karein.", fontSize = 12.sp, color = TextMuted)
+                        } else {
+                            ExposedDropdownMenuBox(expanded = partyExp, onExpandedChange = { partyExp = !partyExp }) {
+                                OutlinedTextField(
+                                    value = selectedParty?.let { "${it.name} (₹ %.2f)".format(it.bal) } ?: "Select Party",
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    label = { Text("Party") },
+                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = partyExp) },
+                                    modifier = Modifier.menuAnchor().fillMaxWidth()
+                                )
+                                ExposedDropdownMenu(expanded = partyExp, onDismissRequest = { partyExp = false }) {
+                                    parties.forEach { p ->
+                                        DropdownMenuItem(
+                                            text = { Text("${p.name} (₹ %.2f)".format(p.bal)) },
+                                            onClick = { selectedParty = p; partyExp = false }
+                                        )
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(selected = isIncrease, onClick = { isIncrease = true }, label = { Text("+ Debit (To Get)", fontSize = 11.sp) })
+                                FilterChip(selected = !isIncrease, onClick = { isIncrease = false }, label = { Text("- Credit (To Give)", fontSize = 11.sp) })
+                            }
+                            OutlinedTextField(
+                                value = valueText,
+                                onValueChange = { valueText = it },
+                                label = { Text("Adjustment Amount (₹)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = dateText,
+                                onValueChange = { dateText = it },
+                                label = { Text("Voucher Date (YYYY-MM-DD)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = reasonText,
+                                onValueChange = { reasonText = it },
+                                label = { Text("Reason (Required for Audit Trail)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text("Yeh Opening Adj voucher Cash/Bank/P&L ko touch nahi karta, sirf Party Balance + Opening Diff update karta hai.", fontSize = 10.5.sp, color = TextMuted)
+                        }
+                    }
+                    "item" -> {
+                        if (items.isEmpty()) {
+                            Text("Pehle kam se kam ek item add karein.", fontSize = 12.sp, color = TextMuted)
+                        } else {
+                            ExposedDropdownMenuBox(expanded = itemExp, onExpandedChange = { itemExp = !itemExp }) {
+                                OutlinedTextField(
+                                    value = selectedItem?.let { "${it.name} (${it.stock} ${it.unit})" } ?: "Select Item",
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    label = { Text("Item") },
+                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = itemExp) },
+                                    modifier = Modifier.menuAnchor().fillMaxWidth()
+                                )
+                                ExposedDropdownMenu(expanded = itemExp, onDismissRequest = { itemExp = false }) {
+                                    items.forEach { itm ->
+                                        DropdownMenuItem(
+                                            text = { Text("${itm.name} (${itm.stock} ${itm.unit})") },
+                                            onClick = { selectedItem = itm; selectedVariant = ""; itemExp = false }
+                                        )
+                                    }
+                                }
+                            }
+                            if (itemVariants.isNotEmpty()) {
+                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    itemVariants.forEach { v ->
+                                        FilterChip(selected = selectedVariant == v.name, onClick = { selectedVariant = v.name }, label = { Text("${v.name} (${v.stock})", fontSize = 10.5.sp) })
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(selected = isIncrease, onClick = { isIncrease = true }, label = { Text("+ Increase Stock", fontSize = 11.sp) })
+                                FilterChip(selected = !isIncrease, onClick = { isIncrease = false }, label = { Text("- Decrease Stock", fontSize = 11.sp) })
+                            }
+                            OutlinedTextField(
+                                value = valueText,
+                                onValueChange = { valueText = it },
+                                label = { Text("Qty Delta (${selectedItem?.unit ?: "Unit"})") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = dateText,
+                                onValueChange = { dateText = it },
+                                label = { Text("Voucher Date (YYYY-MM-DD)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = reasonText,
+                                onValueChange = { reasonText = it },
+                                label = { Text("Reason (Required for Audit Trail)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    else -> {
+                        if (auditEntries.isEmpty()) {
+                            Text("Abhi koi Opening Adjustment audit entry nahi hai.", fontSize = 12.sp, color = TextMuted)
+                        } else {
+                            auditEntries.take(25).forEach { e ->
+                                Surface(color = BgLight, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("${e.kind}: ${e.targetName}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                        Text(
+                                            "${e.date}  •  ${if (e.delta >= 0) "+" else ""}${"%.2f".format(e.delta)} ${e.unitOrLabel}  (${"%.2f".format(e.prevValue)} → ${"%.2f".format(e.newValue)})",
+                                            fontSize = 11.sp,
+                                            color = if (e.delta >= 0) SuccessGreen else SaleRed,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text("Reason: ${e.reason}  •  ${e.createdAt}", fontSize = 10.5.sp, color = TextMuted)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (tab != "log") {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                    onClick = {
+                        val mag = valueText.toDoubleOrNull() ?: 0.0
+                        if (mag <= 0.0) {
+                            Toast.makeText(context, "Valid amount / qty dalein", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        if (reasonText.isBlank()) {
+                            Toast.makeText(context, "Audit reason likhna zaroori hai", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        val dt = dateText.trim().ifBlank { today }
+                        if (AppPrefs.isDateLocked(context, firm.id, dt)) {
+                            Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
+                        val signed = if (isIncrease) mag else -mag
+                        if (tab == "party") {
+                            val p = selectedParty ?: return@Button
+                            onApplyPartyOpeningAdj(p, signed, dt, reasonText.trim())
+                        } else {
+                            val itm = selectedItem ?: return@Button
+                            if (itemVariants.isNotEmpty() && selectedVariant.isBlank()) {
+                                Toast.makeText(context, "Variant / Size select karein", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            onApplyItemOpeningAdj(itm, selectedVariant, signed, dt, reasonText.trim())
+                        }
+                        onDismiss()
+                    }
+                ) { Text("Post Audit Voucher") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
 }

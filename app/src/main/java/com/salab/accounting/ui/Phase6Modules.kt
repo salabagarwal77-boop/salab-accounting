@@ -314,11 +314,12 @@ fun TransactionDetailEditSheet(
     }
     val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
 
-    // Preserve hidden internal tags (CHQ_ID / LOAN_ID / LOAN_PRIN / LOAN_INT / ASSET_ID / XFER / GDN_XFER / STK_ADJ)
-    fun rebuildNoteWithPreservedTags(newUserNote: String): String {
+    // Preserve hidden internal tags (CHQ_ID / LOAN_ID / LOAN_PRIN / LOAN_INT / ASSET_ID / XFER / GDN_XFER / STK_ADJ / OP_ADJ)
+    fun rebuildNoteWithPreservedTags(newUserNote: String, newAbsTotal: Double): String {
         val encoded = encodeTxnNote(origMeta.copy(userNote = newUserNote.trim()))
-        val hiddenTags = Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|GDN_XFER|STK_ADJ|XFER|PROD_ID):[^\\]]*]").findAll(txn.note).map { it.value }.toList()
-        return (listOf(encoded).filter { it.isNotBlank() } + hiddenTags).joinToString(" ").trim()
+        val hiddenTags = Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|GDN_XFER|STK_ADJ|OP_ADJ|XFER|PROD_ID):[^\\]]*]").findAll(txn.note).map { it.value }.toList()
+        val combined = (listOf(encoded).filter { it.isNotBlank() } + hiddenTags).joinToString(" ").trim()
+        return if (txn.type == "Opening Adj") AccountingEngine.syncOpeningAdjTag(combined, newAbsTotal) else combined
     }
 
     Scaffold(
@@ -337,7 +338,15 @@ fun TransactionDetailEditSheet(
                             Icon(Icons.Default.PictureAsPdf, contentDescription = "PDF", tint = BrandBlue)
                         }
                     }
-                    IconButton(onClick = { if (AppPrefs.getTransactionSettings(context).passcodeForEditDelete && AppPrefs.getPin(context).isNotBlank()) showPinGuard = "delete" else confirmDelete = true }) {
+                    IconButton(onClick = {
+                        if (AppPrefs.isDateLocked(context, firm.id, txn.date)) {
+                            Toast.makeText(context, "Locked entry (<= ${AppPrefs.getFirmLockDate(context, firm.id)}) delete nahi ho sakti.", Toast.LENGTH_LONG).show()
+                        } else if (AppPrefs.getTransactionSettings(context).passcodeForEditDelete && AppPrefs.getPin(context).isNotBlank()) {
+                            showPinGuard = "delete"
+                        } else {
+                            confirmDelete = true
+                        }
+                    }) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SaleRed)
                     }
                 }
@@ -435,7 +444,7 @@ fun TransactionDetailEditSheet(
                         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(selected = includeBankSign, onClick = { includeBankSign = !includeBankSign }, label = { Text(if (includeBankSign) "Bank/Sign ON" else "Clean PDF", fontSize = 11.sp) })
                             FilterChip(selected = fitSinglePage, onClick = { fitSinglePage = !fitSinglePage }, label = { Text(if (fitSinglePage) "1-Page A4" else "Multi-Page", fontSize = 10.sp) })
-                            listOf("Boxed", "Tally", "Classic", "Compact").forEach { tpl ->
+                            listOf("Boxed", "Traditional", "Tally", "Classic", "Compact").forEach { tpl ->
                                 FilterChip(selected = pdfTemplate == tpl, onClick = { pdfTemplate = tpl }, label = { Text(tpl, fontSize = 10.sp) })
                             }
                         }
@@ -493,6 +502,10 @@ fun TransactionDetailEditSheet(
             if (!isNonAmountAdjustType) {
                 Button(
                     onClick = {
+                        if (AppPrefs.isDateLocked(context, firm.id, txn.date) || AppPrefs.isDateLocked(context, firm.id, date.trim().ifBlank { today })) {
+                            Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
                         if (AppPrefs.getTransactionSettings(context).passcodeForEditDelete && AppPrefs.getPin(context).isNotBlank()) { showPinGuard = "edit"; return@Button }
                         val newTotal = (totalText.toDoubleOrNull() ?: txn.total).coerceAtLeast(0.0)
                         val newPaid = if (isSinglePaymentType) newTotal else (paidText.toDoubleOrNull() ?: txn.paidAmt).coerceAtLeast(0.0)
@@ -503,11 +516,32 @@ fun TransactionDetailEditSheet(
                             paidAmt = newPaid,
                             balDue = if (isSinglePaymentType) 0.0 else (newTotal - newPaid).coerceAtLeast(0.0),
                             payMode = payMode,
-                            note = rebuildNoteWithPreservedTags(note),
+                            note = rebuildNoteWithPreservedTags(note, newTotal),
                             bankName = if (payMode == "Bank / UPI") (selectedBank?.name ?: txn.bankName) else ""
                         )
                         scope.launch(Dispatchers.IO) {
                             AccountingEngine.replaceTransaction(db, txn, updated)
+                        }
+                        if (txn.type == "Opening Adj") {
+                            val oldSigned = AccountingEngine.parseOpeningAdjDelta(txn.note) ?: 0.0
+                            val newSigned = AccountingEngine.parseOpeningAdjDelta(updated.note) ?: 0.0
+                            AppPrefs.addOpeningAuditEntry(
+                                context,
+                                OpeningAuditEntry(
+                                    id = AccountingEngine.nextId(),
+                                    firmId = firm.id,
+                                    kind = "PARTY",
+                                    targetId = txn.partyId,
+                                    targetName = txn.partyName,
+                                    date = updated.date,
+                                    prevValue = oldSigned,
+                                    newValue = newSigned,
+                                    delta = AccountingEngine.round2(newSigned - oldSigned),
+                                    unitOrLabel = "₹",
+                                    reason = "Edited: ${note.trim().ifBlank { "Opening Adj updated" }}",
+                                    createdAt = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                                )
+                            )
                         }
                         Toast.makeText(context, "Saved & All Ledgers Adjusted!", Toast.LENGTH_SHORT).show()
                         onBack()
@@ -530,8 +564,29 @@ fun TransactionDetailEditSheet(
                 else {
                     val newTotal = (totalText.toDoubleOrNull() ?: txn.total).coerceAtLeast(0.0)
                     val newPaid = if (isSinglePaymentType) newTotal else (paidText.toDoubleOrNull() ?: txn.paidAmt).coerceAtLeast(0.0)
-                    val updated = txn.copy(no = no.trim(), date = date.trim().ifBlank { today }, total = newTotal, paidAmt = newPaid, balDue = if (isSinglePaymentType) 0.0 else (newTotal - newPaid).coerceAtLeast(0.0), payMode = payMode, note = rebuildNoteWithPreservedTags(note), bankName = if (payMode == "Bank / UPI") (selectedBank?.name ?: txn.bankName) else "")
+                    val updated = txn.copy(no = no.trim(), date = date.trim().ifBlank { today }, total = newTotal, paidAmt = newPaid, balDue = if (isSinglePaymentType) 0.0 else (newTotal - newPaid).coerceAtLeast(0.0), payMode = payMode, note = rebuildNoteWithPreservedTags(note, newTotal), bankName = if (payMode == "Bank / UPI") (selectedBank?.name ?: txn.bankName) else "")
                     scope.launch(Dispatchers.IO) { AccountingEngine.replaceTransaction(db, txn, updated) }
+                    if (txn.type == "Opening Adj") {
+                        val oldSigned = AccountingEngine.parseOpeningAdjDelta(txn.note) ?: 0.0
+                        val newSigned = AccountingEngine.parseOpeningAdjDelta(updated.note) ?: 0.0
+                        AppPrefs.addOpeningAuditEntry(
+                            context,
+                            OpeningAuditEntry(
+                                id = AccountingEngine.nextId(),
+                                firmId = firm.id,
+                                kind = "PARTY",
+                                targetId = txn.partyId,
+                                targetName = txn.partyName,
+                                date = updated.date,
+                                prevValue = oldSigned,
+                                newValue = newSigned,
+                                delta = AccountingEngine.round2(newSigned - oldSigned),
+                                unitOrLabel = "₹",
+                                reason = "Edited: ${note.trim().ifBlank { "Opening Adj updated" }}",
+                                createdAt = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                            )
+                        )
+                    }
                     Toast.makeText(context, "Saved & All Ledgers Adjusted!", Toast.LENGTH_SHORT).show()
                     onBack()
                 }
@@ -549,8 +604,33 @@ fun TransactionDetailEditSheet(
                 Button(
                     onClick = {
                         confirmDelete = false
+                        if (AppPrefs.isDateLocked(context, firm.id, txn.date)) {
+                            Toast.makeText(context, "Locked entry (<= ${AppPrefs.getFirmLockDate(context, firm.id)}) delete nahi ho sakti.", Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
                         scope.launch(Dispatchers.IO) {
+                            AppPrefs.removeReconciledTxnId(context, firm.id, txn.id)
                             AccountingEngine.deleteTransaction(db, txn)
+                        }
+                        if (txn.type == "Opening Adj") {
+                            val oldSigned = AccountingEngine.parseOpeningAdjDelta(txn.note) ?: 0.0
+                            AppPrefs.addOpeningAuditEntry(
+                                context,
+                                OpeningAuditEntry(
+                                    id = AccountingEngine.nextId(),
+                                    firmId = firm.id,
+                                    kind = "PARTY",
+                                    targetId = txn.partyId,
+                                    targetName = txn.partyName,
+                                    date = txn.date,
+                                    prevValue = oldSigned,
+                                    newValue = 0.0,
+                                    delta = AccountingEngine.round2(-oldSigned),
+                                    unitOrLabel = "₹",
+                                    reason = "Voucher Deleted & Rolled Back",
+                                    createdAt = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                                )
+                            )
                         }
                         Toast.makeText(context, "Deleted & Rolled Back Everywhere", Toast.LENGTH_SHORT).show()
                         onBack()
@@ -582,12 +662,21 @@ fun RateCardEditorSheet(
     var editingItem by remember { mutableStateOf<ItemEntity?>(null) }
     var wholesaleMode by remember { mutableStateOf(true) }
     var metaRefreshTick by remember { mutableStateOf(0) }
+    var showHidden by remember { mutableStateOf(false) }
 
-    val filtered = remember(items, search, metaRefreshTick) {
-        if (search.isBlank()) items
+    val hiddenIds = remember(firm.id, metaRefreshTick) {
+        AppPrefs.getRateCardHiddenItemIds(context, firm.id)
+    }
+
+    val visibleItems = remember(items, hiddenIds, showHidden) {
+        if (showHidden) items else items.filterNot { it.id in hiddenIds }
+    }
+
+    val filtered = remember(visibleItems, search, metaRefreshTick) {
+        if (search.isBlank()) visibleItems
         else {
             val q = search.trim()
-            items.filter { itm ->
+            visibleItems.filter { itm ->
                 val meta = AppPrefs.getItemMeta(context, itm.id)
                 itm.name.contains(q, ignoreCase = true) ||
                     itm.hsn.contains(q, ignoreCase = true) ||
@@ -634,6 +723,13 @@ fun RateCardEditorSheet(
             ) {
                 FilterChip(selected = wholesaleMode, onClick = { wholesaleMode = true }, label = { Text("Wholesale (GST Incl.)", fontSize = 11.5.sp) })
                 FilterChip(selected = !wholesaleMode, onClick = { wholesaleMode = false }, label = { Text("Retail", fontSize = 11.5.sp) })
+                if (hiddenIds.isNotEmpty()) {
+                    FilterChip(
+                        selected = showHidden,
+                        onClick = { showHidden = !showHidden },
+                        label = { Text(if (showHidden) "Showing Hidden (${hiddenIds.size})" else "Hidden (${hiddenIds.size})", fontSize = 11.5.sp) }
+                    )
+                }
                 Spacer(Modifier.width(4.dp))
                 Text("${filtered.size} Items • ${sections.size} Ranges", fontSize = 11.5.sp, color = TextMuted)
             }
@@ -720,12 +816,34 @@ fun RateCardEditorSheet(
                                                     )
                                                 }
                                             }
-                                            Icon(
-                                                Icons.Default.Edit,
-                                                contentDescription = "Edit Variant Rates",
-                                                tint = BrandBlue,
-                                                modifier = Modifier.size(16.dp)
-                                            )
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                val isItemHidden = blk.item.id in hiddenIds
+                                                IconButton(
+                                                    onClick = {
+                                                        AppPrefs.setRateCardItemHidden(context, firm.id, blk.item.id, !isItemHidden)
+                                                        metaRefreshTick++
+                                                        Toast.makeText(
+                                                            context,
+                                                            if (!isItemHidden) "${blk.item.name} rate card se hataya gaya" else "${blk.item.name} rate card me wapas add kiya gaya",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    },
+                                                    modifier = Modifier.size(28.dp)
+                                                ) {
+                                                    Icon(
+                                                        if (isItemHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                                        contentDescription = if (isItemHidden) "Add back to Rate Card" else "Hide from Rate Card",
+                                                        tint = if (isItemHidden) SuccessGreen else TextMuted,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                                Icon(
+                                                    Icons.Default.Edit,
+                                                    contentDescription = "Edit Variant Rates",
+                                                    tint = BrandBlue,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
                                         }
                                         HorizontalDivider(color = Color(0xFFE2E8F0))
 
@@ -1160,7 +1278,7 @@ fun BankingCashDeskSheet(
                 Button(onClick = {
                     if (bName.isNotBlank()) {
                         scope.launch(Dispatchers.IO) {
-                            dao.insertBank(BankEntity(id = System.currentTimeMillis(), firmId = firmId, name = bName.trim(), ac = ac.trim(), opening = opening.toDoubleOrNull() ?: 0.0))
+                            dao.insertBank(BankEntity(id = AccountingEngine.nextId(), firmId = firmId, name = bName.trim(), ac = ac.trim(), opening = opening.toDoubleOrNull() ?: 0.0))
                         }
                         showAddBank = false
                     }
@@ -1188,13 +1306,17 @@ fun BankingCashDeskSheet(
             },
             confirmButton = {
                 Button(onClick = {
+                    if (AppPrefs.isDateLocked(context, firmId, today)) {
+                        Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
                     val amt = amtText.toDoubleOrNull() ?: 0.0
                     if (amt > 0) {
                         scope.launch(Dispatchers.IO) {
                             AccountingEngine.saveNewTransaction(
                                 db,
                                 TxnEntity(
-                                    id = System.currentTimeMillis(),
+                                    id = AccountingEngine.nextId(),
                                     firmId = firmId,
                                     type = "Cash Adjust",
                                     date = today,
@@ -1236,13 +1358,17 @@ fun BankingCashDeskSheet(
             },
             confirmButton = {
                 Button(onClick = {
+                    if (AppPrefs.isDateLocked(context, firmId, today)) {
+                        Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
                     val amt = amtText.toDoubleOrNull() ?: 0.0
                     if (amt > 0) {
                         scope.launch(Dispatchers.IO) {
                             AccountingEngine.saveNewTransaction(
                                 db,
                                 TxnEntity(
-                                    id = System.currentTimeMillis(),
+                                    id = AccountingEngine.nextId(),
                                     firmId = firmId,
                                     type = "Bank Transfer",
                                     date = today,
@@ -1291,13 +1417,17 @@ fun BankingCashDeskSheet(
             },
             confirmButton = {
                 Button(onClick = {
+                    if (AppPrefs.isDateLocked(context, firmId, today)) {
+                        Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
                     val amt = amtText.toDoubleOrNull() ?: 0.0
                     if (amt > 0 && fromP.id != toP.id) {
                         scope.launch(Dispatchers.IO) {
                             AccountingEngine.saveNewTransaction(
                                 db,
                                 TxnEntity(
-                                    id = System.currentTimeMillis(),
+                                    id = AccountingEngine.nextId(),
                                     firmId = firmId,
                                     type = "Transfer",
                                     date = today,

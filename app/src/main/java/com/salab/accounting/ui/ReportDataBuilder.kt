@@ -918,7 +918,7 @@ fun buildReportDataset(
                 }
             }
             val rows = map.entries.sortedBy { it.key.first }.map { (k, a) ->
-                listOf(k.first, "%.0f%%".format(k.second), "${r0(a.qty)} ${a.unit}", r2(a.txbl), r2(a.igst), r2(a.cs / 2.0), r2(a.cs / 2.0), r2(a.igst + a.cs))
+                listOf(k.first, AccountingEngine.formatGstPct(k.second), "${r0(a.qty)} ${a.unit}", r2(a.txbl), r2(a.igst), r2(a.cs / 2.0), r2(a.cs / 2.0), r2(a.igst + a.cs))
             }
             val totTxbl = map.values.sumOf { it.txbl }
             val totTax = map.values.sumOf { it.igst + it.cs }
@@ -1021,7 +1021,7 @@ fun buildReportDataset(
         "item_detail" -> {
             val rows = items.sortedBy { it.name.lowercase() }.map { itm ->
                 val sz = parseVariants(itm.variantsJson).joinToString(",") { it.name }.ifBlank { "-" }
-                listOf(itm.name, itm.hsn.ifBlank { "-" }, "%.0f%%".format(itm.gst), itm.unit, r2(itm.saleRate), r2(itm.wholeRate), r2(itm.purchRate), r2(itm.stock), sz)
+                listOf(itm.name, itm.hsn.ifBlank { "-" }, AccountingEngine.formatGstPct(itm.gst), itm.unit, r2(itm.saleRate), r2(itm.wholeRate), r2(itm.purchRate), r2(itm.stock), sz)
             }
             base(
                 kpis = listOf(ReportKpi("Total Items", "${items.size}", "#1565C0"), ReportKpi("With Sizes", "${items.count { parseVariants(it.variantsJson).isNotEmpty() }}", "#0F172A"), ReportKpi("Stock Value", rs(items.sumOf { it.stock * itemCostRate(it) }), "#15803D")),
@@ -1344,7 +1344,7 @@ fun buildReportDataset(
                 kpis = listOf(ReportKpi("GST Slabs", "${map.size}", "#1565C0"), ReportKpi("Output Tax", rs(totOut), "#E53935"), ReportKpi("Input ITC", rs(totIn), "#15803D")),
                 headers = listOf("GST Slab", "Sale Taxable", "Output Tax", "Purch Taxable", "Input ITC", "Net Tax"),
                 rows = map.entries.map { (r, a) ->
-                    listOf("%.0f%%".format(r), r2(a.outTxbl), r2(a.outTax), r2(a.inTxbl), r2(a.inTax), r2(a.outTax - a.inTax))
+                    listOf(AccountingEngine.formatGstPct(r), r2(a.outTxbl), r2(a.outTax), r2(a.inTxbl), r2(a.inTax), r2(a.outTax - a.inTax))
                 },
                 totals = listOf("Total", r2(map.values.sumOf { it.outTxbl }), r2(totOut), r2(map.values.sumOf { it.inTxbl }), r2(totIn), r2(totOut - totIn)),
                 weights = listOf(0.85f, 1.05f, 1.0f, 1.05f, 1.0f, 1.0f),

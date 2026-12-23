@@ -35,7 +35,23 @@ data class TrashEntry(
     val subtitle: String,
     val amount: Double = 0.0,
     val deletedAt: String = "",
-    val payloadJson: String = ""
+    val payloadJson: String = "",
+    val metaJson: String = ""
+)
+
+data class OpeningAuditEntry(
+    val id: Long,
+    val firmId: Long,
+    val kind: String, // "PARTY" or "ITEM"
+    val targetId: Long,
+    val targetName: String,
+    val date: String,
+    val prevValue: Double,
+    val newValue: Double,
+    val delta: Double,
+    val unitOrLabel: String = "",
+    val reason: String = "",
+    val createdAt: String = ""
 )
 
 data class PartyExtraMeta(
@@ -237,6 +253,8 @@ data class InvoicePrintSettings(
     val printPageNumbers: Boolean = false,
     val includeBankAndSign: Boolean = true,
     val fitSinglePage: Boolean = true,
+    val traditionalHeaderText: String = "|| श्री गणेशाय नमः ||",
+    val showTraditionalSymbols: Boolean = true,
     val thermalPaperWidth: String = "80mm",
     val thermalTextSize: String = "Normal",
     val thermalPrintLogo: Boolean = true,
@@ -310,6 +328,10 @@ object AppPrefs {
     private const val KEY_ITEM_SETTINGS = "item_settings_json"
     private const val KEY_PARTY_SETTINGS = "party_settings_json"
     private const val KEY_TRASH_PREFIX = "firm_trash_"
+    private const val KEY_RC_HIDDEN_PREFIX = "rate_card_hidden_items_"
+    private const val KEY_LOCK_DATE_PREFIX = "firm_lock_date_"
+    private const val KEY_RECONCILED_TXNS_PREFIX = "firm_reconciled_txns_"
+    private const val KEY_OPENING_AUDIT_PREFIX = "firm_opening_audit_"
 
     @Volatile var cachedCurrencySymbol: String = "₹"
     @Volatile var cachedDecimalPlaces: Int = 2
@@ -423,7 +445,7 @@ object AppPrefs {
         val raw = prefs(context).getString(KEY_INVOICE_PRINT_SETTINGS, "") ?: ""
         return if (raw.isBlank()) {
             val legacyTpl = prefs(context).getString(KEY_DEFAULT_INV_TEMPLATE, "Boxed") ?: "Boxed"
-            val validTpl = if (legacyTpl in setOf("Boxed", "Tally", "Classic", "Compact")) legacyTpl else "Boxed"
+            val validTpl = if (legacyTpl in setOf("Boxed", "Tally", "Classic", "Compact", "Traditional")) legacyTpl else "Boxed"
             InvoicePrintSettings(
                 template = validTpl,
                 includeBankAndSign = prefs(context).getBoolean(KEY_DEFAULT_INV_BANK_SIGN, true),
@@ -439,7 +461,7 @@ object AppPrefs {
     }
 
     fun setInvoicePrintSettings(context: Context, settings: InvoicePrintSettings) {
-        val validTpl = if (settings.template in setOf("Boxed", "Tally", "Classic", "Compact")) settings.template else "Boxed"
+        val validTpl = if (settings.template in setOf("Boxed", "Tally", "Classic", "Compact", "Traditional")) settings.template else "Boxed"
         val clean = settings.copy(template = validTpl, extraTopSpace = settings.extraTopSpace.coerceIn(0, 10))
         prefs(context).edit()
             .putString(KEY_INVOICE_PRINT_SETTINGS, metaGson.toJson(clean))
@@ -596,6 +618,17 @@ object AppPrefs {
         prefs(context).edit().putString(KEY_TAX_GST_SETTINGS, metaGson.toJson(clean)).apply()
     }
 
+    fun addTaxSlab(context: Context, rawSlab: Double): TaxGstSettings {
+        val clean = kotlin.math.round(rawSlab * 100.0) / 100.0
+        val cur = getTaxGstSettings(context)
+        if (clean in 0.0..100.0) {
+            val next = cur.copy(taxSlabs = (cur.taxSlabs + clean).distinct().sorted())
+            setTaxGstSettings(context, next)
+            return next
+        }
+        return cur
+    }
+
     fun getItemSettings(context: Context): ItemSettings {
         val raw = prefs(context).getString(KEY_ITEM_SETTINGS, "") ?: ""
         val parsed = if (raw.isBlank()) ItemSettings() else try {
@@ -672,6 +705,115 @@ object AppPrefs {
         prefs(context).edit().putString("$KEY_TRASH_PREFIX$firmId", metaGson.toJson(cur)).apply()
     }
 
+    fun getRateCardHiddenItemIds(context: Context, firmId: Long): Set<Long> {
+        val raw = prefs(context).getString("$KEY_RC_HIDDEN_PREFIX$firmId", "") ?: ""
+        if (raw.isBlank()) return emptySet()
+        return raw.split(",").mapNotNull { it.trim().toLongOrNull() }.toSet()
+    }
+
+    fun setRateCardItemHidden(context: Context, firmId: Long, itemId: Long, hidden: Boolean) {
+        val cur = getRateCardHiddenItemIds(context, firmId).toMutableSet()
+        if (hidden) cur.add(itemId) else cur.remove(itemId)
+        prefs(context).edit().putString("$KEY_RC_HIDDEN_PREFIX$firmId", cur.joinToString(",")).apply()
+    }
+
+    fun setRateCardHiddenItemIds(context: Context, firmId: Long, ids: Set<Long>) {
+        if (ids.isEmpty()) {
+            prefs(context).edit().remove("$KEY_RC_HIDDEN_PREFIX$firmId").apply()
+        } else {
+            prefs(context).edit().putString("$KEY_RC_HIDDEN_PREFIX$firmId", ids.joinToString(",")).apply()
+        }
+    }
+
+    fun clearRateCardHiddenItems(context: Context, firmId: Long) {
+        prefs(context).edit().remove("$KEY_RC_HIDDEN_PREFIX$firmId").apply()
+    }
+
+    // --- Date-Lock / Closed FY Backdated Entry Guard (per-firm, yyyy-MM-dd) ---
+    fun getFirmLockDate(context: Context, firmId: Long): String =
+        prefs(context).getString("$KEY_LOCK_DATE_PREFIX$firmId", "")?.trim() ?: ""
+
+    fun setFirmLockDate(context: Context, firmId: Long, lockDateIso: String) {
+        val clean = lockDateIso.trim()
+        if (clean.isBlank()) {
+            prefs(context).edit().remove("$KEY_LOCK_DATE_PREFIX$firmId").apply()
+        } else {
+            prefs(context).edit().putString("$KEY_LOCK_DATE_PREFIX$firmId", clean).apply()
+        }
+    }
+
+    fun isDateLocked(context: Context, firmId: Long, dateIso: String): Boolean {
+        val lock = getFirmLockDate(context, firmId)
+        val dt = dateIso.trim()
+        return lock.length == 10 && dt.length >= 10 && dt.take(10) <= lock
+    }
+
+    // --- Bank / Cash Reconciliation Status (per-firm cleared Txn IDs) ---
+    fun getReconciledTxnIds(context: Context, firmId: Long): Set<Long> {
+        val raw = prefs(context).getString("$KEY_RECONCILED_TXNS_PREFIX$firmId", "") ?: ""
+        if (raw.isBlank()) return emptySet()
+        return raw.split(",").mapNotNull { it.trim().toLongOrNull() }.toSet()
+    }
+
+    fun setReconciledTxnIds(context: Context, firmId: Long, ids: Set<Long>) {
+        if (ids.isEmpty()) {
+            prefs(context).edit().remove("$KEY_RECONCILED_TXNS_PREFIX$firmId").apply()
+        } else {
+            prefs(context).edit().putString("$KEY_RECONCILED_TXNS_PREFIX$firmId", ids.joinToString(",")).apply()
+        }
+    }
+
+    fun toggleTxnReconciled(context: Context, firmId: Long, txnId: Long): Boolean {
+        val cur = getReconciledTxnIds(context, firmId).toMutableSet()
+        val nowCleared = if (txnId in cur) {
+            cur.remove(txnId)
+            false
+        } else {
+            cur.add(txnId)
+            true
+        }
+        setReconciledTxnIds(context, firmId, cur)
+        return nowCleared
+    }
+
+    fun removeReconciledTxnId(context: Context, firmId: Long, txnId: Long) {
+        val cur = getReconciledTxnIds(context, firmId)
+        if (txnId in cur) {
+            setReconciledTxnIds(context, firmId, cur - txnId)
+        }
+    }
+
+    // --- Opening Balance Adjustment Audit Log (per-firm) ---
+    fun getOpeningAuditLog(context: Context, firmId: Long): List<OpeningAuditEntry> {
+        val raw = prefs(context).getString("$KEY_OPENING_AUDIT_PREFIX$firmId", "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val type = object : com.google.gson.reflect.TypeToken<List<OpeningAuditEntry>>() {}.type
+            metaGson.fromJson<List<OpeningAuditEntry>>(raw, type) ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun setOpeningAuditLog(context: Context, firmId: Long, entries: List<OpeningAuditEntry>) {
+        if (entries.isEmpty()) {
+            prefs(context).edit().remove("$KEY_OPENING_AUDIT_PREFIX$firmId").apply()
+        } else {
+            prefs(context).edit().putString("$KEY_OPENING_AUDIT_PREFIX$firmId", metaGson.toJson(entries.take(200))).apply()
+        }
+    }
+
+    fun addOpeningAuditEntry(context: Context, entry: OpeningAuditEntry) {
+        val cur = getOpeningAuditLog(context, entry.firmId).toMutableList()
+        cur.removeAll { it.id == entry.id }
+        cur.add(0, entry)
+        setOpeningAuditLog(context, entry.firmId, cur.take(200))
+    }
+
+    fun clearOpeningAuditLog(context: Context, firmId: Long) {
+        prefs(context).edit().remove("$KEY_OPENING_AUDIT_PREFIX$firmId").apply()
+    }
+
     fun clearTrash(context: Context, firmId: Long) {
         prefs(context).edit().remove("$KEY_TRASH_PREFIX$firmId").apply()
     }
@@ -683,6 +825,11 @@ object AppPrefs {
             .remove("firm_sign_$firmId")
             .remove("firm_active_fy_$firmId")
             .remove("firm_prefixes_$firmId")
+            .remove("$KEY_TRASH_PREFIX$firmId")
+            .remove("$KEY_RC_HIDDEN_PREFIX$firmId")
+            .remove("$KEY_LOCK_DATE_PREFIX$firmId")
+            .remove("$KEY_RECONCILED_TXNS_PREFIX$firmId")
+            .remove("$KEY_OPENING_AUDIT_PREFIX$firmId")
             .apply()
     }
 }

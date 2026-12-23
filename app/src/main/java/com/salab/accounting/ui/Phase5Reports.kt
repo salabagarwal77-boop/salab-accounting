@@ -924,7 +924,7 @@ private fun ReportDetailViewer(
                 if (def.supportsTxnFilter) {
                     Text("Voucher Type", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextMuted)
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("All", "Sale", "Purchase", "Payment-In", "Payment-Out", "Expense", "Sale Return", "Purchase Return", "Delivery Challan").forEach { tf ->
+                        listOf("All", "Sale", "Purchase", "Payment-In", "Payment-Out", "Opening Adj", "Expense", "Sale Return", "Purchase Return", "Delivery Challan").forEach { tf ->
                             FilterChip(
                                 selected = filterState.txnTypeFilter == tf,
                                 onClick = { filterState = filterState.copy(txnTypeFilter = tf) },
@@ -935,9 +935,18 @@ private fun ReportDetailViewer(
                 }
 
                 if (def.supportsGstFilter) {
+                    val dynamicSlabOptions = remember(items, txns, showFiltersSheet) {
+                        val allRates = linkedSetOf<Double>()
+                        allRates.addAll(AppPrefs.getTaxGstSettings(context).taxSlabs)
+                        items.forEach { allRates.add(AccountingEngine.round2(it.gst)) }
+                        txns.forEach { t ->
+                            AccountingEngine.safeParseBillLines(t.itemsJson).forEach { l -> allRates.add(AccountingEngine.round2(l.gst)) }
+                        }
+                        listOf("All") + allRates.filter { it in 0.0..100.0 }.sorted().map { AccountingEngine.formatGstPct(it) }
+                    }
                     Text("GST Slab Filter", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextMuted)
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("All", "0%", "5%", "12%", "18%", "28%").forEach { sl ->
+                        dynamicSlabOptions.forEach { sl ->
                             FilterChip(
                                 selected = filterState.gstSlabFilter == sl,
                                 onClick = { filterState = filterState.copy(gstSlabFilter = sl) },
