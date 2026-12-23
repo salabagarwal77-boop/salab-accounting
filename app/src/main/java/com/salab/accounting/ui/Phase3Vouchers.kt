@@ -649,12 +649,12 @@ fun AddItemToBillScreen(
     val lineTotalVal = if (mrpTaxBase > 0.0) netBaseVal else taxableVal + taxVal
 
     val filteredInventory = remember(itemNameText, items) {
-        if (itemNameText.isBlank()) items.take(25)
+        if (itemNameText.isBlank()) items
         else items.filter {
             it.name.contains(itemNameText, ignoreCase = true) ||
                 it.hsn.contains(itemNameText, ignoreCase = true) ||
                 it.code.contains(itemNameText, ignoreCase = true)
-        }.take(25)
+        }
     }
 
     fun setVariantQty(sizeName: String, newQty: Double) {
@@ -732,7 +732,7 @@ fun AddItemToBillScreen(
             Toast.makeText(context, "Quantity 0 se zyada honi chahiye", Toast.LENGTH_SHORT).show()
             return
         }
-        val m = matchedItem
+        val m = matchedItem ?: items.find { it.name.trim().equals(cleanName, true) }
         val useSec = m != null && m.secUnit.isNotBlank() && m.conv > 0.0 && unit.equals(m.secUnit, ignoreCase = true)
         val baseQtyVal = if (useSec && m != null) finalQty / m.conv else finalQty
         val singleVariant = if (activeVMap.size == 1) activeVMap.keys.first() else ""
@@ -892,10 +892,12 @@ fun AddItemToBillScreen(
                                     text = {
                                         Column {
                                             Text(itm.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            val stkTag = if (itm.stock < 0.0) " (Negative)" else if (itm.stock == 0.0) " (Nil)" else ""
                                             Text(
-                                                "Stk: ${fmtCleanNum(itm.stock)} ${itm.unit}  •  ₹${fmtCleanNum(showRate)}${if (vc > 0) "  •  $vc Sizes" else ""}",
+                                                "Stk: ${fmtCleanNum(itm.stock)} ${itm.unit}$stkTag  •  ₹${fmtCleanNum(showRate)}${if (vc > 0) "  •  $vc Sizes" else ""}",
                                                 fontSize = 11.sp,
-                                                color = TextMuted
+                                                color = if (itm.stock <= 0.0) SaleRed else TextMuted,
+                                                fontWeight = if (itm.stock <= 0.0) FontWeight.SemiBold else FontWeight.Normal
                                             )
                                         }
                                     },
@@ -1200,7 +1202,13 @@ fun AddItemToBillScreen(
                                                         Text("Custom size", fontSize = 10.sp, color = TextMuted)
                                                     }
                                                     if (exceeds) {
-                                                        Text("Low stock!", fontSize = 10.sp, color = WarningOrange, fontWeight = FontWeight.Bold)
+                                                        val afterBal = availStk - curQ
+                                                        Text(
+                                                            if (afterBal < 0.0) "→ ${fmtCleanNum(afterBal)} (Neg)" else "Low stock!",
+                                                            fontSize = 10.sp,
+                                                            color = if (afterBal < 0.0) SaleRed else WarningOrange,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
                                                     }
                                                 }
                                             }

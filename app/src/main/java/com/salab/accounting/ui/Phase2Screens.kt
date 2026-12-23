@@ -201,8 +201,13 @@ fun AddEditPartyDialog(
                 }
                 OutlinedTextField(
                     value = balText,
-                    onValueChange = { balText = it },
-                    label = { Text(if (existing == null) "Opening Balance (+ Get / - Give)" else "Live Balance (Adjust Carefully)") },
+                    onValueChange = { if (existing == null) balText = it },
+                    readOnly = existing != null,
+                    enabled = existing == null,
+                    label = { Text(if (existing == null) "Opening Balance (+ Get / - Give)" else "Live Balance (Read-Only — Use Voucher)") },
+                    supportingText = if (existing != null) {
+                        { Text("Balance badalne ke liye Payment-In / Payment-Out voucher use karein.", fontSize = 10.5.sp, color = TextMuted) }
+                    } else null,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
@@ -1870,8 +1875,13 @@ fun ItemEditorScreen(
                             } else {
                                 OutlinedTextField(
                                     value = stockText,
-                                    onValueChange = { stockText = it },
-                                    label = { Text("In Stock / Opening Qty ($unit)") },
+                                    onValueChange = { if (existing == null) stockText = it },
+                                    readOnly = existing != null,
+                                    enabled = existing == null,
+                                    label = { Text(if (existing == null) "Opening Stock ($unit)" else "Current Stock (Read-Only)") },
+                                    supportingText = if (existing != null) {
+                                        { Text("Stock badalne ke liye Item page par Adjust Stock use karein.", fontSize = 10.5.sp, color = TextMuted) }
+                                    } else null,
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     modifier = Modifier.fillMaxWidth()
@@ -2287,7 +2297,7 @@ fun StockAdjustDialog(
                         if (onAdjustVariant != null) {
                             onAdjustVariant(selectedVariant, signedDelta, reason.trim().ifBlank { "Manual Stock Adjust" })
                         } else {
-                            val newStock = (item.stock + signedDelta).coerceAtLeast(0.0)
+                            val newStock = item.stock + signedDelta
                             onAdjust(item.copy(stock = newStock))
                         }
                     }

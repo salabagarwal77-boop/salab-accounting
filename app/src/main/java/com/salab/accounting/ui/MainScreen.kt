@@ -2,6 +2,7 @@ package com.salab.accounting.ui
 
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -164,6 +165,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     }
     var showCalculator by remember { mutableStateOf(false) }
     var showVerifyData by remember { mutableStateOf(false) }
+    var showRecycleBin by remember { mutableStateOf(false) }
     var showBulkTax by remember { mutableStateOf(false) }
     var showCloseFY by remember { mutableStateOf(false) }
     var editingFirmTarget by remember { mutableStateOf<FirmEntity?>(null) }
@@ -175,6 +177,86 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     var autoBackupRefreshTick by remember { mutableStateOf(0) }
     var fyClosedResult by remember { mutableStateOf<Pair<FirmEntity, JsonBackupImporter.CloseFyResult>?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+
+    // Layered Hardware/Gesture Back Button Handler: closes topmost overlay / drawer / screen before exiting app
+    val hasActiveOverlay = drawerState.isOpen ||
+        invoiceSheetType != null ||
+        editingTxn != null ||
+        showManufacturing ||
+        showItemEditor ||
+        viewingItem != null ||
+        viewingParty != null ||
+        showSettingsHub ||
+        showReports ||
+        showRateCardEditor ||
+        showBankAccounts ||
+        showCashInHand ||
+        showDeskCrud ||
+        showDashboard ||
+        showRecycleBin ||
+        showVerifyData ||
+        showCalculator ||
+        showBulkTax ||
+        showCloseFY ||
+        showCompanySwitcher ||
+        showQuickAddSheet ||
+        showAutoBackupDialog ||
+        showPartyDialog ||
+        showFirmSettings ||
+        showAddFirmDialog ||
+        showPinDialog ||
+        paymentDialogType != null ||
+        adjustingItem != null ||
+        historyItem != null ||
+        selectedTab != "parties"
+
+    BackHandler(enabled = hasActiveOverlay) {
+        when {
+            drawerState.isOpen -> scope.launch { drawerState.close() }
+            showQuickAddSheet -> showQuickAddSheet = false
+            showPinDialog -> showPinDialog = false
+            showRecycleBin -> showRecycleBin = false
+            showVerifyData -> showVerifyData = false
+            showCalculator -> showCalculator = false
+            showBulkTax -> showBulkTax = false
+            showCloseFY -> showCloseFY = false
+            showAutoBackupDialog -> showAutoBackupDialog = false
+            showCompanySwitcher -> showCompanySwitcher = false
+            showPartyDialog -> { showPartyDialog = false; editingParty = null }
+            showFirmSettings -> { showFirmSettings = false; editingFirmTarget = null }
+            showAddFirmDialog -> showAddFirmDialog = false
+            paymentDialogType != null -> paymentDialogType = null
+            adjustingItem != null -> { adjustingItem = null; adjustingVariantName = "" }
+            historyItem != null -> historyItem = null
+            invoiceSheetType != null -> {
+                invoiceSheetType = null
+                editingInvoiceTxn = null
+                startInvoiceInViewMode = false
+                initialPartyForVoucher = null
+            }
+            editingTxn != null -> editingTxn = null
+            showManufacturing -> {
+                showManufacturing = false
+                mfgDirectFgId = null
+                mfgDirectVariant = ""
+                mfgStartInProduce = false
+                mfgStartInBomEditor = false
+                mfgEditingProd = null
+            }
+            showItemEditor -> { showItemEditor = false; editingItem = null }
+            viewingItem != null -> viewingItem = null
+            viewingParty != null -> viewingParty = null
+            showSettingsHub -> showSettingsHub = false
+            showReports -> showReports = false
+            showRateCardEditor -> showRateCardEditor = false
+            showBankAccounts -> showBankAccounts = false
+            showCashInHand -> showCashInHand = false
+            showDeskCrud -> showDeskCrud = false
+            showDashboard -> showDashboard = false
+            selectedTab != "parties" -> selectedTab = "parties"
+        }
+    }
+
 
     val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -213,6 +295,20 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 showPartyDialog = true
             },
             onDelete = {
+                val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                AppPrefs.addTrashEntry(
+                    context,
+                    TrashEntry(
+                        id = latestParty.id,
+                        firmId = latestParty.firmId,
+                        kind = "PARTY",
+                        title = latestParty.name,
+                        subtitle = latestParty.phone.ifBlank { latestParty.groupName },
+                        amount = latestParty.bal,
+                        deletedAt = delTime,
+                        payloadJson = Gson().toJson(latestParty)
+                    )
+                )
                 AppPrefs.clearPartyMeta(context, latestParty.id)
                 scope.launch(Dispatchers.IO) { dao.deleteParty(latestParty) }
                 viewingParty = null
@@ -247,8 +343,22 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 }
             },
             onDeleteTxn = { t ->
+                val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                AppPrefs.addTrashEntry(
+                    context,
+                    TrashEntry(
+                        id = t.id,
+                        firmId = t.firmId,
+                        kind = "TXN",
+                        title = "${t.type} #${t.no.ifBlank { "-" }}",
+                        subtitle = t.partyName.ifBlank { t.date },
+                        amount = t.total,
+                        deletedAt = delTime,
+                        payloadJson = Gson().toJson(t)
+                    )
+                )
                 scope.launch(Dispatchers.IO) { AccountingEngine.deleteTransaction(db, t) }
-                Toast.makeText(context, "${t.type} Deleted", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "${t.type} moved to Recycle Bin", Toast.LENGTH_SHORT).show()
             }
         )
     }
@@ -278,12 +388,26 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 Toast.makeText(context, "Party Added: ${newP.name}", Toast.LENGTH_SHORT).show()
             },
             onDeleteTxn = { target ->
+                val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                AppPrefs.addTrashEntry(
+                    context,
+                    TrashEntry(
+                        id = target.id,
+                        firmId = target.firmId,
+                        kind = "TXN",
+                        title = "${target.type} #${target.no.ifBlank { "-" }}",
+                        subtitle = target.partyName.ifBlank { target.date },
+                        amount = target.total,
+                        deletedAt = delTime,
+                        payloadJson = Gson().toJson(target)
+                    )
+                )
                 scope.launch(Dispatchers.IO) { AccountingEngine.deleteTransaction(db, target) }
                 invoiceSheetType = null
                 editingInvoiceTxn = null
                 startInvoiceInViewMode = false
                 initialPartyForVoucher = null
-                Toast.makeText(context, "${target.type} #${target.no} Deleted", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "${target.type} #${target.no} moved to Recycle Bin", Toast.LENGTH_SHORT).show()
             },
             onConvertTxn = { target, destType ->
                 val convDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
@@ -379,10 +503,24 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 showManufacturing = true
             },
             onDeleteItem = {
+                val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                AppPrefs.addTrashEntry(
+                    context,
+                    TrashEntry(
+                        id = latestItem.id,
+                        firmId = latestItem.firmId,
+                        kind = "ITEM",
+                        title = latestItem.name,
+                        subtitle = "Stock: ${latestItem.stock} ${latestItem.unit}",
+                        amount = latestItem.saleRate,
+                        deletedAt = delTime,
+                        payloadJson = Gson().toJson(latestItem)
+                    )
+                )
                 AppPrefs.clearItemMeta(context, latestItem.id)
                 scope.launch(Dispatchers.IO) { dao.deleteItem(latestItem) }
                 viewingItem = null
-                Toast.makeText(context, "Item Deleted", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Item moved to Recycle Bin", Toast.LENGTH_SHORT).show()
             }
         )
     }
@@ -754,6 +892,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                 NativeExportUtils.exportCsvReport(context, "Salab_GSTR2.csv", h, r)
                             }
                             "verify_data" -> showVerifyData = true
+                            "recycle_bin" -> if (activeFirmId != null) showRecycleBin = true else showAddFirmDialog = true
                             "calculator" -> showCalculator = true
                             "bulk_tax" -> if (items.isNotEmpty()) showBulkTax = true else Toast.makeText(context, "Pehle items add karein", Toast.LENGTH_SHORT).show()
                             "close_fy" -> if (activeFirm != null) showCloseFY = true else showAddFirmDialog = true
@@ -1434,6 +1573,43 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 else Toast.makeText(context, "Pehle items add karein", Toast.LENGTH_SHORT).show()
             },
             onThemeChanged = onThemeChanged
+        )
+    }
+    if (showRecycleBin && activeFirmId != null) {
+        RecycleBinDialog(
+            firmId = activeFirmId!!,
+            onRestore = { entry ->
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        val g = Gson()
+                        when (entry.kind) {
+                            "TXN" -> {
+                                val t = g.fromJson(entry.payloadJson, TxnEntity::class.java)
+                                AccountingEngine.saveNewTransaction(db, t)
+                            }
+                            "PARTY" -> {
+                                val p = g.fromJson(entry.payloadJson, PartyEntity::class.java)
+                                dao.insertParty(p)
+                            }
+                            "ITEM" -> {
+                                val itm = g.fromJson(entry.payloadJson, ItemEntity::class.java)
+                                dao.insertItem(itm)
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+                AppPrefs.removeTrashEntry(context, activeFirmId!!, entry.id, entry.kind)
+                Toast.makeText(context, "Restored: ${entry.title}", Toast.LENGTH_SHORT).show()
+            },
+            onPermanentDelete = { entry ->
+                AppPrefs.removeTrashEntry(context, activeFirmId!!, entry.id, entry.kind)
+                Toast.makeText(context, "Permanently Deleted", Toast.LENGTH_SHORT).show()
+            },
+            onEmptyAll = {
+                AppPrefs.clearTrash(context, activeFirmId!!)
+                Toast.makeText(context, "Recycle Bin Emptied", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showRecycleBin = false }
         )
     }
     if (showCalculator) {

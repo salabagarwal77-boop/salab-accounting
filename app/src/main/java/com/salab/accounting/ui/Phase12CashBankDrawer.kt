@@ -374,6 +374,7 @@ fun SalabSideDrawerContent(
             AnimatedVisibility(visible = expUtilities) {
                 Column(modifier = Modifier.fillMaxWidth().background(BgLight)) {
                     DrawerSubRow(Icons.Default.Verified, "Verify My Data", onRowClick = { onClose(); onAction("verify_data") })
+                    DrawerSubRow(Icons.Default.DeleteSweep, "Recycle Bin / Restore", onRowClick = { onClose(); onAction("recycle_bin") })
                     DrawerSubRow(Icons.Default.Calculate, "Open Calculator", onRowClick = { onClose(); onAction("calculator") })
                     DrawerSubRow(Icons.Default.Percent, "Bulk Update Tax Slab", onRowClick = { onClose(); onAction("bulk_tax") })
                     DrawerSubRow(Icons.Default.Share, "Export Transactions CSV", onRowClick = { onClose(); onAction("export_txns_csv") })
@@ -386,7 +387,7 @@ fun SalabSideDrawerContent(
 
             Spacer(Modifier.height(14.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Version : 1.0.0-phase23", fontSize = 12.sp, color = TextMuted)
+                Text("Version : 1.0.0-phase28", fontSize = 12.sp, color = TextMuted)
                 Text("Offline SQLite • Multi-Firm Edition", fontSize = 11.sp, color = TextMuted.copy(alpha = 0.75f))
             }
         }
@@ -3455,6 +3456,115 @@ fun SettingsHubDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
+}
+
+
+@Composable
+fun RecycleBinDialog(
+    firmId: Long,
+    onRestore: (TrashEntry) -> Unit,
+    onPermanentDelete: (TrashEntry) -> Unit,
+    onEmptyAll: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var entries by remember(firmId) { mutableStateOf(AppPrefs.getTrashEntries(context, firmId)) }
+    var confirmEmpty by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Recycle Bin (${entries.size})", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                if (entries.isNotEmpty()) {
+                    TextButton(onClick = { confirmEmpty = true }) {
+                        Text("Empty", color = SaleRed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        },
+        text = {
+            if (entries.isEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                    Text("Recycle Bin khali hai.\nDelete ki gayi entries yahan restore ke liye save hongi.", fontSize = 13.sp, color = TextMuted, textAlign = TextAlign.Center)
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(entries, key = { "${it.kind}_${it.id}" }) { entry ->
+                        Surface(
+                            color = BgLight,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                        Text(entry.title, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${entry.kind} • ${entry.subtitle}", fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("Deleted: ${entry.deletedAt}", fontSize = 10.sp, color = TextMuted)
+                                    }
+                                    if (entry.amount != 0.0) {
+                                        Text("₹ %.2f".format(entry.amount), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BrandBlue)
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    TextButton(
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        onClick = {
+                                            onRestore(entry)
+                                            entries = AppPrefs.getTrashEntries(context, firmId)
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Restore, null, tint = SuccessGreen, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Restore", color = SuccessGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    TextButton(
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        onClick = {
+                                            onPermanentDelete(entry)
+                                            entries = AppPrefs.getTrashEntries(context, firmId)
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.DeleteForever, null, tint = SaleRed, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Delete Forever", color = SaleRed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+
+    if (confirmEmpty) {
+        AlertDialog(
+            onDismissRequest = { confirmEmpty = false },
+            title = { Text("Empty Recycle Bin?", fontWeight = FontWeight.Bold, color = SaleRed) },
+            text = { Text("Saari ${entries.size} deleted entries permanently hat jayengi. Ye undo nahi hoga.") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
+                    onClick = {
+                        confirmEmpty = false
+                        onEmptyAll()
+                        entries = emptyList()
+                    }
+                ) { Text("Empty All") }
+            },
+            dismissButton = { TextButton(onClick = { confirmEmpty = false }) { Text("Cancel") } }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

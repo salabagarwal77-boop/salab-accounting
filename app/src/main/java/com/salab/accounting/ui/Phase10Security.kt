@@ -27,6 +27,17 @@ import java.util.Date
 import java.util.Locale
 
 
+data class TrashEntry(
+    val id: Long,
+    val firmId: Long,
+    val kind: String, // "TXN", "PARTY", "ITEM", "PRODUCTION"
+    val title: String,
+    val subtitle: String,
+    val amount: Double = 0.0,
+    val deletedAt: String = "",
+    val payloadJson: String = ""
+)
+
 data class PartyExtraMeta(
     val aadhar: String = "",
     val pan: String = "",
@@ -298,6 +309,7 @@ object AppPrefs {
     private const val KEY_TAX_GST_SETTINGS = "tax_gst_settings_json"
     private const val KEY_ITEM_SETTINGS = "item_settings_json"
     private const val KEY_PARTY_SETTINGS = "party_settings_json"
+    private const val KEY_TRASH_PREFIX = "firm_trash_"
 
     @Volatile var cachedCurrencySymbol: String = "₹"
     @Volatile var cachedDecimalPlaces: Int = 2
@@ -634,6 +646,34 @@ object AppPrefs {
             loyaltyPointsPer100 = settings.loyaltyPointsPer100.coerceIn(0.0, 100.0)
         )
         prefs(context).edit().putString(KEY_PARTY_SETTINGS, metaGson.toJson(clean)).apply()
+    }
+
+    fun getTrashEntries(context: Context, firmId: Long): List<TrashEntry> {
+        val raw = prefs(context).getString("$KEY_TRASH_PREFIX$firmId", "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val type = object : com.google.gson.reflect.TypeToken<List<TrashEntry>>() {}.type
+            metaGson.fromJson<List<TrashEntry>>(raw, type) ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addTrashEntry(context: Context, entry: TrashEntry) {
+        val cur = getTrashEntries(context, entry.firmId).toMutableList()
+        cur.removeAll { it.id == entry.id && it.kind == entry.kind }
+        cur.add(0, entry)
+        val trimmed = cur.take(100)
+        prefs(context).edit().putString("$KEY_TRASH_PREFIX${entry.firmId}", metaGson.toJson(trimmed)).apply()
+    }
+
+    fun removeTrashEntry(context: Context, firmId: Long, entryId: Long, kind: String) {
+        val cur = getTrashEntries(context, firmId).filterNot { it.id == entryId && it.kind == kind }
+        prefs(context).edit().putString("$KEY_TRASH_PREFIX$firmId", metaGson.toJson(cur)).apply()
+    }
+
+    fun clearTrash(context: Context, firmId: Long) {
+        prefs(context).edit().remove("$KEY_TRASH_PREFIX$firmId").apply()
     }
 
     fun clearFirmPrefs(context: Context, firmId: Long) {

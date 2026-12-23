@@ -625,7 +625,15 @@ fun BomFormulaEditorScreen(
                             fgVariants.forEach { v ->
                                 FilterChip(
                                     selected = selectedVariant.equals(v.name, true),
-                                    onClick = { selectedVariant = v.name },
+                                    onClick = {
+                                        selectedVariant = v.name
+                                        val exact = boms.find { it.fgId == selectedFg?.id && it.variantName.trim().equals(v.name.trim(), true) }
+                                        if (exact != null) {
+                                            outQtyText = fmtMfgNum(exact.outQty)
+                                            mats.clear(); mats.addAll(parseBomMaterials(exact.materialsJson))
+                                            extras.clear(); extras.addAll(parseBomExtras(exact.extraListJson))
+                                        }
+                                    },
                                     label = { Text(v.name, fontSize = 11.5.sp) }
                                 )
                             }
@@ -813,9 +821,10 @@ fun ManufacturingProduceScreen(
     fun pickMatchingBom(fgId: Long?, vName: String): BomEntity? {
         if (fgId == null) return null
         val cands = boms.filter { it.fgId == fgId }
-        return if (vName.isNotBlank()) {
-            cands.find { it.variantName.equals(vName, true) }
-                ?: cands.find { it.variantName.isBlank() }
+        val cleanV = vName.trim()
+        return if (cleanV.isNotBlank()) {
+            // Strict exact variant match only — never mix Common/All or another variant's BOM!
+            cands.find { it.variantName.trim().equals(cleanV, true) }
         } else {
             cands.find { it.variantName.isBlank() } ?: cands.firstOrNull()
         }
@@ -824,7 +833,7 @@ fun ManufacturingProduceScreen(
     var activeBom by remember(editingProduction?.id, selectedFg?.id, selectedVariant, boms.size) {
         mutableStateOf(
             if (editingProduction != null) boms.find { it.id == editingProduction.bomId } ?: pickMatchingBom(selectedFg?.id, selectedVariant)
-            else if (initialBom != null && initialBom.fgId == selectedFg?.id && (initialBom.variantName.equals(selectedVariant, true) || initialBom.variantName.isBlank())) initialBom
+            else if (initialBom != null && initialBom.fgId == selectedFg?.id && initialBom.variantName.trim().equals(selectedVariant.trim(), true)) initialBom
             else pickMatchingBom(selectedFg?.id, selectedVariant)
         )
     }
@@ -868,7 +877,7 @@ fun ManufacturingProduceScreen(
         }
     }
 
-    LaunchedEffect(editingProduction?.id) {
+    LaunchedEffect(editingProduction?.id, selectedFg?.id, selectedVariant, boms.size) {
         if (editingProduction != null) {
             val savedMats = AccountingEngine.parseProdMatsSnapshot(editingProduction)
             val savedExtras = AccountingEngine.parseProdExtrasSnapshot(editingProduction)
@@ -880,7 +889,9 @@ fun ManufacturingProduceScreen(
                 loadFromBom(activeBom)
             }
         } else {
-            loadFromBom(activeBom)
+            val matched = pickMatchingBom(selectedFg?.id, selectedVariant)
+            activeBom = matched
+            loadFromBom(matched)
         }
     }
 
