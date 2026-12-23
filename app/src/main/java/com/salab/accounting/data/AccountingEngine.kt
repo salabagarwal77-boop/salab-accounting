@@ -9,7 +9,9 @@ import com.salab.accounting.ui.SizeVariant
 import com.salab.accounting.ui.parseVariants
 import com.salab.accounting.ui.parseTxnMeta
 import com.salab.accounting.ui.variantsToJson
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlin.math.round
 
 /**
  * Single Source of Truth for double-entry accounting rules, atomic DB writes,
@@ -21,6 +23,27 @@ import kotlin.math.abs
 object AccountingEngine {
 
     private val gson = Gson()
+    private val idCounter = AtomicLong(0L)
+
+    /**
+     * Thread-safe monotonic ID generator preventing same-millisecond REPLACE collisions.
+     */
+    fun nextId(): Long {
+        val now = System.currentTimeMillis()
+        while (true) {
+            val prev = idCounter.get()
+            val next = if (now > prev) now else prev + 1L
+            if (idCounter.compareAndSet(prev, next)) return next
+        }
+    }
+
+    fun round2(value: Double): Double = round(value * 100.0) / 100.0
+
+    fun formatGstPct(pct: Double): String {
+        val clean = round2(pct)
+        return if (clean % 1.0 == 0.0) "${clean.toInt()}%"
+        else "${"%.2f".format(java.util.Locale.US, clean).trimEnd('0').trimEnd('.')}%"
+    }
     private val billLineListType = object : TypeToken<List<BillLine>>() {}.type
     private val godownMapType = object : TypeToken<MutableMap<String, Double>>() {}.type
     private val prodUsedListType = object : TypeToken<List<ProdUsedItem>>() {}.type
@@ -36,12 +59,12 @@ object AccountingEngine {
     val SINGLE_PAYMENT_TYPES = setOf(
         "Payment-In", "Payment-Out", "Expense", "Other Income",
         "Cash Adjust", "Bank Adjust", "Bank Transfer", "Transfer",
-        "Loan Receipt", "Loan EMI", "Asset Purchase", "Asset Sale", "Mfg Overhead"
+        "Loan Receipt", "Loan EMI", "Asset Purchase", "Asset Sale", "Mfg Overhead", "Opening Adj"
     )
     val NON_EXPENSE_MONEY_TYPES = setOf(
         "Cash Adjust", "Bank Adjust", "Bank Transfer", "Transfer",
         "Godown Transfer", "Stock Adjust", "Other Income",
-        "Loan Receipt", "Asset Purchase", "Asset Sale", "Mfg Overhead"
+        "Loan Receipt", "Asset Purchase", "Asset Sale", "Mfg Overhead", "Opening Adj"
     )
 
     // ---------- DATA MODELS ----------
@@ -100,7 +123,8 @@ object AccountingEngine {
         val qty: Double,
         val isFg: Boolean = false,
         val variantName: String = "",
-        val prevPurchRate: Double = 0.0
+        val prevPurchRate: Double = 0.0,
+        val appliedRate: Double = 0.0
     )
 
     data class PnLSummary(
@@ -153,15 +177,16 @@ object AccountingEngine {
         val tcsReceivable: Double = 0.0,
         val tdsPayable: Double = 0.0,
         val tdsReceivable: Double = 0.0,
-        val paymentDiscountNet: Double = 0.0
+        val paymentDiscountNet: Double = 0.0,
+        val gstRoundOffMismatchCount: Int = 0
     )
 
     // ---------- SAFE BASE64 TAG HELPERS ----------
 
-    private fun b64Enc(raw: String): String =
+    fun b64Enc(raw: String): String =
         Base64.encodeToString(raw.toByteArray(Charsets.UTF_8), Base64.NO_WRAP or Base64.URL_SAFE)
 
-    private fun b64Dec(enc: String): String = try {
+    fun b64Dec(enc: String): String = try {
         String(Base64.decode(enc, Base64.NO_WRAP or Base64.URL_SAFE), Charsets.UTF_8)
     } catch (_: Exception) { enc }
 
@@ -171,7 +196,7 @@ object AccountingEngine {
     }
 
     fun stripInternalTags(note: String): String = note
-        .replace(Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|GDN_XFER|STK_ADJ|XFER|USED|MFG_OH|PROD_ID|VAR|PAY|BANK|MATS|EX|BNAME|PONO|PODT|TIME|RCM|AF1|AF2|ECL|PDISC|TXNTX|TCS|TDS):[^\\]]*]"), "")
+        .replace(Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|GDN_XFER|STK_ADJ|OP_ADJ|XFER|USED|MFG_OH|PROD_ID|VAR|PAY|BANK|MATS|EX|BNAME|PONO|PODT|TIME|RCM|AF1|AF2|ECL|PDISC|TXNTX|TCS|TDS):[^\\]]*]"), "")
         .replace(Regex("\\s{2,}"), " ")
         .trim()
 
@@ -227,6 +252,81 @@ object AccountingEngine {
         val iid = p[0].toLongOrNull() ?: return null
         val d = p[2].toDoubleOrNull() ?: return null
         return StockAdjLink(iid, b64Dec(p[1]), d)
+    }
+
+    fun encodeOpeningAdjTag(signedDelta: Double): String = "[OP_ADJ:$signedDelta]"
+
+    fun parseOpeningAdjDelta(note: String): Double? = readTag(note, "OP_ADJ")?.toDoubleOrNull()
+
+    fun syncOpeningAdjTag(note: String, newAbsTotal: Double): String {
+        val oldSigned = parseOpeningAdjDelta(note) ?: 0.0
+        val newSigned = if (oldSigned < 0.0) -abs(newAbsTotal) else abs(newAbsTotal)
+        return encodeTag(note, "OP_ADJ", newSigned.toString())
+    }
+
+    /**
+     * Remaps all internal entity-ID tags embedded in TxnEntity.note during backup restore / FY archive clone.
+     */
+    fun remapTxnNoteTags(
+        rawNote: String,
+        partyIdMap: Map<Long, Long>,
+        itemIdMap: Map<Long, Long>,
+        chequeIdMap: Map<Long, Long>,
+        loanIdMap: Map<Long, Long>,
+        assetIdMap: Map<Long, Long>,
+        prodIdMap: Map<Long, Long>
+    ): String {
+        if (!rawNote.contains("[")) return rawNote
+        var n = rawNote
+        readTag(n, "CHQ_ID")?.toLongOrNull()?.let { oldId ->
+            chequeIdMap[oldId]?.let { n = encodeTag(n, "CHQ_ID", it.toString()) }
+        }
+        readTag(n, "LOAN_ID")?.toLongOrNull()?.let { oldId ->
+            loanIdMap[oldId]?.let { n = encodeTag(n, "LOAN_ID", it.toString()) }
+        }
+        readTag(n, "ASSET_ID")?.toLongOrNull()?.let { oldId ->
+            assetIdMap[oldId]?.let { n = encodeTag(n, "ASSET_ID", it.toString()) }
+        }
+        readTag(n, "PROD_ID")?.toLongOrNull()?.let { oldId ->
+            prodIdMap[oldId]?.let { n = encodeTag(n, "PROD_ID", it.toString()) }
+        }
+        parsePartyXferLink(n)?.let { x ->
+            val nf = partyIdMap[x.fromPartyId] ?: x.fromPartyId
+            val nt = partyIdMap[x.toPartyId] ?: x.toPartyId
+            n = encodeTag(n, "XFER", "$nf:$nt")
+        }
+        parseStockAdjLink(n)?.let { sa ->
+            val ni = itemIdMap[sa.itemId] ?: sa.itemId
+            n = encodeTag(n, "STK_ADJ", "$ni:${b64Enc(sa.variantName)}:${sa.signedDelta}")
+        }
+        parseGodownXferLink(n)?.let { gx ->
+            val ni = itemIdMap[gx.itemId] ?: gx.itemId
+            n = encodeTag(n, "GDN_XFER", "$ni:${b64Enc(gx.fromGodown)}:${b64Enc(gx.toGodown)}:${gx.qty}")
+        }
+        return n
+    }
+
+    /**
+     * Remaps item IDs inside ProductionEntity.note ([USED] and [MATS] base64 JSON snapshots).
+     */
+    fun remapProdNoteTags(rawNote: String, itemIdMap: Map<Long, Long>): String {
+        if (!rawNote.contains("[")) return rawNote
+        var n = rawNote
+        readTag(n, "USED")?.let { raw ->
+            try {
+                val list = gson.fromJson<List<ProdUsedItem>>(b64Dec(raw), prodUsedListType) ?: emptyList()
+                val remapped = list.map { u -> u.copy(itemId = itemIdMap[u.itemId] ?: u.itemId) }
+                n = encodeTag(n, "USED", b64Enc(gson.toJson(remapped)))
+            } catch (_: Exception) {}
+        }
+        readTag(n, "MATS")?.let { raw ->
+            try {
+                val list = gson.fromJson<List<com.salab.accounting.ui.BomMaterial>>(b64Dec(raw), bomMatListType) ?: emptyList()
+                val remapped = list.map { m -> m.copy(itemId = itemIdMap[m.itemId] ?: m.itemId) }
+                n = encodeTag(n, "MATS", b64Enc(gson.toJson(remapped)))
+            } catch (_: Exception) {}
+        }
+        return n
     }
 
     fun encodePartyXferTag(fromId: Long, toId: Long): String = "[XFER:$fromId:$toId]"
@@ -367,6 +467,7 @@ object AccountingEngine {
             "Purchase Return" -> netUnpaid
             "Payment-In" -> -(txn.total + payDisc)
             "Payment-Out" -> (txn.total + payDisc)
+            "Opening Adj" -> parseOpeningAdjDelta(txn.note) ?: 0.0
             else -> 0.0
         }
     }
@@ -379,6 +480,10 @@ object AccountingEngine {
             "Payment-Out" -> (t.total + parseTxnMeta(t.note, "").paymentDiscount.coerceAtLeast(0.0)) to 0.0
             "Sale Return" -> t.paidAmt to t.total // Cr = Credit Note, Dr = Refund paid to party
             "Purchase Return" -> t.total to t.paidAmt // Dr = Debit Note, Cr = Refund received from supplier
+            "Opening Adj" -> {
+                val d = parseOpeningAdjDelta(t.note) ?: 0.0
+                if (d >= 0.0) d to 0.0 else 0.0 to abs(d)
+            }
             "Transfer" -> {
                 val link = parsePartyXferLink(t.note)
                 when {
@@ -495,7 +600,7 @@ object AccountingEngine {
         val lines = safeParseBillLines(txn.itemsJson)
         val meta = parseTxnMeta(txn.note, "")
         if (lines.isEmpty()) {
-            val base = (txn.total - txn.extraCharge - txn.roundOff).coerceAtLeast(0.0)
+            val base = round2((txn.total - txn.extraCharge - txn.roundOff).coerceAtLeast(0.0))
             return BillTaxBreakdown(
                 grossLinesTaxable = base,
                 grossLinesTax = 0.0,
@@ -512,17 +617,20 @@ object AccountingEngine {
                 grandTotal = txn.total
             )
         }
-        val grossTaxable = lines.sumOf { it.taxable }
-        val grossTax = lines.sumOf { it.tax }
-        val grossTotal = lines.sumOf { it.total }
-        val bDisc = meta.billDiscAmt.coerceIn(0.0, grossTotal)
-        val afterDisc = (grossTotal - bDisc).coerceAtLeast(0.0)
+        val grossTaxable = round2(lines.sumOf { it.taxable })
+        val grossTax = round2(lines.sumOf { it.tax })
+        val grossTotal = round2(lines.sumOf { it.total })
+        val bDisc = round2(meta.billDiscAmt.coerceIn(0.0, grossTotal))
+        val afterDisc = round2((grossTotal - bDisc).coerceAtLeast(0.0))
         val factor = if (grossTotal > 0.0) (afterDisc / grossTotal).coerceIn(0.0, 1.0) else 1.0
-        val billTaxExtra = if (meta.billTaxPct > 0.0) afterDisc * (meta.billTaxPct / 100.0) else 0.0
-        val netTaxable = grossTaxable * factor
-        val netTax = (grossTax * factor) + billTaxExtra
-        val tcsAmt = meta.tcsAmt.coerceAtLeast(0.0)
-        val tdsAmt = meta.tdsAmt.coerceAtLeast(0.0)
+        val billTaxExtra = if (meta.billTaxPct > 0.0) round2(afterDisc * (meta.billTaxPct / 100.0)) else 0.0
+        val netTaxable = round2(grossTaxable * factor)
+        val netTax = round2((grossTax * factor) + billTaxExtra)
+        val tcsAmt = round2(meta.tcsAmt.coerceAtLeast(0.0))
+        val tdsAmt = round2(meta.tdsAmt.coerceAtLeast(0.0))
+        val igstAmt = if (txn.isInterState) netTax else 0.0
+        val cgstAmt = if (!txn.isInterState) round2(netTax / 2.0) else 0.0
+        val sgstAmt = if (!txn.isInterState) round2(netTax - cgstAmt) else 0.0
         return BillTaxBreakdown(
             grossLinesTaxable = grossTaxable,
             grossLinesTax = grossTax,
@@ -531,12 +639,12 @@ object AccountingEngine {
             discFactor = factor,
             netTaxable = netTaxable,
             netTax = netTax,
-            igst = if (txn.isInterState) netTax else 0.0,
-            cgst = if (!txn.isInterState) netTax / 2.0 else 0.0,
-            sgst = if (!txn.isInterState) netTax / 2.0 else 0.0,
-            extraCharge = txn.extraCharge,
-            roundOff = txn.roundOff,
-            grandTotal = txn.total,
+            igst = igstAmt,
+            cgst = cgstAmt,
+            sgst = sgstAmt,
+            extraCharge = round2(txn.extraCharge),
+            roundOff = round2(txn.roundOff),
+            grandTotal = round2(txn.total),
             billTaxExtra = billTaxExtra,
             tcsAmt = tcsAmt,
             tdsAmt = tdsAmt
@@ -1040,6 +1148,10 @@ object AccountingEngine {
         val dao = db.dao()
         val norm = normalizeTxn(rawTxn)
         db.withTransaction {
+            val existing = if (norm.id != 0L) dao.getTxnById(norm.id) else null
+            if (existing != null) {
+                return@withTransaction
+            }
             dao.insertTxn(norm)
             applyEffects(dao, norm, reverse = false)
         }
@@ -1140,7 +1252,7 @@ object AccountingEngine {
         val dao = db.dao()
         val noteClean = (reason.ifBlank { "Manual Stock Adjust" } + " " + encodeStockAdjTag(item.id, variantName, signedDelta)).trim()
         val adjTxn = TxnEntity(
-            id = System.currentTimeMillis(),
+            id = nextId(),
             firmId = firmId,
             type = "Stock Adjust",
             no = "ADJ",
@@ -1157,6 +1269,39 @@ object AccountingEngine {
             dao.insertTxn(adjTxn)
             applyEffects(dao, adjTxn, reverse = false)
         }
+    }
+
+    suspend fun applyOpeningPartyAdjust(
+        db: AppDatabase,
+        firmId: Long,
+        party: PartyEntity,
+        signedDelta: Double,
+        date: String,
+        reason: String
+    ): TxnEntity {
+        val dao = db.dao()
+        val noteClean = ("Opening Adj: ${reason.trim()}" + " " + encodeOpeningAdjTag(signedDelta)).trim()
+        val adjTxn = normalizeTxn(
+            TxnEntity(
+                id = nextId(),
+                firmId = firmId,
+                type = "Opening Adj",
+                no = "OP-ADJ",
+                date = date,
+                partyId = party.id,
+                partyName = party.name,
+                total = abs(signedDelta),
+                paidAmt = abs(signedDelta),
+                balDue = 0.0,
+                payMode = "Opening",
+                note = noteClean
+            )
+        )
+        db.withTransaction {
+            dao.insertTxn(adjTxn)
+            applyEffects(dao, adjTxn, reverse = false)
+        }
+        return adjTxn
     }
 
     suspend fun saveSizeMatrixWithAudit(
@@ -1179,7 +1324,7 @@ object AccountingEngine {
                 val delta = nv.stock - baseOldStock
                 if (abs(delta) > 0.0001) {
                     val adjTxn = TxnEntity(
-                        id = System.currentTimeMillis() + idx,
+                        id = nextId(),
                         firmId = firmId,
                         type = "Stock Adjust",
                         no = "SZ",
@@ -1212,7 +1357,7 @@ object AccountingEngine {
     ) {
         val dao = db.dao()
         val txn = TxnEntity(
-            id = System.currentTimeMillis(),
+            id = nextId(),
             firmId = firmId,
             type = "Godown Transfer",
             no = "GT",
@@ -1287,7 +1432,7 @@ object AccountingEngine {
         val exCost = if (extraCosts.isNotEmpty()) batchExtras.sumOf { it.amount } else extraOverheadBatch * factor
         val totalCost = rmCost + exCost
         val unitCost = if (qtyToProduce > 0.0) totalCost / qtyToProduce else 0.0
-        val prodId = productionIdOverride ?: System.currentTimeMillis()
+        val prodId = productionIdOverride ?: nextId()
         val cleanPay = payMode.ifBlank { "Cost Only" }
         val cleanBank = if (cleanPay == "Bank / UPI") bankName.trim() else ""
 
@@ -1296,7 +1441,7 @@ object AccountingEngine {
             batchMats.forEach { m ->
                 if (m.qty > 0.0 && m.itemId != 0L) {
                     applyStockDelta(dao, m.itemId, "", -m.qty)
-                    usedSnapshot.add(ProdUsedItem(itemId = m.itemId, qty = m.qty, isFg = false))
+                    usedSnapshot.add(ProdUsedItem(itemId = m.itemId, qty = m.qty, isFg = false, appliedRate = m.rate))
                 }
             }
             val fgFresh = dao.getItemById(bom.fgId)
@@ -1345,7 +1490,7 @@ object AccountingEngine {
                 dao.insertTxn(
                     normalizeTxn(
                         TxnEntity(
-                            id = prodId + 7L,
+                            id = nextId(),
                             firmId = firmId,
                             type = "Mfg Overhead",
                             no = "MFG",
@@ -1496,7 +1641,7 @@ object AccountingEngine {
                             seq += 1L
                             dao.insertTxn(
                                 TxnEntity(
-                                    id = System.currentTimeMillis() + seq,
+                                    id = nextId(),
                                     firmId = firmId,
                                     type = "Stock Adjust",
                                     no = "EDIT",
@@ -1517,7 +1662,7 @@ object AccountingEngine {
                             seq += 1L
                             dao.insertTxn(
                                 TxnEntity(
-                                    id = System.currentTimeMillis() + seq,
+                                    id = nextId(),
                                     firmId = firmId,
                                     type = "Stock Adjust",
                                     no = "DEL",
@@ -1535,7 +1680,7 @@ object AccountingEngine {
                     if (abs(delta) > 0.0001) {
                         dao.insertTxn(
                             TxnEntity(
-                                id = System.currentTimeMillis(),
+                                id = nextId(),
                                 firmId = firmId,
                                 type = "Stock Adjust",
                                 no = "EDIT",
@@ -1575,7 +1720,7 @@ object AccountingEngine {
             }
             val linkedTxn = normalizeTxn(
                 TxnEntity(
-                    id = System.currentTimeMillis(),
+                    id = nextId(),
                     firmId = cheque.firmId,
                     type = txnType,
                     no = "CHQ-${cheque.chequeNo.ifBlank { cheque.id.toString().takeLast(4) }}",
@@ -1636,7 +1781,7 @@ object AccountingEngine {
             if (creditToMoney && loan.principal > 0.0) {
                 val receiptTxn = normalizeTxn(
                     TxnEntity(
-                        id = System.currentTimeMillis() + 1,
+                        id = nextId(),
                         firmId = loan.firmId,
                         type = "Loan Receipt",
                         no = "LN",
@@ -1671,7 +1816,7 @@ object AccountingEngine {
         if (total <= 0.0) return
         val emiTxn = normalizeTxn(
             TxnEntity(
-                id = System.currentTimeMillis(),
+                id = nextId(),
                 firmId = loan.firmId,
                 type = "Loan EMI",
                 no = "EMI",
@@ -1718,7 +1863,7 @@ object AccountingEngine {
             if (recordPurchasePayment && asset.value > 0.0) {
                 val pTxn = normalizeTxn(
                     TxnEntity(
-                        id = System.currentTimeMillis() + 1,
+                        id = nextId(),
                         firmId = asset.firmId,
                         type = "Asset Purchase",
                         no = "FA",
@@ -1748,7 +1893,7 @@ object AccountingEngine {
         val dao = db.dao()
         val sTxn = normalizeTxn(
             TxnEntity(
-                id = System.currentTimeMillis(),
+                id = nextId(),
                 firmId = asset.firmId,
                 type = "Asset Sale",
                 no = "FA-S",
@@ -1887,6 +2032,15 @@ object AccountingEngine {
         val dupInv = txns.filter { it.type in INVOICE_TYPES && it.no.isNotBlank() }
             .groupBy { it.type to it.no.trim().lowercase() }
             .count { it.value.size > 1 }
+        val gstRoundOffDrift = txns.count { t ->
+            if (t.type !in setOf("Sale", "Purchase", "Sale Return", "Purchase Return")) false
+            else if (safeParseBillLines(t.itemsJson).isEmpty()) false
+            else {
+                val b = effectiveBillTaxBreakdown(t)
+                val expected = (b.netTaxable + b.netTax + b.extraCharge + b.roundOff + b.tcsAmt - b.tdsAmt).coerceAtLeast(0.0)
+                abs(expected - t.total) > 0.05
+            }
+        }
 
         val tb = computeTrialBalance("", "", parties, items, banks, loans, assets, txns, prods)
         val pnl = computePnLSummary("", "", items, txns, prods)
@@ -1930,7 +2084,8 @@ object AccountingEngine {
             tcsReceivable = tcsRecv.coerceAtLeast(0.0),
             tdsPayable = tdsPay.coerceAtLeast(0.0),
             tdsReceivable = tdsRecv.coerceAtLeast(0.0),
-            paymentDiscountNet = pnl.paymentDiscountReceived - pnl.paymentDiscountAllowed
+            paymentDiscountNet = pnl.paymentDiscountReceived - pnl.paymentDiscountAllowed,
+            gstRoundOffMismatchCount = gstRoundOffDrift
         )
     }
 

@@ -1,6 +1,7 @@
 package com.salab.accounting.data
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -296,16 +297,51 @@ object JsonBackupImporter {
             }
         }
 
-        // 4. Transactions (remap id + firmId + partyId + BillLine.itemId)
+        // Pre-allocate ID maps for Productions, Cheques, Loans, Assets so TxnEntity.note tags remap cleanly
+        val prodIdMap = mutableMapOf<Long, Long>()
+        root.getAsJsonArray("productions")?.forEach { el ->
+            val oldId = el.asJsonObject.optLong("id", 0L)
+            if (oldId != 0L) prodIdMap[oldId] = nextId()
+        }
+        val chequeIdMap = mutableMapOf<Long, Long>()
+        root.getAsJsonArray("cheques")?.forEach { el ->
+            val oldId = el.asJsonObject.optLong("id", 0L)
+            if (oldId != 0L) chequeIdMap[oldId] = nextId()
+        }
+        val loanIdMap = mutableMapOf<Long, Long>()
+        root.getAsJsonArray("loans")?.forEach { el ->
+            val oldId = el.asJsonObject.optLong("id", 0L)
+            if (oldId != 0L) loanIdMap[oldId] = nextId()
+        }
+        val assetIdMap = mutableMapOf<Long, Long>()
+        root.getAsJsonArray("assets")?.forEach { el ->
+            val oldId = el.asJsonObject.optLong("id", 0L)
+            if (oldId != 0L) assetIdMap[oldId] = nextId()
+        }
+
+        // 4. Transactions (remap id + firmId + partyId + BillLine.itemId + internal note tags)
+        val txnIdMap = mutableMapOf<Long, Long>()
         val txns = mutableListOf<TxnEntity>()
         root.getAsJsonArray("txns")?.forEach { el ->
             val o = el.asJsonObject
+            val oldTid = o.optLong("id", 0L)
+            val newTid = nextId()
+            if (oldTid != 0L) txnIdMap[oldTid] = newTid
             val oldPid = o.optLong("partyId", 0L)
             val newPid = if (oldPid != 0L) (partyIdMap[oldPid] ?: 0L) else 0L
             val rawItemsJson = o.get("items")?.toString() ?: o.optString("itemsJson", "[]")
+            val remappedNote = AccountingEngine.remapTxnNoteTags(
+                rawNote = o.optString("note"),
+                partyIdMap = partyIdMap,
+                itemIdMap = itemIdMap,
+                chequeIdMap = chequeIdMap,
+                loanIdMap = loanIdMap,
+                assetIdMap = assetIdMap,
+                prodIdMap = prodIdMap
+            )
             txns.add(
                 TxnEntity(
-                    id = nextId(),
+                    id = newTid,
                     firmId = mapFirm(o.optLong("firmId")),
                     type = o.optString("type"),
                     no = o.optString("no"),
@@ -316,7 +352,7 @@ object JsonBackupImporter {
                     paidAmt = o.optDouble("paidAmt", 0.0),
                     balDue = o.optDouble("balDue", 0.0),
                     payMode = o.optString("payMode", "Cash"),
-                    note = o.optString("note"),
+                    note = remappedNote,
                     itemsJson = remapItemIdsInJson(rawItemsJson),
                     dueDate = o.optString("dueDate"),
                     transport = o.optString("transport"),
@@ -383,15 +419,17 @@ object JsonBackupImporter {
         }
         if (banks.isNotEmpty()) dao.insertBanks(banks)
 
-        // 7. Productions (remap id + firmId + bomId + fgId)
+        // 7. Productions (remap id + firmId + bomId + fgId + USED/MATS note snapshots)
         val prods = mutableListOf<ProductionEntity>()
         root.getAsJsonArray("productions")?.forEach { el ->
             val o = el.asJsonObject
+            val oldProdId = o.optLong("id", 0L)
+            val newProdId = if (oldProdId != 0L) (prodIdMap[oldProdId] ?: nextId()) else nextId()
             val oldBom = o.optLong("bomId", 0L)
             val oldFg = o.optLong("fgId", 0L)
             prods.add(
                 ProductionEntity(
-                    id = nextId(),
+                    id = newProdId,
                     firmId = mapFirm(o.optLong("firmId")),
                     bomId = if (oldBom != 0L) (bomIdMap[oldBom] ?: 0L) else 0L,
                     fgId = if (oldFg != 0L) (itemIdMap[oldFg] ?: 0L) else 0L,
@@ -400,18 +438,20 @@ object JsonBackupImporter {
                     totalCost = o.optDouble("totalCost", 0.0),
                     unitCost = o.optDouble("unitCost", 0.0),
                     date = o.optString("date"),
-                    note = o.optString("note")
+                    note = AccountingEngine.remapProdNoteTags(o.optString("note"), itemIdMap)
                 )
             )
         }
         if (prods.isNotEmpty()) dao.insertProductions(prods)
 
-        // 8. Cheques
+        // 8. Cheques (using pre-allocated IDs for CHQ_ID tag integrity)
         root.getAsJsonArray("cheques")?.forEach { el ->
             val o = el.asJsonObject
+            val oldId = o.optLong("id", 0L)
+            val newId = if (oldId != 0L) (chequeIdMap[oldId] ?: nextId()) else nextId()
             dao.insertCheque(
                 ChequeEntity(
-                    id = nextId(),
+                    id = newId,
                     firmId = mapFirm(o.optLong("firmId")),
                     partyName = o.optString("partyName"),
                     bankName = o.optString("bankName"),
@@ -424,12 +464,14 @@ object JsonBackupImporter {
             )
         }
 
-        // 9. Loans
+        // 9. Loans (using pre-allocated IDs for LOAN_ID tag integrity)
         root.getAsJsonArray("loans")?.forEach { el ->
             val o = el.asJsonObject
+            val oldId = o.optLong("id", 0L)
+            val newId = if (oldId != 0L) (loanIdMap[oldId] ?: nextId()) else nextId()
             dao.insertLoan(
                 LoanEntity(
-                    id = nextId(),
+                    id = newId,
                     firmId = mapFirm(o.optLong("firmId")),
                     title = o.optString("title"),
                     lender = o.optString("lender"),
@@ -441,12 +483,14 @@ object JsonBackupImporter {
             )
         }
 
-        // 10. Assets
+        // 10. Assets (using pre-allocated IDs for ASSET_ID tag integrity)
         root.getAsJsonArray("assets")?.forEach { el ->
             val o = el.asJsonObject
+            val oldId = o.optLong("id", 0L)
+            val newId = if (oldId != 0L) (assetIdMap[oldId] ?: nextId()) else nextId()
             dao.insertAsset(
                 AssetEntity(
-                    id = nextId(),
+                    id = newId,
                     firmId = mapFirm(o.optLong("firmId")),
                     name = o.optString("name"),
                     category = o.optString("category", "Equipment"),
@@ -467,6 +511,58 @@ object JsonBackupImporter {
                     location = o.optString("location")
                 )
             )
+        }
+
+        // 12. Restore per-firm extended preferences (custom GST slabs, Rate Card hidden list, FY lock date, reconciled txns, opening audit log)
+        if (context != null) {
+            if (root.has("taxGstSettings") && root.get("taxGstSettings").isJsonObject) {
+                try {
+                    val backedTax = Gson().fromJson(root.getAsJsonObject("taxGstSettings"), com.salab.accounting.ui.TaxGstSettings::class.java)
+                    if (backedTax != null && backedTax.taxSlabs.isNotEmpty()) {
+                        val curTax = AppPrefs.getTaxGstSettings(context)
+                        val mergedSlabs = (curTax.taxSlabs + backedTax.taxSlabs)
+                            .map { AccountingEngine.round2(it) }
+                            .filter { it in 0.0..100.0 }
+                            .distinct()
+                            .sorted()
+                        AppPrefs.setTaxGstSettings(context, curTax.copy(taxSlabs = mergedSlabs))
+                    }
+                } catch (_: Exception) {}
+            }
+            val rcObj = if (root.has("rateCardHiddenItems") && root.get("rateCardHiddenItems").isJsonObject) root.getAsJsonObject("rateCardHiddenItems") else null
+            val lockObj = if (root.has("firmLockDates") && root.get("firmLockDates").isJsonObject) root.getAsJsonObject("firmLockDates") else null
+            val recObj = if (root.has("reconciledTxnIds") && root.get("reconciledTxnIds").isJsonObject) root.getAsJsonObject("reconciledTxnIds") else null
+            val auditObj = if (root.has("openingAuditLogs") && root.get("openingAuditLogs").isJsonObject) root.getAsJsonObject("openingAuditLogs") else null
+            val gRestore = Gson()
+            firmIdMap.forEach { (oldFid, newFid) ->
+                val fKey = oldFid.toString()
+                if (rcObj != null && rcObj.has(fKey) && rcObj.get(fKey).isJsonArray) {
+                    val mappedHidden = rcObj.getAsJsonArray(fKey).mapNotNull { el ->
+                        try { itemIdMap[el.asLong] } catch (_: Exception) { null }
+                    }.toSet()
+                    AppPrefs.setRateCardHiddenItemIds(context, newFid, mappedHidden)
+                }
+                if (lockObj != null && lockObj.has(fKey) && !lockObj.get(fKey).isJsonNull) {
+                    val ld = try { lockObj.get(fKey).asString.trim() } catch (_: Exception) { "" }
+                    if (ld.isNotBlank()) AppPrefs.setFirmLockDate(context, newFid, ld)
+                }
+                if (recObj != null && recObj.has(fKey) && recObj.get(fKey).isJsonArray) {
+                    val mappedRec = recObj.getAsJsonArray(fKey).mapNotNull { el ->
+                        try { txnIdMap[el.asLong] } catch (_: Exception) { null }
+                    }.toSet()
+                    AppPrefs.setReconciledTxnIds(context, newFid, mappedRec)
+                }
+                if (auditObj != null && auditObj.has(fKey) && auditObj.get(fKey).isJsonArray) {
+                    val mappedAudits = auditObj.getAsJsonArray(fKey).mapNotNull { el ->
+                        try {
+                            val entry = gRestore.fromJson(el, com.salab.accounting.ui.OpeningAuditEntry::class.java)
+                            val remappedTarget = if (entry.kind == "ITEM") (itemIdMap[entry.targetId] ?: entry.targetId) else (partyIdMap[entry.targetId] ?: entry.targetId)
+                            entry.copy(id = nextId(), firmId = newFid, targetId = remappedTarget)
+                        } catch (_: Exception) { null }
+                    }
+                    if (mappedAudits.isNotEmpty()) AppPrefs.setOpeningAuditLog(context, newFid, mappedAudits)
+                }
+            }
         }
 
         return ImportSummary(
@@ -513,7 +609,8 @@ object JsonBackupImporter {
         clearProductions: Boolean,
         clearSettledCheques: Boolean,
         dao: AppDao,
-        context: Context
+        context: Context,
+        db: AppDatabase? = null
     ): CloseFyResult {
         return try {
             val cleanClosing = closingFyLabel.trim().ifBlank { "FY" }
@@ -562,65 +659,69 @@ object JsonBackupImporter {
                 archivedName = archSum.restoredFirmNames.firstOrNull() ?: ""
             }
 
-            // STEP 4: Bake live closing bank balances into opening balances
-            if (updatedBanks.isNotEmpty()) {
-                dao.insertBanks(updatedBanks)
-            }
-
-            // STEP 5: Clear closed FY transactions
-            dao.deleteTxnsByFirm(firm.id)
-
-            // STEP 6: Bring forward closing Cash In-Hand as single Opening Cash entry in new FY
-            if (abs(closingCash) > 0.009) {
-                dao.insertTxn(
-                    TxnEntity(
-                        id = System.currentTimeMillis(),
-                        firmId = firm.id,
-                        type = "Cash Adjust",
-                        no = "OP-1",
-                        date = newFyStartDate.ifBlank { "2026-04-01" },
-                        partyName = if (closingCash >= 0.0) "Opening Cash Balance (+)" else "Opening Cash Balance (-)",
-                        total = abs(closingCash),
-                        paidAmt = abs(closingCash),
-                        balDue = 0.0,
-                        payMode = "Cash",
-                        note = "Brought forward from $cleanClosing"
-                    )
-                )
-            }
-            if (abs(carriedUnassignedViaOpeningTxn) > 0.009) {
-                dao.insertTxn(
-                    TxnEntity(
-                        id = System.currentTimeMillis() + 2,
-                        firmId = firm.id,
-                        type = "Bank Adjust",
-                        no = "OP-B1",
-                        date = newFyStartDate.ifBlank { "2026-04-01" },
-                        partyName = if (carriedUnassignedViaOpeningTxn >= 0.0) "Opening Bank Balance (+)" else "Opening Bank Balance (-)",
-                        total = abs(carriedUnassignedViaOpeningTxn),
-                        paidAmt = abs(carriedUnassignedViaOpeningTxn),
-                        balDue = 0.0,
-                        payMode = "Bank / UPI",
-                        bankName = "",
-                        note = "Unassigned Bank/UPI brought forward from $cleanClosing"
-                    )
-                )
-            }
-
-            // STEP 7: Optionally clear old production logs (BOM formulas & item stock stay intact)
-            if (clearProductions) {
-                dao.deleteProductionsByFirm(firm.id)
-            }
-
-            // STEP 8: Optionally remove settled cheques (Pending cheques stay safe)
-            if (clearSettledCheques) {
-                oldCheques.filter { !it.status.equals("Pending", ignoreCase = true) }.forEach { chq ->
-                    dao.deleteCheque(chq)
+            val applyRollover: suspend () -> Unit = {
+                // STEP 4: Bake live closing bank balances into opening balances
+                if (updatedBanks.isNotEmpty()) {
+                    dao.insertBanks(updatedBanks)
                 }
-            }
 
-            // STEP 9: Reset invoice numbering & record active FY label
-            dao.insertFirm(firm.copy(invStart = 1))
+                // STEP 5: Clear closed FY transactions
+                dao.deleteTxnsByFirm(firm.id)
+
+                // STEP 6: Bring forward closing Cash In-Hand as single Opening Cash entry in new FY
+                if (abs(closingCash) > 0.009) {
+                    dao.insertTxn(
+                        TxnEntity(
+                            id = AccountingEngine.nextId(),
+                            firmId = firm.id,
+                            type = "Cash Adjust",
+                            no = "OP-1",
+                            date = newFyStartDate.ifBlank { "2026-04-01" },
+                            partyName = if (closingCash >= 0.0) "Opening Cash Balance (+)" else "Opening Cash Balance (-)",
+                            total = abs(closingCash),
+                            paidAmt = abs(closingCash),
+                            balDue = 0.0,
+                            payMode = "Cash",
+                            note = "Brought forward from $cleanClosing"
+                        )
+                    )
+                }
+                if (abs(carriedUnassignedViaOpeningTxn) > 0.009) {
+                    dao.insertTxn(
+                        TxnEntity(
+                            id = AccountingEngine.nextId(),
+                            firmId = firm.id,
+                            type = "Bank Adjust",
+                            no = "OP-B1",
+                            date = newFyStartDate.ifBlank { "2026-04-01" },
+                            partyName = if (carriedUnassignedViaOpeningTxn >= 0.0) "Opening Bank Balance (+)" else "Opening Bank Balance (-)",
+                            total = abs(carriedUnassignedViaOpeningTxn),
+                            paidAmt = abs(carriedUnassignedViaOpeningTxn),
+                            balDue = 0.0,
+                            payMode = "Bank / UPI",
+                            bankName = "",
+                            note = "Unassigned Bank/UPI brought forward from $cleanClosing"
+                        )
+                    )
+                }
+
+                // STEP 7: Optionally clear old production logs (BOM formulas & item stock stay intact)
+                if (clearProductions) {
+                    dao.deleteProductionsByFirm(firm.id)
+                }
+
+                // STEP 8: Optionally remove settled cheques (Pending cheques stay safe)
+                if (clearSettledCheques) {
+                    oldCheques.filter { !it.status.equals("Pending", ignoreCase = true) }.forEach { chq ->
+                        dao.deleteCheque(chq)
+                    }
+                }
+
+                // STEP 9: Reset invoice numbering
+                dao.insertFirm(firm.copy(invStart = 1))
+            }
+            if (db != null) db.withTransaction { applyRollover() } else applyRollover()
+            AppPrefs.setReconciledTxnIds(context, firm.id, emptySet())
             AppPrefs.setFirmActiveFy(context, firm.id, cleanNext)
 
             CloseFyResult(
