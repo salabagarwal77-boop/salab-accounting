@@ -2268,6 +2268,9 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     }
 
     if (paymentDialogType != null && activeFirmId != null) {
+        val nextPayNo = if (paymentDialogType == "Payment-In" || paymentDialogType == "Payment-Out") {
+            AccountingEngine.nextVoucherNumber(txns, paymentDialogType!!, activeFirm?.invStart ?: 1)
+        } else ""
         PaymentEntryDialog(
             firmId = activeFirmId!!,
             type = paymentDialogType!!,
@@ -2275,6 +2278,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             banks = banks,
             txns = txns,
             initialParty = initialPartyForVoucher,
+            nextVoucherNo = nextPayNo,
             onDismiss = { paymentDialogType = null; initialPartyForVoucher = null },
             onSave = { txn, _ ->
                 if (AppPrefs.isDateLocked(context, txn.firmId, txn.date)) {
@@ -2287,7 +2291,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 paymentDialogType = null
                 initialPartyForVoucher = null
                 if (viewingParty == null) selectedTab = "txns"
-                Toast.makeText(context, "${txn.type} Saved!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "${txn.type}${if (txn.no.isNotBlank()) " #${txn.no}" else ""} Saved!", Toast.LENGTH_SHORT).show()
             }
         )
     }

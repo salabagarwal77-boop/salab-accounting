@@ -37,6 +37,7 @@ import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -292,7 +293,17 @@ fun TransactionDetailEditSheet(
     val db = remember { AppDatabase.get(context) }
 
     val isSinglePaymentType = txn.type in AccountingEngine.SINGLE_PAYMENT_TYPES
+    val isPartyPayment = txn.type == "Payment-In" || txn.type == "Payment-Out"
     val isNonAmountAdjustType = txn.type in setOf("Godown Transfer", "Stock Adjust")
+    val origBillAllocs = remember(txn.id, txn.note) {
+        if (isPartyPayment) AccountingEngine.parseBillAllocTag(txn.note) else emptyList()
+    }
+    var refTxns by remember(firm.id, txn.id) { mutableStateOf<List<TxnEntity>>(emptyList()) }
+    LaunchedEffect(firm.id, txn.id, origBillAllocs.size) {
+        if (isPartyPayment && origBillAllocs.isNotEmpty()) {
+            refTxns = withContext(Dispatchers.IO) { dao.getTxnsForFirm(firm.id) }
+        }
+    }
     var no by remember { mutableStateOf(txn.no) }
     var date by remember { mutableStateOf(txn.date) }
     var totalText by remember { mutableStateOf(txn.total.toString()) }
@@ -406,6 +417,23 @@ fun TransactionDetailEditSheet(
                         IconButton(onClick = { NativeExportUtils.generateInvoicePdf(context, firm, txn, includeBankSign, partyShipAddr, pdfTemplate, printingBank, fitSinglePage, party) }) {
                             Icon(Icons.Default.PictureAsPdf, contentDescription = "PDF", tint = BrandBlue)
                         }
+                    } else if (isPartyPayment) {
+                        IconButton(onClick = {
+                            scope.launch {
+                                val allFirmTxns = if (refTxns.isNotEmpty()) refTxns else withContext(Dispatchers.IO) { dao.getTxnsForFirm(firm.id) }
+                                NativeExportUtils.sharePaymentReceiptText(context, firm, txn, party, allFirmTxns)
+                            }
+                        }) {
+                            Icon(Icons.Default.Share, contentDescription = "Share Text Receipt", tint = SuccessGreen)
+                        }
+                        IconButton(onClick = {
+                            scope.launch {
+                                val allFirmTxns = if (refTxns.isNotEmpty()) refTxns else withContext(Dispatchers.IO) { dao.getTxnsForFirm(firm.id) }
+                                NativeExportUtils.generatePaymentReceiptPdf(context, firm, txn, party, allFirmTxns, includeBankSign, printingBank, false)
+                            }
+                        }) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = "Payment Receipt PDF", tint = BrandBlue)
+                        }
                     }
                     IconButton(onClick = {
                         if (AppPrefs.isDateLocked(context, firm.id, txn.date)) {
@@ -515,6 +543,64 @@ fun TransactionDetailEditSheet(
                             FilterChip(selected = fitSinglePage, onClick = { fitSinglePage = !fitSinglePage }, label = { Text(if (fitSinglePage) "1-Page A4" else "Multi-Page", fontSize = 10.sp) })
                             listOf("Boxed", "Traditional", "Tally", "Classic", "Compact").forEach { tpl ->
                                 FilterChip(selected = pdfTemplate == tpl, onClick = { pdfTemplate = tpl }, label = { Text(tpl, fontSize = 10.sp) })
+                            }
+                        }
+                    } else if (isPartyPayment) {
+                        if (origBillAllocs.isNotEmpty()) {
+                            Surface(
+                                color = BgLight,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("Linked Bills (${origBillAllocs.size})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                                    val billMap = refTxns.associateBy { it.id }
+                                    origBillAllocs.forEach { a ->
+                                        val b = billMap[a.txnId]
+                                        val lbl = if (b != null) "${b.no.ifBlank { "Bill" }} • ${b.date}" else "Ref #${a.txnId.toString().takeLast(6)}"
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(lbl, fontSize = 11.sp, color = TextDark)
+                                            Text("₹ %.2f".format(Locale.US, a.amount), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = SuccessGreen)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            FilterChip(
+                                selected = includeBankSign,
+                                onClick = { includeBankSign = !includeBankSign },
+                                label = { Text(if (includeBankSign) "Bank/Sign ON" else "Clean PDF", fontSize = 11.sp) }
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        val allFirmTxns = if (refTxns.isNotEmpty()) refTxns else withContext(Dispatchers.IO) { dao.getTxnsForFirm(firm.id) }
+                                        NativeExportUtils.sharePaymentReceiptText(context, firm, txn, party, allFirmTxns)
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Share, null, tint = SuccessGreen, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("WhatsApp", fontSize = 11.sp, color = SuccessGreen, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        val allFirmTxns = if (refTxns.isNotEmpty()) refTxns else withContext(Dispatchers.IO) { dao.getTxnsForFirm(firm.id) }
+                                        NativeExportUtils.generatePaymentReceiptPdf(context, firm, txn, party, allFirmTxns, includeBankSign, printingBank, false)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Receipt PDF", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         }
                     }

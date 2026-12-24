@@ -273,6 +273,259 @@ fun AddEditPartyDialog(
 
 // ---------- PARTY DETAILS SHEET ----------
 
+private data class PartyAgeingStats(
+    val b0: Double, val c0: Int,
+    val b30: Double, val c30: Int,
+    val b60: Double, val c60: Int,
+    val b90: Double, val c90: Int,
+    val total: Double
+)
+
+private data class AgeingChipSpec(
+    val key: String,
+    val label: String,
+    val amount: Double,
+    val count: Int,
+    val tint: Color
+)
+
+@Composable
+private fun PartyPendingBillsCard(
+    pendingBills: List<AccountingEngine.PendingBillRow>,
+    isReceivable: Boolean,
+    onOpenBill: ((TxnEntity) -> Unit)?
+) {
+    var expanded by remember { mutableStateOf(true) }
+    var selectedBucket by remember(pendingBills.size, isReceivable) { mutableStateOf("All") }
+    var showAllRows by remember(selectedBucket, pendingBills.size) { mutableStateOf(false) }
+
+    val bucketTotals = remember(pendingBills) {
+        var s0 = 0.0; var n0 = 0
+        var s30 = 0.0; var n30 = 0
+        var s60 = 0.0; var n60 = 0
+        var s90 = 0.0; var n90 = 0
+        pendingBills.forEach { pb ->
+            when {
+                pb.ageDays <= 30L -> { s0 += pb.remainingDue; n0++ }
+                pb.ageDays <= 60L -> { s30 += pb.remainingDue; n30++ }
+                pb.ageDays <= 90L -> { s60 += pb.remainingDue; n60++ }
+                else -> { s90 += pb.remainingDue; n90++ }
+            }
+        }
+        PartyAgeingStats(
+            b0 = AccountingEngine.round2(s0), c0 = n0,
+            b30 = AccountingEngine.round2(s30), c30 = n30,
+            b60 = AccountingEngine.round2(s60), c60 = n60,
+            b90 = AccountingEngine.round2(s90), c90 = n90,
+            total = AccountingEngine.round2(s0 + s30 + s60 + s90)
+        )
+    }
+
+    val filteredBills = remember(pendingBills, selectedBucket) {
+        when (selectedBucket) {
+            "0-30" -> pendingBills.filter { it.ageDays <= 30L }
+            "31-60" -> pendingBills.filter { it.ageDays in 31L..60L }
+            "61-90" -> pendingBills.filter { it.ageDays in 61L..90L }
+            "90+" -> pendingBills.filter { it.ageDays > 90L }
+            else -> pendingBills
+        }
+    }
+    val visibleBills = if (showAllRows) filteredBills else filteredBills.take(5)
+
+    Surface(
+        color = Color.White,
+        shape = RoundedCornerShape(14.dp),
+        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, Color(0xFFDBEAFE)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                    Text(
+                        "Pending Bills (${pendingBills.size})",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = BrandBlue,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "${if (isReceivable) "Receivable" else "Payable"} • Tap bucket to filter",
+                        fontSize = 10.5.sp,
+                        color = TextMuted
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "₹${fmtItemNum(bucketTotals.total)}",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (bucketTotals.b90 > 0.005) SaleRed else if (isReceivable) SuccessGreen else WarningOrange,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Icon(
+                        if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (expanded) "Collapse" else "Expand",
+                        tint = TextMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Ageing Bucket Chips (0-30d, 31-60d, 61-90d, 90+d)
+            val bucketSpecs = listOf(
+                AgeingChipSpec("All", "All", bucketTotals.total, pendingBills.size, BrandBlue),
+                AgeingChipSpec("0-30", "0–30d", bucketTotals.b0, bucketTotals.c0, SuccessGreen),
+                AgeingChipSpec("31-60", "31–60d", bucketTotals.b30, bucketTotals.c30, WarningOrange),
+                AgeingChipSpec("61-90", "61–90d", bucketTotals.b60, bucketTotals.c60, Color(0xFFC2410C)),
+                AgeingChipSpec("90+", "90+d", bucketTotals.b90, bucketTotals.c90, SaleRed)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                bucketSpecs.forEach { spec ->
+                    val isSel = selectedBucket == spec.key
+                    val activeTint = if (spec.amount > 0.005 || spec.key == "All") spec.tint else TextMuted
+                    Surface(
+                        color = if (isSel) activeTint.copy(alpha = 0.14f) else Color(0xFFF8FAFC),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            if (isSel) 1.3.dp else 0.9.dp,
+                            if (isSel) activeTint else Color(0xFFE2E8F0)
+                        ),
+                        modifier = Modifier.clickable {
+                            selectedBucket = if (isSel && spec.key != "All") "All" else spec.key
+                            if (!expanded) expanded = true
+                        }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                if (spec.count > 0) "${spec.label} (${spec.count})" else spec.label,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = activeTint,
+                                maxLines = 1
+                            )
+                            Text(
+                                "₹${fmtItemNum(spec.amount)}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (spec.amount > 0.005) activeTint else TextMuted,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (expanded) {
+                HorizontalDivider(color = Color(0xFFF1F5F9))
+                if (filteredBills.isEmpty()) {
+                    Text(
+                        "Is ageing bucket me koi pending bill nahi hai.",
+                        fontSize = 11.5.sp,
+                        color = TextMuted,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        visibleBills.forEach { pb ->
+                            val ageColor = when {
+                                pb.ageDays > 90L -> SaleRed
+                                pb.ageDays > 60L -> Color(0xFFC2410C)
+                                pb.ageDays > 30L -> WarningOrange
+                                else -> SuccessGreen
+                            }
+                            Surface(
+                                color = Color(0xFFF8FAFC),
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(0.8.dp, Color(0xFFE2E8F0)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenBill?.invoke(pb.txn) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                "${pb.txn.no.ifBlank { "Bill" }} • ${formatDisplayDateShort(pb.txn.date)}",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = TextDark,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Surface(
+                                                color = ageColor.copy(alpha = 0.13f),
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    "${pb.ageDays}d",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = ageColor,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                        if (pb.allocatedPaid > 0.005) {
+                                            Text(
+                                                "Orig ₹${fmtItemNum(pb.originalDue)} • Paid/Adj ₹${fmtItemNum(pb.allocatedPaid)}",
+                                                fontSize = 10.sp,
+                                                color = TextMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        "₹${fmtItemNum(pb.remainingDue)}",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (pb.ageDays > 60L) SaleRed else TextDark,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                        if (filteredBills.size > 5) {
+                            Text(
+                                if (showAllRows) "Show less" else "Show all ${filteredBills.size} pending bills",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BrandBlue,
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .clickable { showAllRows = !showAllRows }
+                                    .padding(vertical = 4.dp, horizontal = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PartyDetailsSheet(
@@ -297,6 +550,13 @@ fun PartyDetailsSheet(
     val partyMeta = AppPrefs.getPartyMeta(context, party.id)
     val liveLoyaltyPts = remember(party.id, partyMeta.openingLoyaltyPoints, partyTxns, ptyCfg.loyaltyPointsPer100) {
         AccountingEngine.computePartyLoyaltyPoints(party.id, partyMeta.openingLoyaltyPoints, ptyCfg.loyaltyPointsPer100, partyTxns)
+    }
+    val todayStr = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+    val isPartyReceivable = party.bal >= 0.0
+    val pendingBills = remember(party.id, party.bal, partyTxns, todayStr) {
+        if (abs(party.bal) > 0.005) {
+            AccountingEngine.computePendingBills(party.id, isPartyReceivable, partyTxns, todayStr)
+        } else emptyList()
     }
     var confirmDelete by remember { mutableStateOf(false) }
     var deletingTxn by remember { mutableStateOf<TxnEntity?>(null) }
@@ -327,7 +587,11 @@ fun PartyDetailsSheet(
     fun sendReminder() {
         val firmName = firm?.name ?: "our firm"
         val label = if (party.bal >= 0) "pending balance" else "payable balance"
-        val msg = "Namaste ${party.name}, $firmName ki taraf se reminder: Aapka $label Rs. %.2f hai. Kripya jaldi clear karein. Dhanyavaad!".format(abs(party.bal))
+        val billsHint = if (pendingBills.isNotEmpty()) {
+            val oldestAge = pendingBills.maxOfOrNull { it.ageDays } ?: 0L
+            " (${pendingBills.size} pending bill(s), oldest ${oldestAge}d)"
+        } else ""
+        val msg = "Namaste ${party.name}, $firmName ki taraf se reminder: Aapka $label Rs. %.2f$billsHint hai. Kripya jaldi clear karein. Dhanyavaad!".format(abs(party.bal))
         val digits = party.phone.filter { it.isDigit() }
         try {
             if (digits.length >= 10) {
@@ -578,6 +842,16 @@ fun PartyDetailsSheet(
                             }
                         }
                     }
+                }
+            }
+
+            if (pendingBills.isNotEmpty()) {
+                item(key = "pending_bills_ageing") {
+                    PartyPendingBillsCard(
+                        pendingBills = pendingBills,
+                        isReceivable = isPartyReceivable,
+                        onOpenBill = onOpenTxn
+                    )
                 }
             }
 

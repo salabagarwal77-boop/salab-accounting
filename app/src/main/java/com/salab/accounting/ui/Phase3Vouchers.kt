@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -321,6 +322,138 @@ private fun fmtRateUpTo4(v: Double): String {
     else "%.4f".format(Locale.US, sv).trimEnd('0').trimEnd('.')
 }
 
+// ---------- REUSABLE SEARCHABLE PARTY PICKER DIALOG ----------
+
+@Composable
+internal fun PartySearchPickerDialog(
+    title: String = "Select Party",
+    parties: List<PartyEntity>,
+    selectedPartyId: Long?,
+    onSelect: (PartyEntity) -> Unit,
+    onDismiss: () -> Unit,
+    onQuickAddParty: (() -> Unit)? = null
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(parties, query) {
+        val q = query.trim()
+        if (q.isEmpty()) parties.sortedBy { it.name.lowercase(Locale.US) }
+        else parties.filter { p ->
+            p.name.contains(q, ignoreCase = true) ||
+                p.phone.contains(q, ignoreCase = true) ||
+                p.gstin.contains(q, ignoreCase = true) ||
+                p.groupName.contains(q, ignoreCase = true)
+        }.sortedBy { it.name.lowercase(Locale.US) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextDark)
+                Text("${filtered.size}/${parties.size}", fontSize = 11.5.sp, color = TextMuted)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search name, phone, GSTIN...", fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (filtered.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            if (parties.isEmpty()) "Abhi koi party add nahi hai." else "No party matched "$query"",
+                            fontSize = 12.5.sp,
+                            color = TextMuted
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { p ->
+                            val isSel = p.id == selectedPartyId
+                            val sub = listOf(p.phone, p.groupName.takeIf { it != "General" }.orEmpty(), p.state.substringAfter("-", p.state))
+                                .filter { it.isNotBlank() }
+                                .joinToString(" • ")
+                            Surface(
+                                color = if (isSel) BrandBlueLight else BgLight,
+                                shape = RoundedCornerShape(10.dp),
+                                border = if (isSel) BorderStroke(1.2.dp, BrandBlue) else null,
+                                modifier = Modifier.fillMaxWidth().clickable { onSelect(p) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(
+                                            p.name.uppercase(Locale.US),
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSel) BrandBlue else TextDark,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (sub.isNotBlank()) {
+                                            Text(sub, fontSize = 10.5.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            "₹${fmtCleanNum(kotlin.math.abs(p.bal))}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (p.bal >= 0.0) SuccessGreen else WarningOrange,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            if (p.bal >= 0.0) "To Get" else "To Give",
+                                            fontSize = 9.5.sp,
+                                            color = TextMuted
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (onQuickAddParty != null) {
+                TextButton(onClick = onQuickAddParty) {
+                    Text("+ New Party", fontWeight = FontWeight.Bold, color = BrandBlue)
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+}
+
 // ---------- PAYMENT ENTRY DIALOG ----------
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -332,35 +465,74 @@ fun PaymentEntryDialog(
     banks: List<BankEntity> = emptyList(),
     txns: List<TxnEntity> = emptyList(),
     initialParty: PartyEntity? = null,
+    nextVoucherNo: String = "",
     onDismiss: () -> Unit,
     onSave: (txn: TxnEntity, partyUpdate: PartyEntity?) -> Unit
 ) {
+    val context = LocalContext.current
+    val txnSettings = remember { AppPrefs.getTransactionSettings(context) }
+    val firmPrefixes = remember(firmId) { AppPrefs.getFirmPrefixes(context, firmId) }
+    val isNonPartyType = type == "Expense" || type == "Other Income"
+    val isPartyPayment = type == "Payment-In" || type == "Payment-Out"
+    val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+
+    val defaultVoucherNo = remember(firmId, type) {
+        if (isPartyPayment) {
+            val rawNum = nextVoucherNo.trim().ifBlank { AccountingEngine.nextVoucherNumber(txns, type, 1) }
+            val pfx = firmPrefixes.prefixFor(type).trim()
+            if (pfx.isNotBlank()) "$pfx$rawNum" else rawNum
+        } else ""
+    }
+
     var selectedParty by remember(initialParty?.id) { mutableStateOf(initialParty ?: parties.firstOrNull()) }
-    var partyExpanded by remember { mutableStateOf(false) }
+    var showPartyPicker by remember { mutableStateOf(false) }
+    var voucherNo by remember(firmId, type) { mutableStateOf(defaultVoucherNo) }
+    var payDate by remember(firmId, type) { mutableStateOf(today) }
     var amountText by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("Cash") }
     var selectedBank by remember { mutableStateOf(banks.firstOrNull()) }
     var bankExpanded by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     var payDiscText by remember { mutableStateOf("") }
+
     val selectedBillAllocs = remember(selectedParty?.id, type) { mutableStateMapOf<Long, Double>() }
-    val context = LocalContext.current
-    val txnSettings = remember { AppPrefs.getTransactionSettings(context) }
-    val isNonPartyType = type == "Expense" || type == "Other Income"
-    val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
-    val pendingBillsForParty = remember(selectedParty?.id, type, txns, today) {
+    val selectedBillAmtTexts = remember(selectedParty?.id, type) { mutableStateMapOf<Long, String>() }
+
+    val pendingBillsForParty = remember(selectedParty?.id, type, txns, payDate, today) {
         val p = selectedParty
-        if (p != null && (type == "Payment-In" || type == "Payment-Out")) {
-            AccountingEngine.computePendingBills(p.id, type == "Payment-In", txns, today)
+        if (p != null && isPartyPayment) {
+            AccountingEngine.computePendingBills(p.id, type == "Payment-In", txns, payDate.ifBlank { today })
         } else emptyList()
     }
     val billsListScroll = rememberScrollState()
 
-    fun togglePendingBill(pb: AccountingEngine.PendingBillRow, select: Boolean) {
-        if (select) selectedBillAllocs[pb.txn.id] = pb.remainingDue
-        else selectedBillAllocs.remove(pb.txn.id)
+    fun syncAmountFromSelectedBills() {
         val sumSel = AccountingEngine.round2(selectedBillAllocs.values.sum())
         amountText = if (sumSel > 0.0) fmtCleanNum(sumSel) else ""
+    }
+
+    fun togglePendingBill(pb: AccountingEngine.PendingBillRow, select: Boolean) {
+        if (select) {
+            selectedBillAllocs[pb.txn.id] = pb.remainingDue
+            selectedBillAmtTexts[pb.txn.id] = fmtCleanNum(pb.remainingDue)
+        } else {
+            selectedBillAllocs.remove(pb.txn.id)
+            selectedBillAmtTexts.remove(pb.txn.id)
+        }
+        syncAmountFromSelectedBills()
+    }
+
+    fun updatePartialBillAmount(pb: AccountingEngine.PendingBillRow, rawInput: String) {
+        val cleaned = rawInput.filter { it.isDigit() || it == '.' }
+        if (cleaned.count { it == '.' } > 1) return
+        selectedBillAmtTexts[pb.txn.id] = cleaned
+        val parsed = cleaned.toDoubleOrNull()
+        if (parsed == null || !parsed.isFinite() || parsed <= 0.0) {
+            selectedBillAllocs[pb.txn.id] = 0.0
+        } else {
+            selectedBillAllocs[pb.txn.id] = AccountingEngine.round2(parsed.coerceAtMost(pb.remainingDue))
+        }
+        syncAmountFromSelectedBills()
     }
 
     AlertDialog(
@@ -368,35 +540,66 @@ fun PaymentEntryDialog(
         title = { Text(type, fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!isNonPartyType) {
-                    ExposedDropdownMenuBox(
-                        expanded = partyExpanded,
-                        onExpandedChange = { partyExpanded = !partyExpanded }
-                    ) {
+                // Voucher No. & Date Row
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = voucherNo,
+                        onValueChange = { voucherNo = it },
+                        label = { Text(if (isPartyPayment) "Voucher No." else "Ref / No.") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.95f)
+                    )
+                    Box(modifier = Modifier.weight(1.15f)) {
                         OutlinedTextField(
-                            value = selectedParty?.name ?: "Select Party",
+                            value = formatDisplayDateSlash(payDate),
                             onValueChange = {},
                             readOnly = true,
-                            label = { Text("Party *") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = partyExpanded) },
-                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                            singleLine = true,
+                            label = { Text("Date *") },
+                            trailingIcon = {
+                                Icon(Icons.Default.CalendarToday, contentDescription = "Pick Date", tint = BrandBlue, modifier = Modifier.size(18.dp))
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        ExposedDropdownMenu(
-                            expanded = partyExpanded,
-                            onDismissRequest = { partyExpanded = false }
-                        ) {
-                            parties.forEach { p ->
-                                DropdownMenuItem(
-                                    text = { Text("${p.name} (₹%.0f)".format(p.bal), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    onClick = {
-                                        selectedParty = p
-                                        partyExpanded = false
-                                    }
-                                )
-                            }
-                        }
+                        Spacer(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clickable { showAndroidDatePicker(context, payDate.ifBlank { today }) { picked -> payDate = picked } }
+                        )
                     }
                 }
+
+                if (!isNonPartyType) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = selectedParty?.name?.uppercase(Locale.US) ?: "Select Party",
+                            onValueChange = {},
+                            readOnly = true,
+                            singleLine = true,
+                            label = { Text("Party *") },
+                            supportingText = selectedParty?.let { p ->
+                                {
+                                    Text(
+                                        "Bal: ₹${fmtCleanNum(kotlin.math.abs(p.bal))} (${if (p.bal >= 0.0) "To Get" else "To Give"})",
+                                        fontSize = 11.sp,
+                                        color = if (p.bal >= 0.0) SuccessGreen else WarningOrange,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            },
+                            trailingIcon = {
+                                Icon(Icons.Default.Search, contentDescription = "Search Party", tint = BrandBlue, modifier = Modifier.size(19.dp))
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clickable { showPartyPicker = true }
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it },
@@ -444,7 +647,7 @@ fun PaymentEntryDialog(
                         border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -468,14 +671,16 @@ fun PaymentEntryDialog(
                                         .clickable {
                                             if (allSelected) {
                                                 selectedBillAllocs.clear()
+                                                selectedBillAmtTexts.clear()
                                                 amountText = ""
                                             } else {
                                                 selectedBillAllocs.clear()
+                                                selectedBillAmtTexts.clear()
                                                 pendingBillsForParty.forEach { pb ->
                                                     selectedBillAllocs[pb.txn.id] = pb.remainingDue
+                                                    selectedBillAmtTexts[pb.txn.id] = fmtCleanNum(pb.remainingDue)
                                                 }
-                                                val sumAll = AccountingEngine.round2(selectedBillAllocs.values.sum())
-                                                amountText = if (sumAll > 0.0) fmtCleanNum(sumAll) else ""
+                                                syncAmountFromSelectedBills()
                                             }
                                         }
                                         .padding(horizontal = 4.dp, vertical = 2.dp)
@@ -493,47 +698,110 @@ fun PaymentEntryDialog(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 200.dp)
+                                    .heightIn(max = 220.dp)
                                     .verticalScroll(billsListScroll),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 pendingBillsForParty.forEach { pb ->
                                     val isChecked = selectedBillAllocs.containsKey(pb.txn.id)
-                                    Row(
+                                    val partialStr = selectedBillAmtTexts[pb.txn.id] ?: fmtCleanNum(pb.remainingDue)
+                                    val typedNum = partialStr.toDoubleOrNull() ?: 0.0
+                                    val isOverDue = isChecked && typedNum > pb.remainingDue + 0.005
+                                    val isPartial = isChecked && (selectedBillAllocs[pb.txn.id] ?: 0.0) + 0.005 < pb.remainingDue
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { togglePendingBill(pb, !isChecked) }
-                                            .padding(vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                            .background(if (isChecked) Color(0xFFEFF6FF) else Color.Transparent, RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 2.dp, vertical = 2.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                            Checkbox(
-                                                checked = isChecked,
-                                                onCheckedChange = { chk -> togglePendingBill(pb, chk) },
-                                                modifier = Modifier.size(22.dp)
-                                            )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { togglePendingBill(pb, !isChecked) }
+                                                .padding(vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                                Checkbox(
+                                                    checked = isChecked,
+                                                    onCheckedChange = { chk -> togglePendingBill(pb, chk) },
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    "${pb.txn.no.ifBlank { "Bill" }} • ${pb.txn.date} (${pb.ageDays}d)",
+                                                    fontSize = 11.sp,
+                                                    color = TextDark,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                             Spacer(Modifier.width(6.dp))
                                             Text(
-                                                "${pb.txn.no.ifBlank { "Bill" }} • ${pb.txn.date} (${pb.ageDays}d)",
-                                                fontSize = 11.sp,
-                                                color = TextDark,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                "₹${fmtCleanNum(pb.remainingDue)}",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (pb.ageDays > 60) SaleRed else TextDark,
+                                                maxLines = 1
                                             )
                                         }
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            "₹${fmtCleanNum(pb.remainingDue)}",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (pb.ageDays > 60) SaleRed else TextDark,
-                                            maxLines = 1
-                                        )
+                                        if (isChecked) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(start = 28.dp, end = 2.dp, bottom = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Text("Settle ₹", fontSize = 10.5.sp, color = BrandBlue, fontWeight = FontWeight.SemiBold)
+                                                    Surface(
+                                                        color = Color.White,
+                                                        shape = RoundedCornerShape(5.dp),
+                                                        border = BorderStroke(1.dp, if (isOverDue) WarningOrange else BrandBlue.copy(alpha = 0.6f)),
+                                                        modifier = Modifier.width(88.dp).height(28.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                                            androidx.compose.foundation.text.BasicTextField(
+                                                                value = partialStr,
+                                                                onValueChange = { txt -> updatePartialBillAmount(pb, txt) },
+                                                                singleLine = true,
+                                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                                textStyle = androidx.compose.ui.text.TextStyle(
+                                                                    color = TextDark,
+                                                                    fontSize = 11.5.sp,
+                                                                    fontWeight = FontWeight.Bold
+                                                                ),
+                                                                decorationBox = { inner ->
+                                                                    if (partialStr.isEmpty()) Text("0", color = TextMuted, fontSize = 11.sp)
+                                                                    inner()
+                                                                },
+                                                                modifier = Modifier.fillMaxWidth()
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                if (isOverDue) {
+                                                    Text("Max ₹${fmtCleanNum(pb.remainingDue)}", fontSize = 9.5.sp, color = WarningOrange, fontWeight = FontWeight.Bold)
+                                                } else if (isPartial) {
+                                                    Text(
+                                                        "Full",
+                                                        fontSize = 10.sp,
+                                                        color = BrandBlue,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.clickable {
+                                                            selectedBillAllocs[pb.txn.id] = pb.remainingDue
+                                                            selectedBillAmtTexts[pb.txn.id] = fmtCleanNum(pb.remainingDue)
+                                                            syncAmountFromSelectedBills()
+                                                        }.padding(horizontal = 4.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
-                            if (pendingBillsForParty.size > 5) {
+                            if (pendingBillsForParty.size > 4) {
                                 Text(
                                     "Scroll inside list to view all ${pendingBillsForParty.size} pending bills",
                                     fontSize = 9.5.sp,
@@ -566,51 +834,75 @@ fun PaymentEntryDialog(
                 onClick = {
                     val amt = amountText.toDoubleOrNull() ?: 0.0
                     val pDisc = if (!isNonPartyType && txnSettings.discountDuringPayment) (payDiscText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0
-                    if (amt > 0 && (isNonPartyType || selectedParty != null)) {
-                        val p = selectedParty
-                        val updatedParty = if (p != null && !isNonPartyType) {
-                            val delta = if (type == "Payment-In") -(amt + pDisc) else (amt + pDisc)
-                            p.copy(bal = p.bal + delta, lastDate = today)
-                        } else null
-                        val basePayNote = if (pDisc > 0.0) encodeTxnNote(TxnMeta(userNote = note.trim(), paymentDiscount = pDisc)) else note.trim()
-                        val allocTag = if (!isNonPartyType && selectedBillAllocs.isNotEmpty()) {
-                            var budget = amt + pDisc
-                            val finalAlloc = linkedMapOf<Long, Double>()
-                            pendingBillsForParty.forEach { pb ->
-                                val due = selectedBillAllocs[pb.txn.id] ?: return@forEach
-                                if (budget > 0.005) {
-                                    val take = minOf(due, budget)
-                                    finalAlloc[pb.txn.id] = take
-                                    budget = AccountingEngine.round2(budget - take)
-                                }
-                            }
-                            AccountingEngine.encodeBillAllocTag(finalAlloc)
-                        } else ""
-                        val encodedPayNote = listOf(basePayNote, allocTag).filter { it.isNotBlank() }.joinToString(" ")
-                        onSave(
-                            TxnEntity(
-                                id = AccountingEngine.nextId(),
-                                firmId = firmId,
-                                type = type,
-                                date = today,
-                                partyId = if (isNonPartyType) 0L else (p?.id ?: 0L),
-                                partyName = if (isNonPartyType) note.ifBlank { type } else (p?.name ?: ""),
-                                total = amt,
-                                paidAmt = amt,
-                                balDue = 0.0,
-                                payMode = mode,
-                                note = encodedPayNote,
-                                bankName = if (mode == "Bank / UPI") (selectedBank?.name ?: "") else ""
-                            ),
-                            updatedParty
-                        )
+                    if (!isNonPartyType && selectedParty == null) {
+                        Toast.makeText(context, "Party select karein", Toast.LENGTH_SHORT).show()
+                        return@Button
                     }
+                    if (amt <= 0.0) {
+                        Toast.makeText(context, "Amount 0 se zyada dalein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    val finalDate = payDate.trim().ifBlank { today }
+                    val p = selectedParty
+                    val updatedParty = if (p != null && !isNonPartyType) {
+                        val delta = if (type == "Payment-In") -(amt + pDisc) else (amt + pDisc)
+                        p.copy(bal = p.bal + delta, lastDate = finalDate)
+                    } else null
+                    val basePayNote = if (pDisc > 0.0) encodeTxnNote(TxnMeta(userNote = note.trim(), paymentDiscount = pDisc)) else note.trim()
+                    val allocTag = if (!isNonPartyType && selectedBillAllocs.isNotEmpty()) {
+                        var budget = AccountingEngine.round2(amt + pDisc)
+                        val finalAlloc = linkedMapOf<Long, Double>()
+                        pendingBillsForParty.forEach { pb ->
+                            val requested = (selectedBillAllocs[pb.txn.id] ?: 0.0).coerceIn(0.0, pb.remainingDue)
+                            if (requested > 0.005 && budget > 0.005) {
+                                val take = AccountingEngine.round2(minOf(requested, budget))
+                                finalAlloc[pb.txn.id] = take
+                                budget = AccountingEngine.round2(budget - take)
+                            }
+                        }
+                        AccountingEngine.encodeBillAllocTag(finalAlloc)
+                    } else ""
+                    val encodedPayNote = listOf(basePayNote, allocTag).filter { it.isNotBlank() }.joinToString(" ")
+                    onSave(
+                        TxnEntity(
+                            id = AccountingEngine.nextId(),
+                            firmId = firmId,
+                            type = type,
+                            no = voucherNo.trim(),
+                            date = finalDate,
+                            partyId = if (isNonPartyType) 0L else (p?.id ?: 0L),
+                            partyName = if (isNonPartyType) note.ifBlank { type } else (p?.name ?: ""),
+                            total = amt,
+                            paidAmt = amt,
+                            balDue = 0.0,
+                            payMode = mode,
+                            note = encodedPayNote,
+                            bankName = if (mode == "Bank / UPI") (selectedBank?.name ?: "") else ""
+                        ),
+                        updatedParty
+                    )
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+
+    if (showPartyPicker) {
+        PartySearchPickerDialog(
+            title = if (type == "Payment-Out") "Select Supplier / Party" else "Select Customer / Party",
+            parties = parties,
+            selectedPartyId = selectedParty?.id,
+            onSelect = { picked ->
+                if (picked.id != selectedParty?.id) {
+                    selectedParty = picked
+                    amountText = ""
+                }
+                showPartyPicker = false
+            },
+            onDismiss = { showPartyPicker = false }
+        )
+    }
 }
 
 // ---------- FULL-SCREEN "ADD ITEMS TO SALE" (with Multi-Select Variant Chips -> Auto Description) ----------
@@ -1670,14 +1962,21 @@ fun InvoiceEntrySheet(
         mutableStateOf(startInViewMode && editingTxn != null)
     }
 
-    var selectedParty by remember(parties.size, editingTxn?.id, initialParty?.id) {
+    var selectedParty by remember(editingTxn?.id, initialParty?.id) {
         mutableStateOf(
             editingTxn?.let { et -> parties.find { it.id == et.partyId } }
                 ?: initialParty
                 ?: parties.firstOrNull()
         )
     }
-    var partyExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(parties, editingTxn?.id) {
+        if (selectedParty == null && parties.isNotEmpty()) {
+            selectedParty = editingTxn?.let { et -> parties.find { it.id == et.partyId } }
+                ?: initialParty
+                ?: parties.firstOrNull()
+        }
+    }
+    var showPartyPicker by remember { mutableStateOf(false) }
 
     var invNo by remember(editingTxn?.id) {
         val customPfx = firmPrefixes.prefixFor(type).trim()
@@ -2142,36 +2441,26 @@ fun InvoiceEntrySheet(
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ExposedDropdownMenuBox(
-                                expanded = !isViewMode && partyExpanded,
-                                onExpandedChange = { if (!isViewMode) partyExpanded = !partyExpanded },
-                                modifier = Modifier.weight(1f)
-                            ) {
+                            Box(modifier = Modifier.weight(1f)) {
                                 OutlinedTextField(
-                                    value = selectedParty?.name?.uppercase() ?: "Select Party",
+                                    value = selectedParty?.name?.uppercase(Locale.US) ?: "Select Party",
                                     onValueChange = {},
                                     readOnly = true,
                                     singleLine = true,
                                     label = { Text(if (type.startsWith("Purchase")) "Supplier Name *" else "Customer Name *") },
                                     trailingIcon = {
-                                        if (!isViewMode) ExposedDropdownMenuDefaults.TrailingIcon(expanded = partyExpanded)
+                                        if (!isViewMode) {
+                                            Icon(Icons.Default.Search, contentDescription = "Search Party", tint = BrandBlue, modifier = Modifier.size(19.dp))
+                                        }
                                     },
-                                    modifier = Modifier.menuAnchor().fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-                                ExposedDropdownMenu(
-                                    expanded = !isViewMode && partyExpanded,
-                                    onDismissRequest = { partyExpanded = false }
-                                ) {
-                                    parties.forEach { p ->
-                                        DropdownMenuItem(
-                                            text = { Text("${p.name.uppercase()} (${p.state.take(2)})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                            onClick = {
-                                                selectedParty = p
-                                                if (p.state.isNotBlank()) stateOfSupply = p.state
-                                                partyExpanded = false
-                                            }
-                                        )
-                                    }
+                                if (!isViewMode) {
+                                    Spacer(
+                                        modifier = Modifier
+                                            .matchParentSize()
+                                            .clickable { showPartyPicker = true }
+                                    )
                                 }
                             }
                             if (!isViewMode) {
@@ -2853,6 +3142,24 @@ fun InvoiceEntrySheet(
             onSave = { upd ->
                 transportDetails = upd
                 showTransportSheet = false
+            }
+        )
+    }
+
+    if (showPartyPicker && !isViewMode) {
+        PartySearchPickerDialog(
+            title = if (type.startsWith("Purchase")) "Select Supplier / Party" else "Select Customer / Party",
+            parties = parties,
+            selectedPartyId = selectedParty?.id,
+            onSelect = { p ->
+                selectedParty = p
+                if (p.state.isNotBlank()) stateOfSupply = p.state
+                showPartyPicker = false
+            },
+            onDismiss = { showPartyPicker = false },
+            onQuickAddParty = {
+                showPartyPicker = false
+                showQuickPartyDialog = true
             }
         )
     }
