@@ -831,6 +831,14 @@ object AppPrefs {
         } catch (_: Exception) {}
     }
 
+    fun setAuditLogs(context: Context, firmId: Long, entries: List<AuditLogEntry>) {
+        if (entries.isEmpty()) {
+            prefs(context).edit().remove("$KEY_AUDIT_LOG_PREFIX$firmId").apply()
+        } else {
+            prefs(context).edit().putString("$KEY_AUDIT_LOG_PREFIX$firmId", metaGson.toJson(entries.take(400))).apply()
+        }
+    }
+
     fun clearAuditLogs(context: Context, firmId: Long) {
         prefs(context).edit().remove("$KEY_AUDIT_LOG_PREFIX$firmId").apply()
     }
@@ -889,6 +897,7 @@ object AppPrefs {
             .remove("$KEY_LOCK_DATE_PREFIX$firmId")
             .remove("$KEY_RECONCILED_TXNS_PREFIX$firmId")
             .remove("$KEY_OPENING_AUDIT_PREFIX$firmId")
+            .remove("$KEY_AUDIT_LOG_PREFIX$firmId")
             .apply()
     }
 }
