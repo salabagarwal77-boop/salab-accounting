@@ -2,6 +2,11 @@ package com.salab.accounting
 
 import com.salab.accounting.data.AccountingEngine
 import com.salab.accounting.data.AppDatabase
+import com.salab.accounting.data.FirmEntity
+import com.salab.accounting.data.NativeExportUtils
+import com.salab.accounting.data.ReportDataset
+import java.io.ByteArrayInputStream
+import java.util.zip.ZipInputStream
 import java.io.File
 import com.salab.accounting.data.ItemEntity
 import com.salab.accounting.data.TxnEntity
@@ -226,5 +231,51 @@ class AccountingEngineMathTest {
             validFile.delete()
             badFile.delete()
         }
+    }
+
+    @Test
+    fun multiSheetXlsx_buildsValidOpenXmlWithFourUniqueSheets() {
+        val firm = FirmEntity(id = 1L, name = "Om Enterprises & Co.", gstin = "09ABCDE1234F1Z5")
+        fun sample(id: String, title: String) = ReportDataset(
+            reportId = id,
+            title = title,
+            category = "GST reports",
+            dateRangeLabel = "01/12/2026 TO 31/12/2026",
+            headers = listOf("Party", "Taxable", "Total"),
+            rows = listOf(listOf("A < B & C", "100.00", "105.00")),
+            totalsRow = listOf("TOTAL", "100.00", "105.00"),
+            numericCols = setOf(1, 2)
+        )
+        val sheets = listOf(
+            "B2B" to sample("gstr1_b2b", "GSTR-1 B2B"),
+            "B2C" to sample("gstr1_b2c", "GSTR-1 B2C"),
+            "CDNR" to sample("gstr1_cdnr", "GSTR-1 CDNR"),
+            "HSN" to sample("sale_summary_hsn", "HSN Summary")
+        )
+        val bytes = NativeExportUtils.buildMultiSheetXlsxBytes(firm, sheets)
+        assertTrue(bytes.isNotEmpty())
+
+        val entries = mutableMapOf<String, String>()
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                entries[entry.name] = zis.readBytes().toString(Charsets.UTF_8)
+                zis.closeEntry()
+            }
+        }
+        assertTrue(entries.containsKey("[Content_Types].xml"))
+        assertTrue(entries.containsKey("xl/workbook.xml"))
+        assertTrue(entries.containsKey("xl/_rels/workbook.xml.rels"))
+        assertTrue(entries.containsKey("xl/styles.xml"))
+        for (i in 1..4) assertTrue(entries.containsKey("xl/worksheets/sheet$i.xml"))
+
+        val wb = entries["xl/workbook.xml"]!!
+        listOf("B2B", "B2C", "CDNR", "HSN").forEach { tab ->
+            assertTrue("Missing tab $tab", wb.contains("name=\"$tab\""))
+        }
+        val rels = entries["xl/_rels/workbook.xml.rels"]!!
+        assertTrue(rels.contains("Id=\"rId5\""))
+        assertTrue(rels.contains("Target=\"styles.xml\""))
+        assertTrue(entries["xl/worksheets/sheet1.xml"]!!.contains("A &lt; B &amp; C"))
     }
 }
