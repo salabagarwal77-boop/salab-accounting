@@ -2,7 +2,6 @@ package com.salab.accounting.data
 
 import java.util.Locale
 
-import android.util.Base64
 import androidx.room.withTransaction
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -185,11 +184,69 @@ object AccountingEngine {
 
     // ---------- SAFE BASE64 TAG HELPERS ----------
 
+    private const val B64_URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+    private fun pureUrlB64Encode(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return ""
+        val sb = StringBuilder(((bytes.size + 2) / 3) * 4)
+        var i = 0
+        while (i < bytes.size) {
+            val b0 = bytes[i].toInt() and 0xFF
+            val has1 = i + 1 < bytes.size
+            val has2 = i + 2 < bytes.size
+            val b1 = if (has1) bytes[i + 1].toInt() and 0xFF else 0
+            val b2 = if (has2) bytes[i + 2].toInt() and 0xFF else 0
+            val triple = (b0 shl 16) or (b1 shl 8) or b2
+            sb.append(B64_URL_ALPHABET[(triple ushr 18) and 0x3F])
+            sb.append(B64_URL_ALPHABET[(triple ushr 12) and 0x3F])
+            sb.append(if (has1) B64_URL_ALPHABET[(triple ushr 6) and 0x3F] else '=')
+            sb.append(if (has2) B64_URL_ALPHABET[triple and 0x3F] else '=')
+            i += 3
+        }
+        return sb.toString()
+    }
+
+    private fun b64CharVal(c: Char): Int = when (c) {
+        in 'A'..'Z' -> c.code - 'A'.code
+        in 'a'..'z' -> c.code - 'a'.code + 26
+        in '0'..'9' -> c.code - '0'.code + 52
+        '-', '+' -> 62
+        '_', '/' -> 63
+        else -> -1
+    }
+
+    private fun pureUrlB64Decode(enc: String): ByteArray {
+        val clean = enc.filterNot { it == '\r' || it == '\n' || it == ' ' || it == '\t' }
+        if (clean.isEmpty()) return ByteArray(0)
+        val out = ArrayList<Byte>((clean.length * 3) / 4)
+        var i = 0
+        while (i < clean.length) {
+            val c0 = clean[i]
+            if (c0 == '=') break
+            val v0 = b64CharVal(c0)
+            if (v0 < 0 || i + 1 >= clean.length) throw IllegalArgumentException("Invalid base64")
+            val c1 = clean[i + 1]
+            val v1 = b64CharVal(c1)
+            if (v1 < 0) throw IllegalArgumentException("Invalid base64")
+            val has2 = i + 2 < clean.length && clean[i + 2] != '='
+            val has3 = i + 3 < clean.length && clean[i + 3] != '='
+            val v2 = if (has2) b64CharVal(clean[i + 2]) else 0
+            val v3 = if (has3) b64CharVal(clean[i + 3]) else 0
+            if (v2 < 0 || v3 < 0) throw IllegalArgumentException("Invalid base64")
+            val triple = (v0 shl 18) or (v1 shl 12) or (v2 shl 6) or v3
+            out.add(((triple ushr 16) and 0xFF).toByte())
+            if (has2) out.add(((triple ushr 8) and 0xFF).toByte())
+            if (has3) out.add((triple and 0xFF).toByte())
+            i += 4
+        }
+        return out.toByteArray()
+    }
+
     fun b64Enc(raw: String): String =
-        Base64.encodeToString(raw.toByteArray(Charsets.UTF_8), Base64.NO_WRAP or Base64.URL_SAFE)
+        pureUrlB64Encode(raw.toByteArray(Charsets.UTF_8))
 
     fun b64Dec(enc: String): String = try {
-        String(Base64.decode(enc, Base64.NO_WRAP or Base64.URL_SAFE), Charsets.UTF_8)
+        String(pureUrlB64Decode(enc), Charsets.UTF_8)
     } catch (_: Exception) { enc }
 
     fun encodeTag(existingNote: String, key: String, value: String): String {
