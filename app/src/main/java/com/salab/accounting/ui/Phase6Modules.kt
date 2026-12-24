@@ -314,12 +314,81 @@ fun TransactionDetailEditSheet(
     }
     val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
 
-    // Preserve hidden internal tags (CHQ_ID / LOAN_ID / LOAN_PRIN / LOAN_INT / ASSET_ID / XFER / GDN_XFER / STK_ADJ / OP_ADJ)
+    // Preserve hidden internal tags (including BILL_ALLOC and manufacturing tags) when editing a voucher
     fun rebuildNoteWithPreservedTags(newUserNote: String, newAbsTotal: Double): String {
         val encoded = encodeTxnNote(origMeta.copy(userNote = newUserNote.trim()))
-        val hiddenTags = Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|GDN_XFER|STK_ADJ|OP_ADJ|XFER|PROD_ID):[^\\]]*]").findAll(txn.note).map { it.value }.toList()
-        val combined = (listOf(encoded).filter { it.isNotBlank() } + hiddenTags).joinToString(" ").trim()
+        val hiddenTags = Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|GDN_XFER|STK_ADJ|OP_ADJ|XFER|PROD_ID|USED|MFG_OH|VAR|PAY|BANK|MATS|EX):[^\\]]*]").findAll(txn.note).map { it.value }.toList()
+        val allocTag = if (txn.type == "Payment-In" || txn.type == "Payment-Out") {
+            val origAllocs = AccountingEngine.parseBillAllocTag(txn.note)
+            if (origAllocs.isNotEmpty()) {
+                var budget = AccountingEngine.round2((newAbsTotal + origMeta.paymentDiscount).coerceAtLeast(0.0))
+                val clamped = linkedMapOf<Long, Double>()
+                origAllocs.forEach { a ->
+                    if (budget > 0.005 && a.amount > 0.005) {
+                        val take = minOf(a.amount, budget)
+                        clamped[a.txnId] = AccountingEngine.round2(take)
+                        budget = AccountingEngine.round2(budget - take)
+                    }
+                }
+                AccountingEngine.encodeBillAllocTag(clamped)
+            } else ""
+        } else {
+            Regex("\\[BILL_ALLOC:[^\\]]*]").find(txn.note)?.value.orEmpty()
+        }
+        val combined = (listOf(encoded).filter { it.isNotBlank() } + hiddenTags + listOf(allocTag).filter { it.isNotBlank() }).joinToString(" ").trim()
         return if (txn.type == "Opening Adj") AccountingEngine.syncOpeningAdjTag(combined, newAbsTotal) else combined
+    }
+
+    fun performSaveEdit() {
+        val cleanDate = date.trim().ifBlank { today }
+        val newTotal = (totalText.toDoubleOrNull() ?: txn.total).coerceAtLeast(0.0)
+        val newPaid = if (isSinglePaymentType) newTotal else (paidText.toDoubleOrNull() ?: txn.paidAmt).coerceAtLeast(0.0)
+        val updated = txn.copy(
+            no = no.trim(),
+            date = cleanDate,
+            total = newTotal,
+            paidAmt = newPaid,
+            balDue = if (isSinglePaymentType) 0.0 else (newTotal - newPaid).coerceAtLeast(0.0),
+            payMode = payMode,
+            note = rebuildNoteWithPreservedTags(note, newTotal),
+            bankName = if (payMode == "Bank / UPI") (selectedBank?.name ?: txn.bankName) else ""
+        )
+        val diffSummary = buildString {
+            if (txn.date != updated.date) append("Date ${txn.date}→${updated.date} ")
+            if (txn.no != updated.no) append("No ${txn.no.ifBlank { "-" }}→${updated.no.ifBlank { "-" }} ")
+            if (txn.payMode != updated.payMode) append("Mode ${txn.payMode}→${updated.payMode} ")
+            if (txn.bankName != updated.bankName && (txn.bankName.isNotBlank() || updated.bankName.isNotBlank())) {
+                append("Bank ${txn.bankName.ifBlank { "-" }}→${updated.bankName.ifBlank { "-" }} ")
+            }
+            if (isEmpty()) append("Date: ${updated.date}")
+        }.trim()
+        scope.launch(Dispatchers.IO) {
+            AccountingEngine.replaceTransaction(db, txn, updated)
+            AppPrefs.recordAuditLog(context, firm.id, "EDIT", updated.type, updated.no, updated.partyName, txn.total, updated.total, diffSummary)
+        }
+        if (txn.type == "Opening Adj") {
+            val oldSigned = AccountingEngine.parseOpeningAdjDelta(txn.note) ?: 0.0
+            val newSigned = AccountingEngine.parseOpeningAdjDelta(updated.note) ?: 0.0
+            AppPrefs.addOpeningAuditEntry(
+                context,
+                OpeningAuditEntry(
+                    id = AccountingEngine.nextId(),
+                    firmId = firm.id,
+                    kind = "PARTY",
+                    targetId = txn.partyId,
+                    targetName = txn.partyName,
+                    date = updated.date,
+                    prevValue = oldSigned,
+                    newValue = newSigned,
+                    delta = AccountingEngine.round2(newSigned - oldSigned),
+                    unitOrLabel = "₹",
+                    reason = "Edited: ${note.trim().ifBlank { "Opening Adj updated" }}",
+                    createdAt = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                )
+            )
+        }
+        Toast.makeText(context, "Saved & All Ledgers Adjusted!", Toast.LENGTH_SHORT).show()
+        onBack()
     }
 
     Scaffold(
@@ -467,8 +536,13 @@ fun TransactionDetailEditSheet(
             if (txn.type in listOf("Delivery Challan", "Quotation", "Proforma Invoice", "Sale Order")) {
                 OutlinedButton(
                     onClick = {
+                        if (AppPrefs.isDateLocked(context, firm.id, txn.date) || AppPrefs.isDateLocked(context, firm.id, today)) {
+                            Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                            return@OutlinedButton
+                        }
                         scope.launch(Dispatchers.IO) {
-                            AccountingEngine.convertTransaction(db, firm, txn, "Sale", today, AppPrefs.getFirmPrefixes(context, firm.id).prefixFor("Sale"))
+                            val converted = AccountingEngine.convertTransaction(db, firm, txn, "Sale", today, AppPrefs.getFirmPrefixes(context, firm.id).prefixFor("Sale"))
+                            AppPrefs.recordAuditLog(context, firm.id, "EDIT", "Sale", converted.no, converted.partyName, txn.total, converted.total, "Converted from ${txn.type} #${txn.no}")
                         }
                         Toast.makeText(context, "Converted to Sale Invoice!", Toast.LENGTH_SHORT).show()
                         onBack()
@@ -484,8 +558,13 @@ fun TransactionDetailEditSheet(
             if (txn.type == "Purchase Order") {
                 OutlinedButton(
                     onClick = {
+                        if (AppPrefs.isDateLocked(context, firm.id, txn.date) || AppPrefs.isDateLocked(context, firm.id, today)) {
+                            Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
+                            return@OutlinedButton
+                        }
                         scope.launch(Dispatchers.IO) {
-                            AccountingEngine.convertTransaction(db, firm, txn, "Purchase", today, AppPrefs.getFirmPrefixes(context, firm.id).prefixFor("Purchase"))
+                            val converted = AccountingEngine.convertTransaction(db, firm, txn, "Purchase", today, AppPrefs.getFirmPrefixes(context, firm.id).prefixFor("Purchase"))
+                            AppPrefs.recordAuditLog(context, firm.id, "EDIT", "Purchase", converted.no, converted.partyName, txn.total, converted.total, "Converted from ${txn.type} #${txn.no}")
                         }
                         Toast.makeText(context, "Converted to Purchase Bill!", Toast.LENGTH_SHORT).show()
                         onBack()
@@ -507,44 +586,7 @@ fun TransactionDetailEditSheet(
                             return@Button
                         }
                         if (AppPrefs.getTransactionSettings(context).passcodeForEditDelete && AppPrefs.getPin(context).isNotBlank()) { showPinGuard = "edit"; return@Button }
-                        val newTotal = (totalText.toDoubleOrNull() ?: txn.total).coerceAtLeast(0.0)
-                        val newPaid = if (isSinglePaymentType) newTotal else (paidText.toDoubleOrNull() ?: txn.paidAmt).coerceAtLeast(0.0)
-                        val updated = txn.copy(
-                            no = no.trim(),
-                            date = date.trim().ifBlank { today },
-                            total = newTotal,
-                            paidAmt = newPaid,
-                            balDue = if (isSinglePaymentType) 0.0 else (newTotal - newPaid).coerceAtLeast(0.0),
-                            payMode = payMode,
-                            note = rebuildNoteWithPreservedTags(note, newTotal),
-                            bankName = if (payMode == "Bank / UPI") (selectedBank?.name ?: txn.bankName) else ""
-                        )
-                        scope.launch(Dispatchers.IO) {
-                            AccountingEngine.replaceTransaction(db, txn, updated)
-                        }
-                        if (txn.type == "Opening Adj") {
-                            val oldSigned = AccountingEngine.parseOpeningAdjDelta(txn.note) ?: 0.0
-                            val newSigned = AccountingEngine.parseOpeningAdjDelta(updated.note) ?: 0.0
-                            AppPrefs.addOpeningAuditEntry(
-                                context,
-                                OpeningAuditEntry(
-                                    id = AccountingEngine.nextId(),
-                                    firmId = firm.id,
-                                    kind = "PARTY",
-                                    targetId = txn.partyId,
-                                    targetName = txn.partyName,
-                                    date = updated.date,
-                                    prevValue = oldSigned,
-                                    newValue = newSigned,
-                                    delta = AccountingEngine.round2(newSigned - oldSigned),
-                                    unitOrLabel = "₹",
-                                    reason = "Edited: ${note.trim().ifBlank { "Opening Adj updated" }}",
-                                    createdAt = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
-                                )
-                            )
-                        }
-                        Toast.makeText(context, "Saved & All Ledgers Adjusted!", Toast.LENGTH_SHORT).show()
-                        onBack()
+                        performSaveEdit()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                     shape = RoundedCornerShape(12.dp),
@@ -561,35 +603,7 @@ fun TransactionDetailEditSheet(
             onVerified = {
                 showPinGuard = null
                 if (action == "delete") confirmDelete = true
-                else {
-                    val newTotal = (totalText.toDoubleOrNull() ?: txn.total).coerceAtLeast(0.0)
-                    val newPaid = if (isSinglePaymentType) newTotal else (paidText.toDoubleOrNull() ?: txn.paidAmt).coerceAtLeast(0.0)
-                    val updated = txn.copy(no = no.trim(), date = date.trim().ifBlank { today }, total = newTotal, paidAmt = newPaid, balDue = if (isSinglePaymentType) 0.0 else (newTotal - newPaid).coerceAtLeast(0.0), payMode = payMode, note = rebuildNoteWithPreservedTags(note, newTotal), bankName = if (payMode == "Bank / UPI") (selectedBank?.name ?: txn.bankName) else "")
-                    scope.launch(Dispatchers.IO) { AccountingEngine.replaceTransaction(db, txn, updated) }
-                    if (txn.type == "Opening Adj") {
-                        val oldSigned = AccountingEngine.parseOpeningAdjDelta(txn.note) ?: 0.0
-                        val newSigned = AccountingEngine.parseOpeningAdjDelta(updated.note) ?: 0.0
-                        AppPrefs.addOpeningAuditEntry(
-                            context,
-                            OpeningAuditEntry(
-                                id = AccountingEngine.nextId(),
-                                firmId = firm.id,
-                                kind = "PARTY",
-                                targetId = txn.partyId,
-                                targetName = txn.partyName,
-                                date = updated.date,
-                                prevValue = oldSigned,
-                                newValue = newSigned,
-                                delta = AccountingEngine.round2(newSigned - oldSigned),
-                                unitOrLabel = "₹",
-                                reason = "Edited: ${note.trim().ifBlank { "Opening Adj updated" }}",
-                                createdAt = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
-                            )
-                        )
-                    }
-                    Toast.makeText(context, "Saved & All Ledgers Adjusted!", Toast.LENGTH_SHORT).show()
-                    onBack()
-                }
+                else performSaveEdit()
             },
             onDismiss = { showPinGuard = null }
         )
@@ -608,9 +622,30 @@ fun TransactionDetailEditSheet(
                             Toast.makeText(context, "Locked entry (<= ${AppPrefs.getFirmLockDate(context, firm.id)}) delete nahi ho sakti.", Toast.LENGTH_LONG).show()
                             return@Button
                         }
+                        val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                        AppPrefs.addTrashEntry(
+                            context,
+                            TrashEntry(
+                                id = txn.id,
+                                firmId = firm.id,
+                                kind = "TXN",
+                                title = "${txn.type} #${txn.no.ifBlank { "-" }}",
+                                subtitle = txn.partyName.ifBlank { txn.date },
+                                amount = txn.total,
+                                deletedAt = delTime,
+                                payloadJson = Gson().toJson(txn)
+                            )
+                        )
+                        val delSummary = buildString {
+                            append("Date: ${txn.date}")
+                            if (txn.bankName.isNotBlank()) append(" • Bank: ${txn.bankName}")
+                            val cn = AccountingEngine.stripInternalTags(txn.note).trim()
+                            if (cn.isNotBlank()) append(" • ${cn.take(40)}")
+                        }
                         scope.launch(Dispatchers.IO) {
                             AppPrefs.removeReconciledTxnId(context, firm.id, txn.id)
                             AccountingEngine.deleteTransaction(db, txn)
+                            AppPrefs.recordAuditLog(context, firm.id, "DELETE", txn.type, txn.no, txn.partyName, txn.total, 0.0, delSummary)
                         }
                         if (txn.type == "Opening Adj") {
                             val oldSigned = AccountingEngine.parseOpeningAdjDelta(txn.note) ?: 0.0
@@ -632,7 +667,7 @@ fun TransactionDetailEditSheet(
                                 )
                             )
                         }
-                        Toast.makeText(context, "Deleted & Rolled Back Everywhere", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Moved to Recycle Bin & Rolled Back", Toast.LENGTH_SHORT).show()
                         onBack()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = SaleRed)

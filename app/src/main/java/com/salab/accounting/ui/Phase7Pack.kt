@@ -195,7 +195,10 @@ fun DeskCrudManagerSheet(
                                                 Toast.makeText(context, "Locked date (<= ${AppPrefs.getFirmLockDate(context, firmId)}).", Toast.LENGTH_LONG).show()
                                                 return@TextButton
                                             }
-                                            scope.launch(Dispatchers.IO) { AccountingEngine.reverseChequeStatus(db, c, "Bounced") }
+                                            scope.launch(Dispatchers.IO) {
+                                                AccountingEngine.reverseChequeStatus(db, c, "Bounced")
+                                                AppPrefs.recordAuditLog(context, firmId, "EDIT", "Cheque", c.chequeNo, c.partyName, c.amount, c.amount, "Status: Pending → Bounced • Date: ${c.date}")
+                                            }
                                             Toast.makeText(context, "Marked Bounced", Toast.LENGTH_SHORT).show()
                                         }) { Text("Bounce", color = WarningOrange, fontSize = 11.5.sp) }
                                     } else if (c.status == "Cleared") {
@@ -204,7 +207,10 @@ fun DeskCrudManagerSheet(
                                                 Toast.makeText(context, "Locked cheque (<= ${AppPrefs.getFirmLockDate(context, firmId)}) reverse nahi ho sakta.", Toast.LENGTH_LONG).show()
                                                 return@TextButton
                                             }
-                                            scope.launch(Dispatchers.IO) { AccountingEngine.reverseChequeStatus(db, c, "Bounced") }
+                                            scope.launch(Dispatchers.IO) {
+                                                AccountingEngine.reverseChequeStatus(db, c, "Bounced")
+                                                AppPrefs.recordAuditLog(context, firmId, "EDIT", "Cheque", c.chequeNo, c.partyName, c.amount, 0.0, "Reversed Cleared → Bounced • Date: ${c.date}")
+                                            }
                                             Toast.makeText(context, "Reversed Bank & Party entry (Bounced)!", Toast.LENGTH_SHORT).show()
                                         }) { Text("Bounce / Reverse", color = WarningOrange, fontSize = 11.sp) }
                                     } else {
@@ -213,7 +219,10 @@ fun DeskCrudManagerSheet(
                                                 Toast.makeText(context, "Locked date (<= ${AppPrefs.getFirmLockDate(context, firmId)}).", Toast.LENGTH_LONG).show()
                                                 return@TextButton
                                             }
-                                            scope.launch(Dispatchers.IO) { AccountingEngine.reverseChequeStatus(db, c, "Pending") }
+                                            scope.launch(Dispatchers.IO) {
+                                                AccountingEngine.reverseChequeStatus(db, c, "Pending")
+                                                AppPrefs.recordAuditLog(context, firmId, "EDIT", "Cheque", c.chequeNo, c.partyName, c.amount, c.amount, "Status: Bounced → Pending • Date: ${c.date}")
+                                            }
                                         }) { Text("Set Pending", color = BrandBlue, fontSize = 11.sp) }
                                     }
                                     IconButton(modifier = Modifier.size(32.dp), onClick = {
@@ -221,7 +230,10 @@ fun DeskCrudManagerSheet(
                                             Toast.makeText(context, "Locked cheque (<= ${AppPrefs.getFirmLockDate(context, firmId)}) delete nahi ho sakta.", Toast.LENGTH_LONG).show()
                                             return@IconButton
                                         }
-                                        scope.launch(Dispatchers.IO) { AccountingEngine.deleteChequeWithRollback(db, c) }
+                                        scope.launch(Dispatchers.IO) {
+                                            AccountingEngine.deleteChequeWithRollback(db, c)
+                                            AppPrefs.recordAuditLog(context, firmId, "DELETE", "Cheque", c.chequeNo, c.partyName, c.amount, 0.0, "${c.type} (${c.status}) • Date: ${c.date}")
+                                        }
                                         Toast.makeText(context, "Cheque deleted & reversed", Toast.LENGTH_SHORT).show()
                                     }) { Icon(Icons.Default.Delete, null, tint = SaleRed, modifier = Modifier.size(18.dp)) }
                                 }
@@ -461,8 +473,10 @@ fun DeskCrudManagerSheet(
                         return@Button
                     }
                     val matchedPartyId = parties.find { it.name.trim().equals(c.partyName.trim(), true) }?.id ?: 0L
+                    val targetBankName = chosenBank?.name ?: c.bankName
                     scope.launch(Dispatchers.IO) {
-                        AccountingEngine.settleChequeCleared(db, c, matchedPartyId, chosenBank?.name ?: c.bankName, clearDate)
+                        AccountingEngine.settleChequeCleared(db, c, matchedPartyId, targetBankName, clearDate)
+                        AppPrefs.recordAuditLog(context, firmId, "EDIT", "Cheque", c.chequeNo, c.partyName, c.amount, c.amount, "Cleared → Bank: ${targetBankName.ifBlank { "-" }} • Date: ${clearDate.ifBlank { today }}")
                     }
                     Toast.makeText(context, "Cheque Cleared & Bank/Party Adjusted!", Toast.LENGTH_SHORT).show()
                     clearingCheque = null
@@ -515,8 +529,10 @@ fun DeskCrudManagerSheet(
                         return@Button
                     }
                     if (prin + intr > 0.0) {
+                        val newBal = AccountingEngine.round2((l.balance - prin).coerceAtLeast(0.0))
                         scope.launch(Dispatchers.IO) {
                             AccountingEngine.payLoanEmiSplit(db, l, prin, intr, emiMode, emiBank?.name ?: "", emiDate, emiNote)
+                            AppPrefs.recordAuditLog(context, firmId, "EDIT", "Loan EMI", "", l.title, l.balance, newBal, "P: ₹${"%.2f".format(Locale.US, prin)} I: ₹${"%.2f".format(Locale.US, intr)} • $emiMode • Date: ${emiDate.ifBlank { today }}")
                         }
                         Toast.makeText(context, "EMI Paid! Loan & P&L Interest adjusted", Toast.LENGTH_SHORT).show()
                         payingLoan = null
@@ -548,7 +564,10 @@ fun DeskCrudManagerSheet(
                         deletingLoan = null
                         return@Button
                     }
-                    scope.launch(Dispatchers.IO) { AccountingEngine.deleteLoanWithOptionalRollback(db, l, rollbackLinks) }
+                    scope.launch(Dispatchers.IO) {
+                        AccountingEngine.deleteLoanWithOptionalRollback(db, l, rollbackLinks)
+                        AppPrefs.recordAuditLog(context, firmId, "DELETE", "Loan", "", l.title, l.balance, 0.0, "Lender: ${l.lender.ifBlank { "-" }} • RollbackTxns: $rollbackLinks")
+                    }
                     deletingLoan = null
                 }) { Text("Delete") }
             },
@@ -589,7 +608,10 @@ fun DeskCrudManagerSheet(
                         return@Button
                     }
                     if (sAmt >= 0.0) {
-                        scope.launch(Dispatchers.IO) { AccountingEngine.sellAsset(db, a, sAmt, sMode, sBank?.name ?: "", today) }
+                        scope.launch(Dispatchers.IO) {
+                            AccountingEngine.sellAsset(db, a, sAmt, sMode, sBank?.name ?: "", today)
+                            AppPrefs.recordAuditLog(context, firmId, "EDIT", "Asset Sale", "", a.name, a.value, sAmt, "BookVal ₹${"%.2f".format(Locale.US, a.value)} → Sale ₹${"%.2f".format(Locale.US, sAmt)} • $sMode • Date: $today")
+                        }
                         Toast.makeText(context, "Asset Sold & Gain/Loss posted!", Toast.LENGTH_SHORT).show()
                         sellingAsset = null
                     }
@@ -620,7 +642,10 @@ fun DeskCrudManagerSheet(
                         deletingAsset = null
                         return@Button
                     }
-                    scope.launch(Dispatchers.IO) { AccountingEngine.deleteAssetWithOptionalRollback(db, a, rollbackPurch) }
+                    scope.launch(Dispatchers.IO) {
+                        AccountingEngine.deleteAssetWithOptionalRollback(db, a, rollbackPurch)
+                        AppPrefs.recordAuditLog(context, firmId, "DELETE", "Fixed Asset", "", a.name, a.value, 0.0, "Cat: ${a.category} • RollbackPurch: $rollbackPurch")
+                    }
                     deletingAsset = null
                 }) { Text("Delete") }
             },
@@ -635,7 +660,10 @@ fun DeskCrudManagerSheet(
             text = { Text("Godown hatane se pehle ensure kar lein ki stock kisi doosre godown me transfer ho chuka hai.") },
             confirmButton = {
                 Button(colors = ButtonDefaults.buttonColors(containerColor = SaleRed), onClick = {
-                    scope.launch(Dispatchers.IO) { dao.deleteGodown(g) }
+                    scope.launch(Dispatchers.IO) {
+                        dao.deleteGodown(g)
+                        AppPrefs.recordAuditLog(context, firmId, "DELETE", "Godown", "", g.name, 0.0, 0.0, "Location: ${g.location.ifBlank { "-" }}")
+                    }
                     deletingGodown = null
                 }) { Text("Delete") }
             },
@@ -697,6 +725,7 @@ fun DeskCrudManagerSheet(
                     if (q > 0 && fromG.id != toG.id) {
                         scope.launch(Dispatchers.IO) {
                             AccountingEngine.createGodownTransfer(db, firmId, selItem, fromG.name, toG.name, q, today)
+                            AppPrefs.recordAuditLog(context, firmId, "EDIT", "Godown Transfer", "", "${fromG.name} → ${toG.name}", 0.0, q, "Item: ${selItem.name} • Qty: $q ${selItem.unit} • Date: $today")
                         }
                         Toast.makeText(context, "Transferred $q ${selItem.unit} to ${toG.name}", Toast.LENGTH_SHORT).show()
                         showGodownTransfer = false

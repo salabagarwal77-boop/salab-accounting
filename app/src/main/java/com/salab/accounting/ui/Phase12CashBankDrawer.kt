@@ -372,7 +372,7 @@ fun SalabSideDrawerContent(
 
             Spacer(Modifier.height(14.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Version : 1.0.0-phase48", fontSize = 12.sp, color = TextMuted)
+                Text("Version : 1.0.0-phase60", fontSize = 12.sp, color = TextMuted)
                 Text("Offline SQLite • Multi-Firm Edition", fontSize = 11.sp, color = TextMuted.copy(alpha = 0.75f))
             }
         }
@@ -1276,6 +1276,20 @@ fun CashInHandSheet(
                             deletingTxn = null
                             return@Button
                         }
+                        val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                        AppPrefs.addTrashEntry(
+                            context,
+                            TrashEntry(
+                                id = target.id,
+                                firmId = firm.id,
+                                kind = "TXN",
+                                title = "${target.type} #${target.no.ifBlank { "-" }}",
+                                subtitle = target.partyName.ifBlank { target.date },
+                                amount = target.total,
+                                deletedAt = delTime,
+                                payloadJson = Gson().toJson(target)
+                            )
+                        )
                         AppPrefs.removeReconciledTxnId(context, firm.id, target.id)
                         scope.launch(Dispatchers.IO) {
                             AccountingEngine.deleteTransaction(db, target)
@@ -1287,7 +1301,7 @@ fun CashInHandSheet(
                             }
                             AppPrefs.recordAuditLog(context, firm.id, "DELETE", target.type, target.no, target.partyName, target.total, 0.0, sum)
                         }
-                        Toast.makeText(context, "Entry Deleted & Adjusted", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Moved to Recycle Bin & Adjusted", Toast.LENGTH_SHORT).show()
                         deletingTxn = null
                     }
                 ) { Text("Delete") }
@@ -1615,12 +1629,35 @@ fun BankAccountsSheet(
                     colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
                     onClick = {
                         val delLinked = deleteLinkedEntries
+                        val linkedToDelete = if (delLinked) {
+                            txns.filter {
+                                (it.type == "Bank Adjust" && it.bankName.equals(target.name, ignoreCase = true)) ||
+                                    (it.type == "Bank Transfer" && it.partyName.split(" → ").any { p -> p.equals(target.name, ignoreCase = true) })
+                            }
+                        } else emptyList()
+                        if (delLinked && linkedToDelete.any { AppPrefs.isDateLocked(context, firm.id, it.date) }) {
+                            Toast.makeText(context, "Linked bank entries locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}) hain. Delete blocked.", Toast.LENGTH_LONG).show()
+                            deletingBank = null
+                            return@Button
+                        }
+                        val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
                         scope.launch(Dispatchers.IO) {
                             if (delLinked) {
-                                txns.filter {
-                                    (it.type == "Bank Adjust" && it.bankName.equals(target.name, ignoreCase = true)) ||
-                                        (it.type == "Bank Transfer" && it.partyName.split(" → ").any { p -> p.equals(target.name, ignoreCase = true) })
-                                }.forEach {
+                                val gsonTrash = Gson()
+                                linkedToDelete.forEach {
+                                    AppPrefs.addTrashEntry(
+                                        context,
+                                        TrashEntry(
+                                            id = it.id,
+                                            firmId = firm.id,
+                                            kind = "TXN",
+                                            title = "${it.type} #${it.no.ifBlank { "-" }}",
+                                            subtitle = it.partyName.ifBlank { it.date },
+                                            amount = it.total,
+                                            deletedAt = delTime,
+                                            payloadJson = gsonTrash.toJson(it)
+                                        )
+                                    )
                                     AppPrefs.removeReconciledTxnId(context, firm.id, it.id)
                                     AccountingEngine.deleteTransaction(db, it)
                                     AppPrefs.recordAuditLog(
@@ -1630,6 +1667,10 @@ fun BankAccountsSheet(
                                 }
                             }
                             dao.deleteBank(target)
+                            AppPrefs.recordAuditLog(
+                                context, firm.id, "DELETE", "Bank Account", target.ac, target.name,
+                                target.opening, 0.0, "IFSC: ${target.ifsc.ifBlank { "-" }} • LinkedDel: ${linkedToDelete.size}"
+                            )
                         }
                         if (printingBankId == target.id) {
                             printingBankId = 0L
@@ -2036,6 +2077,20 @@ private fun BankDetailLedgerSheet(
                             deletingTxn = null
                             return@Button
                         }
+                        val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                        AppPrefs.addTrashEntry(
+                            context,
+                            TrashEntry(
+                                id = target.id,
+                                firmId = firm.id,
+                                kind = "TXN",
+                                title = "${target.type} #${target.no.ifBlank { "-" }}",
+                                subtitle = target.partyName.ifBlank { target.date },
+                                amount = target.total,
+                                deletedAt = delTime,
+                                payloadJson = Gson().toJson(target)
+                            )
+                        )
                         AppPrefs.removeReconciledTxnId(context, firm.id, target.id)
                         scope.launch(Dispatchers.IO) {
                             AccountingEngine.deleteTransaction(db, target)
@@ -2047,7 +2102,7 @@ private fun BankDetailLedgerSheet(
                             }
                             AppPrefs.recordAuditLog(context, firm.id, "DELETE", target.type, target.no, target.partyName, target.total, 0.0, sum)
                         }
-                        Toast.makeText(context, "Bank Entry Deleted & Adjusted", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Bank Entry Moved to Recycle Bin", Toast.LENGTH_SHORT).show()
                         deletingTxn = null
                     }
                 ) { Text("Delete") }
