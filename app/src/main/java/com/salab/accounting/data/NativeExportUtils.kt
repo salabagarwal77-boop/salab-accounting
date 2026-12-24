@@ -5433,9 +5433,9 @@ object NativeExportUtils {
             val tW = tRight - tLeft
             val cIdx = tLeft
             val cName = tLeft + 28f
-            val cUnit = tLeft + tW * 0.50f
-            val cQty = tLeft + tW * 0.62f
-            val cRate = tLeft + tW * 0.78f
+            val cUnit = tLeft + tW * 0.44f
+            val cQty = tLeft + tW * 0.54f
+            val cRate = tLeft + tW * 0.68f
             val cAmt = tRight
 
             val pdf = PdfDocument()
@@ -5633,12 +5633,15 @@ object NativeExportUtils {
                 y += 14f
             }
 
+            val sumLeft = tRight - 250f
+            val noteMaxW = (sumLeft - tLeft) - 14f
             val hasMismatch = kotlin.math.abs(prod.totalCost - computedTotal) > 0.05 && (mats.isNotEmpty() || extras.isNotEmpty())
-            val noteLines = if (cleanNote.isNotBlank()) wrapTextToWidth("Batch Remarks: $cleanNote", bodyP, tW - 12f, maxLines = 3) else emptyList()
-            val summaryBlockH = (if (hasMismatch) 92f else 76f) + (if (noteLines.isNotEmpty()) noteLines.size * 11.5f + 12f else 0f) + 86f
+            val noteLines = if (cleanNote.isNotBlank()) wrapTextToWidth("Batch Remarks: $cleanNote", bodyP, noteMaxW, maxLines = 4) else emptyList()
+            val estBoxH = (if (hasMismatch) 3 else 2) * 15f + 36f
+            val estNoteH = if (noteLines.isNotEmpty()) noteLines.size * 11.5f + 16f else 0f
+            val summaryBlockH = max(estBoxH, estNoteH) + 22f + 70f
             if (y + summaryBlockH > maxContentY) startContPage(withRmHeader = false)
 
-            val sumLeft = tRight - 250f
             val sumRows = mutableListOf(
                 "Raw Materials Cost" to "$cur ${formatIndianNumber(rmTotal, dec, !ps.amountWithDecimal, grp)}",
                 "Overheads / Extras" to "$cur ${formatIndianNumber(exTotal, dec, !ps.amountWithDecimal, grp)}"
@@ -5665,12 +5668,11 @@ object NativeExportUtils {
             if (noteLines.isNotEmpty()) {
                 var ny = sumBoxTop + 14f
                 noteLines.forEach { ln ->
-                    val fitL = wrapTextToWidth(ln, bodyP, (sumLeft - tLeft) - 14f, maxLines = 1).firstOrNull().orEmpty()
-                    canvas.drawText(fitL, tLeft + 4f, ny, bodyP)
+                    canvas.drawText(ln, tLeft + 4f, ny, bodyP)
                     ny += 11.5f
                 }
             }
-            y = sumBoxTop + boxH + 22f
+            y = sumBoxTop + max(boxH, estNoteH) + 22f
 
             val sigTop = max(y, footerY - 92f)
             canvas.drawLine(tLeft, sigTop + 50f, tLeft + 150f, sigTop + 50f, borderStroke)
