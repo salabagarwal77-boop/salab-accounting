@@ -206,48 +206,261 @@ object AccountingEngine {
         Regex("\\[$key:([^\\]]*)]").find(note)?.groupValues?.get(1)?.trim()
 
 
-    // ---------- LIVE BOM RAW MATERIAL COSTING (LATEST & WEIGHTED AVG PURCHASE RATE) ----------
+    // ---------- MOVING WEIGHTED AVERAGE COSTING (IND AS 2 / AS 2, TALLY/BUSY STYLE) ----------
     data class LiveRmRate(
         val latestRate: Double,
-        val weightedAvgRate: Double
+        val weightedAvgRate: Double,
+        val cumulativeAvgRate: Double = weightedAvgRate,
+        val onHandQty: Double = 0.0,
+        val onHandValue: Double = 0.0
+    )
+
+    private data class StockCostEvent(
+        val date: String,
+        val priority: Int, // 1 = Purchase inward, 2 = Production FG / Sale Return inward, 3 = Issues/Returns/Adj
+        val seqId: Long,
+        val kind: String,  // PURCH, PROD_FG, SALE_RET, PURCH_RET, PROD_RM, SALE, STK_ADJ
+        val qty: Double,   // magnitude for all except STK_ADJ (signed)
+        val totalValue: Double = 0.0,
+        val unitRateHint: Double = 0.0
     )
 
     fun computeRawMaterialCostRates(
         items: List<ItemEntity>,
-        txns: List<TxnEntity>
+        txns: List<TxnEntity>,
+        productions: List<ProductionEntity> = emptyList(),
+        openingRates: Map<Long, Double> = emptyMap()
     ): Map<Long, LiveRmRate> {
-        val latestMap = mutableMapOf<Long, Double>()
-        val qtySumMap = mutableMapOf<Long, Double>()
-        val valSumMap = mutableMapOf<Long, Double>()
+        if (items.isEmpty()) return emptyMap()
+        val itemIdsSet = items.map { it.id }.toHashSet()
+        val eventsByItem = mutableMapOf<Long, MutableList<StockCostEvent>>()
+        val netDeltaByItem = mutableMapOf<Long, Double>()
+        val latestPurchaseRate = mutableMapOf<Long, Double>()
+        val latestPurchaseKey = mutableMapOf<Long, Pair<String, Long>>()
+        val cumQtyMap = mutableMapOf<Long, Double>()
+        val cumValMap = mutableMapOf<Long, Double>()
 
-        val purchases = txns
-            .filter { it.type == "Purchase" }
-            .sortedWith(compareBy<TxnEntity> { it.date }.thenBy { it.id })
+        fun addEv(itemId: Long, ev: StockCostEvent, signedQtyDelta: Double) {
+            if (itemId !in itemIdsSet) return
+            eventsByItem.getOrPut(itemId) { mutableListOf() }.add(ev)
+            netDeltaByItem[itemId] = (netDeltaByItem[itemId] ?: 0.0) + signedQtyDelta
+        }
 
-        purchases.forEach { t ->
-            val bd = effectiveBillTaxBreakdown(t)
-            safeParseBillLines(t.itemsJson).forEach { l ->
-                if (l.itemId <= 0L) return@forEach
-                val effQty = if (l.baseQty > 0.0) l.baseQty else l.qty
-                if (effQty <= 0.0001) return@forEach
-                val effTaxable = if (l.taxable > 0.0) l.taxable * bd.discFactor else (l.rate * effQty * bd.discFactor)
-                val unitRate = round2(effTaxable / effQty)
-                if (unitRate > 0.0) {
-                    latestMap[l.itemId] = unitRate
-                    qtySumMap[l.itemId] = (qtySumMap[l.itemId] ?: 0.0) + effQty
-                    valSumMap[l.itemId] = (valSumMap[l.itemId] ?: 0.0) + effTaxable
+        txns.forEach { t ->
+            val dt = t.date.trim().take(10)
+            when (t.type) {
+                "Purchase" -> {
+                    val bd = effectiveBillTaxBreakdown(t)
+                    safeParseBillLines(t.itemsJson).forEach { l ->
+                        if (l.itemId !in itemIdsSet) return@forEach
+                        val qBase = if (l.baseQty > 0.0) l.baseQty else l.qty
+                        val unitFactor = if (l.qty > 0.0) qBase / l.qty else 1.0
+                        val freeBase = l.freeQty.coerceAtLeast(0.0) * unitFactor
+                        val inQty = qBase + freeBase
+                        if (inQty <= 0.0001) return@forEach
+                        val effTaxable = if (l.taxable > 0.0) l.taxable * bd.discFactor else (l.rate * qBase * bd.discFactor)
+                        val unitRate = if (inQty > 0.0001) round2(effTaxable / inQty) else 0.0
+                        if (unitRate > 0.0) {
+                            val prevKey = latestPurchaseKey[l.itemId]
+                            if (prevKey == null || dt > prevKey.first || (dt == prevKey.first && t.id >= prevKey.second)) {
+                                latestPurchaseKey[l.itemId] = dt to t.id
+                                latestPurchaseRate[l.itemId] = unitRate
+                            }
+                            cumQtyMap[l.itemId] = (cumQtyMap[l.itemId] ?: 0.0) + inQty
+                            cumValMap[l.itemId] = (cumValMap[l.itemId] ?: 0.0) + effTaxable
+                        }
+                        addEv(
+                            l.itemId,
+                            StockCostEvent(dt, 1, t.id, "PURCH", inQty, effTaxable.coerceAtLeast(0.0), unitRate),
+                            inQty
+                        )
+                    }
                 }
+                "Purchase Return" -> {
+                    val bd = effectiveBillTaxBreakdown(t)
+                    safeParseBillLines(t.itemsJson).forEach { l ->
+                        if (l.itemId !in itemIdsSet) return@forEach
+                        val qBase = if (l.baseQty > 0.0) l.baseQty else l.qty
+                        val unitFactor = if (l.qty > 0.0) qBase / l.qty else 1.0
+                        val outQty = qBase + l.freeQty.coerceAtLeast(0.0) * unitFactor
+                        if (outQty <= 0.0001) return@forEach
+                        val effTaxable = if (l.taxable > 0.0) l.taxable * bd.discFactor else (l.rate * qBase * bd.discFactor)
+                        addEv(
+                            l.itemId,
+                            StockCostEvent(dt, 3, t.id, "PURCH_RET", outQty, effTaxable.coerceAtLeast(0.0)),
+                            -outQty
+                        )
+                    }
+                }
+                "Sale Return" -> {
+                    safeParseBillLines(t.itemsJson).forEach { l ->
+                        if (l.itemId !in itemIdsSet) return@forEach
+                        val qBase = if (l.baseQty > 0.0) l.baseQty else l.qty
+                        val unitFactor = if (l.qty > 0.0) qBase / l.qty else 1.0
+                        val inQty = qBase + l.freeQty.coerceAtLeast(0.0) * unitFactor
+                        if (inQty <= 0.0001) return@forEach
+                        addEv(
+                            l.itemId,
+                            StockCostEvent(dt, 2, t.id, "SALE_RET", inQty),
+                            inQty
+                        )
+                    }
+                }
+                "Sale", "Delivery Challan" -> {
+                    safeParseBillLines(t.itemsJson).forEach { l ->
+                        if (l.itemId !in itemIdsSet) return@forEach
+                        val qBase = if (l.baseQty > 0.0) l.baseQty else l.qty
+                        val unitFactor = if (l.qty > 0.0) qBase / l.qty else 1.0
+                        val outQty = qBase + l.freeQty.coerceAtLeast(0.0) * unitFactor
+                        if (outQty <= 0.0001) return@forEach
+                        addEv(
+                            l.itemId,
+                            StockCostEvent(dt, 3, t.id, "SALE", outQty),
+                            -outQty
+                        )
+                    }
+                }
+                "Stock Adjust" -> {
+                    parseStockAdjLink(t.note)?.let { adj ->
+                        if (adj.itemId in itemIdsSet && kotlin.math.abs(adj.signedDelta) > 0.0001) {
+                            addEv(
+                                adj.itemId,
+                                StockCostEvent(dt, 3, t.id, "STK_ADJ", adj.signedDelta),
+                                adj.signedDelta
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        productions.forEach { p ->
+            val dt = p.date.trim().take(10)
+            if (p.fgId in itemIdsSet && p.qtyProduced > 0.0001) {
+                addEv(
+                    p.fgId,
+                    StockCostEvent(dt, 2, p.id, "PROD_FG", p.qtyProduced, p.totalCost.coerceAtLeast(0.0)),
+                    p.qtyProduced
+                )
+            }
+            parseProdUsedList(p.note).filter { !it.isFg && it.itemId in itemIdsSet && it.qty > 0.0001 }.forEach { rm ->
+                addEv(
+                    rm.itemId,
+                    StockCostEvent(dt, 3, p.id, "PROD_RM", rm.qty),
+                    -rm.qty
+                )
             }
         }
 
         val out = mutableMapOf<Long, LiveRmRate>()
         items.forEach { itm ->
             val fallback = itm.purchRate.coerceAtLeast(0.0)
-            val latest = latestMap[itm.id] ?: fallback
-            val qSum = qtySumMap[itm.id] ?: 0.0
-            val vSum = valSumMap[itm.id] ?: 0.0
-            val wAvg = if (qSum > 0.0001) round2(vSum / qSum) else latest
-            out[itm.id] = LiveRmRate(latestRate = latest, weightedAvgRate = wAvg)
+            val evs = eventsByItem[itm.id]?.sortedWith(
+                compareBy<StockCostEvent> { it.date }
+                    .thenBy { it.priority }
+                    .thenBy { it.seqId }
+            ) ?: emptyList()
+
+            val netMove = netDeltaByItem[itm.id] ?: 0.0
+            val openingQty = (itm.stock - netMove).takeIf { it > 0.0001 } ?: 0.0
+            val opRate = openingRates[itm.id]?.takeIf { it > 0.0 } ?: fallback
+
+            var poolQty = openingQty
+            var poolVal = openingQty * opRate
+            var lastAvg = if (opRate > 0.0) opRate else fallback
+
+            evs.forEach { ev ->
+                when (ev.kind) {
+                    "PURCH" -> {
+                        if (ev.totalValue > 0.0) {
+                            poolQty += ev.qty
+                            poolVal += ev.totalValue
+                            if (poolQty > 0.0001) lastAvg = poolVal / poolQty
+                        } else if (ev.qty > 0.0) {
+                            poolQty += ev.qty
+                            poolVal += ev.qty * lastAvg
+                        }
+                    }
+                    "PROD_FG" -> {
+                        if (ev.totalValue > 0.0) {
+                            poolQty += ev.qty
+                            poolVal += ev.totalValue
+                            if (poolQty > 0.0001) lastAvg = poolVal / poolQty
+                        } else {
+                            poolQty += ev.qty
+                            poolVal += ev.qty * lastAvg
+                        }
+                    }
+                    "SALE_RET" -> {
+                        val r = if (poolQty > 0.0001) poolVal / poolQty else lastAvg
+                        poolQty += ev.qty
+                        poolVal += ev.qty * r
+                        if (poolQty > 0.0001) lastAvg = poolVal / poolQty
+                    }
+                    "PURCH_RET" -> {
+                        if (poolQty - ev.qty <= 0.0001) {
+                            poolQty = 0.0
+                            poolVal = 0.0
+                        } else if (ev.totalValue > 0.0 && ev.totalValue < poolVal - 0.01) {
+                            poolQty -= ev.qty
+                            poolVal -= ev.totalValue
+                            lastAvg = poolVal / poolQty
+                        } else {
+                            val r = if (poolQty > 0.0001) poolVal / poolQty else lastAvg
+                            poolQty -= ev.qty
+                            poolVal = (poolVal - ev.qty * r).coerceAtLeast(0.0)
+                            lastAvg = r
+                        }
+                    }
+                    "SALE", "PROD_RM" -> {
+                        if (poolQty - ev.qty <= 0.0001) {
+                            poolQty = 0.0
+                            poolVal = 0.0
+                        } else {
+                            val r = poolVal / poolQty
+                            poolQty -= ev.qty
+                            poolVal = (poolVal - ev.qty * r).coerceAtLeast(0.0)
+                            lastAvg = r
+                        }
+                    }
+                    "STK_ADJ" -> {
+                        if (ev.qty > 0.0) {
+                            val r = if (poolQty > 0.0001) poolVal / poolQty else lastAvg
+                            poolQty += ev.qty
+                            poolVal += ev.qty * r
+                            if (poolQty > 0.0001) lastAvg = poolVal / poolQty
+                        } else {
+                            val outQ = -ev.qty
+                            if (poolQty - outQ <= 0.0001) {
+                                poolQty = 0.0
+                                poolVal = 0.0
+                            } else {
+                                val r = poolVal / poolQty
+                                poolQty -= outQ
+                                poolVal = (poolVal - outQ * r).coerceAtLeast(0.0)
+                                lastAvg = r
+                            }
+                        }
+                    }
+                }
+            }
+
+            val latest = latestPurchaseRate[itm.id] ?: (if (lastAvg > 0.0) round2(lastAvg) else fallback)
+            val movingAvg = when {
+                poolQty > 0.0001 -> round2(poolVal / poolQty)
+                lastAvg > 0.0 -> round2(lastAvg)
+                else -> latest
+            }
+            val cQ = cumQtyMap[itm.id] ?: 0.0
+            val cV = cumValMap[itm.id] ?: 0.0
+            val cumAvg = if (cQ > 0.0001) round2(cV / cQ) else movingAvg
+            out[itm.id] = LiveRmRate(
+                latestRate = latest,
+                weightedAvgRate = movingAvg,
+                cumulativeAvgRate = cumAvg,
+                onHandQty = round2(poolQty.coerceAtLeast(0.0)),
+                onHandValue = round2(poolVal.coerceAtLeast(0.0))
+            )
         }
         return out
     }
@@ -607,7 +820,12 @@ object AccountingEngine {
         return readTag(p.note, "MFG_OH")?.toDoubleOrNull() ?: 0.0
     }
 
-    fun computeItemBomMfgCost(item: ItemEntity, boms: List<BomEntity>, variantName: String = ""): Double {
+    fun computeItemBomMfgCost(
+        item: ItemEntity,
+        boms: List<BomEntity>,
+        variantName: String = "",
+        liveRmRates: Map<Long, LiveRmRate> = emptyMap()
+    ): Double {
         val itemBoms = boms.filter { it.fgId == item.id }
         val chosen = if (variantName.isNotBlank()) {
             itemBoms.find { it.variantName.equals(variantName, true) }
@@ -616,7 +834,12 @@ object AccountingEngine {
             itemBoms.find { it.variantName.isBlank() } ?: itemBoms.firstOrNull()
         }
         if (chosen != null && chosen.outQty > 0.0) {
-            val rmSum = com.salab.accounting.ui.parseBomMaterials(chosen.materialsJson).sumOf { it.qty * it.rate }
+            val rmSum = com.salab.accounting.ui.parseBomMaterials(chosen.materialsJson).sumOf { m ->
+                val rate = if (liveRmRates.isNotEmpty()) {
+                    resolveLiveRmRate(m.itemId, m.rate, "WEIGHTED_AVG", liveRmRates)
+                } else m.rate
+                m.qty * rate
+            }
             val exSum = com.salab.accounting.ui.parseBomExtras(chosen.extraListJson).sumOf { it.amount }
             return (rmSum + exSum) / chosen.outQty
         }
@@ -1347,7 +1570,42 @@ object AccountingEngine {
 
     fun deleteTxnNoteSafe(note: String): String = stripInternalTags(note)
 
-    suspend fun saveNewTransaction(db: AppDatabase, rawTxn: TxnEntity): TxnEntity {
+    private val COST_AFFECTING_TXN_TYPES = setOf(
+        "Purchase", "Purchase Return", "Sale", "Sale Return", "Delivery Challan", "Stock Adjust"
+    )
+
+    private fun extractCostItemIdsFromTxn(t: TxnEntity): Set<Long> = when (t.type) {
+        "Stock Adjust" -> parseStockAdjLink(t.note)?.itemId?.takeIf { it > 0L }?.let { setOf(it) } ?: emptySet()
+        in COST_AFFECTING_TXN_TYPES -> safeParseBillLines(t.itemsJson).mapNotNull { it.itemId.takeIf { id -> id > 0L } }.toSet()
+        else -> emptySet()
+    }
+
+    private suspend fun syncItemsMovingAvgCost(
+        dao: AppDao,
+        firmId: Long,
+        affectedItemIds: Set<Long>,
+        openingRates: Map<Long, Double> = emptyMap()
+    ) {
+        if (affectedItemIds.isEmpty()) return
+        val allItems = dao.getItemsForFirm(firmId)
+        val targets = allItems.filter { it.id in affectedItemIds }
+        if (targets.isEmpty()) return
+        val allTxns = dao.getTxnsForFirm(firmId)
+        val allProds = dao.getProductionsForFirm(firmId)
+        val ratesMap = computeRawMaterialCostRates(targets, allTxns, allProds, openingRates)
+        targets.forEach { fresh ->
+            val newAvg = ratesMap[fresh.id]?.weightedAvgRate ?: return@forEach
+            if (newAvg > 0.0 && kotlin.math.abs(fresh.purchRate - newAvg) > 0.005) {
+                dao.insertItem(fresh.copy(purchRate = newAvg))
+            }
+        }
+    }
+
+    suspend fun saveNewTransaction(
+        db: AppDatabase,
+        rawTxn: TxnEntity,
+        openingRates: Map<Long, Double> = emptyMap()
+    ): TxnEntity {
         val dao = db.dao()
         val norm = normalizeTxn(rawTxn)
         db.withTransaction {
@@ -1357,11 +1615,19 @@ object AccountingEngine {
             }
             dao.insertTxn(norm)
             applyEffects(dao, norm, reverse = false)
+            if (norm.type in COST_AFFECTING_TXN_TYPES) {
+                syncItemsMovingAvgCost(dao, norm.firmId, extractCostItemIdsFromTxn(norm), openingRates)
+            }
         }
         return norm
     }
 
-    suspend fun replaceTransaction(db: AppDatabase, oldTxn: TxnEntity, newRawTxn: TxnEntity): TxnEntity {
+    suspend fun replaceTransaction(
+        db: AppDatabase,
+        oldTxn: TxnEntity,
+        newRawTxn: TxnEntity,
+        openingRates: Map<Long, Double> = emptyMap()
+    ): TxnEntity {
         val dao = db.dao()
         val normNew = normalizeTxn(newRawTxn)
         db.withTransaction {
@@ -1377,16 +1643,27 @@ object AccountingEngine {
                     dao.insertCheque(chq.copy(status = "Cleared", amount = normNew.total, bankName = normNew.bankName))
                 }
             }
+            if (latestOld.type in COST_AFFECTING_TXN_TYPES || normNew.type in COST_AFFECTING_TXN_TYPES) {
+                val affected = extractCostItemIdsFromTxn(latestOld) + extractCostItemIdsFromTxn(normNew)
+                syncItemsMovingAvgCost(dao, normNew.firmId, affected, openingRates)
+            }
         }
         return normNew
     }
 
-    suspend fun deleteTransaction(db: AppDatabase, txn: TxnEntity) {
+    suspend fun deleteTransaction(
+        db: AppDatabase,
+        txn: TxnEntity,
+        openingRates: Map<Long, Double> = emptyMap()
+    ) {
         val dao = db.dao()
         db.withTransaction {
             val latest = dao.getTxnById(txn.id) ?: txn
             applyEffects(dao, latest, reverse = true)
             dao.deleteTxn(latest)
+            if (latest.type in COST_AFFECTING_TXN_TYPES) {
+                syncItemsMovingAvgCost(dao, latest.firmId, extractCostItemIdsFromTxn(latest), openingRates)
+            }
         }
     }
 
@@ -1412,7 +1689,8 @@ object AccountingEngine {
         target: TxnEntity,
         destType: String,
         newDate: String,
-        customPrefix: String = ""
+        customPrefix: String = "",
+        openingRates: Map<Long, Double> = emptyMap()
     ): TxnEntity {
         val dao = db.dao()
         val existingTxns = dao.getTxnsForFirm(firm.id)
@@ -1436,6 +1714,10 @@ object AccountingEngine {
             applyEffects(dao, latestOld, reverse = true) // No-op for Quotation/SO/PO; reverses DC cleanly before re-applying as Sale!
             dao.insertTxn(converted)
             applyEffects(dao, converted, reverse = false)
+            if (latestOld.type in COST_AFFECTING_TXN_TYPES || converted.type in COST_AFFECTING_TXN_TYPES) {
+                val affected = extractCostItemIdsFromTxn(latestOld) + extractCostItemIdsFromTxn(converted)
+                syncItemsMovingAvgCost(dao, firm.id, affected, openingRates)
+            }
         }
         return converted
     }
@@ -1580,6 +1862,59 @@ object AccountingEngine {
 
     // ---------- BOM PRODUCTION (FIXES DUPLICATE RM / SELF-REF BUG + FULL ROLLBACK!) ----------
 
+    fun findDuplicateBoms(boms: List<BomEntity>): List<BomEntity> {
+        if (boms.size <= 1) return emptyList()
+        val duplicates = mutableListOf<BomEntity>()
+        boms.groupBy { Triple(it.firmId, it.fgId, it.variantName.trim().lowercase(Locale.US)) }
+            .values
+            .forEach { grp ->
+                if (grp.size > 1) {
+                    val keep = grp.maxByOrNull { it.id }!!
+                    grp.filter { it.id != keep.id }.forEach { duplicates.add(it) }
+                }
+            }
+        return duplicates
+    }
+
+    suspend fun saveBomUnique(db: AppDatabase, rawBom: BomEntity): Pair<BomEntity, Int> {
+        val dao = db.dao()
+        val cleanVar = rawBom.variantName.trim()
+        var saved = rawBom.copy(variantName = cleanVar)
+        var removedCount = 0
+        db.withTransaction {
+            val existingForFirm = dao.getBomsForFirm(rawBom.firmId)
+            val sameSlot = existingForFirm.filter {
+                it.fgId == rawBom.fgId && it.variantName.trim().equals(cleanVar, ignoreCase = true)
+            }
+            val canonicalId = when {
+                rawBom.id != 0L && sameSlot.any { it.id == rawBom.id } -> rawBom.id
+                sameSlot.isNotEmpty() -> sameSlot.maxByOrNull { it.id }!!.id
+                rawBom.id != 0L -> rawBom.id
+                else -> nextId()
+            }
+            sameSlot.filter { it.id != canonicalId }.forEach { dup ->
+                dao.deleteBom(dup)
+                removedCount++
+            }
+            saved = rawBom.copy(id = canonicalId, variantName = cleanVar)
+            dao.insertBom(saved)
+        }
+        return saved to removedCount
+    }
+
+    suspend fun deduplicateBomsForFirm(db: AppDatabase, firmId: Long): Int {
+        val dao = db.dao()
+        var removed = 0
+        db.withTransaction {
+            val dups = findDuplicateBoms(dao.getBomsForFirm(firmId))
+            dups.forEach { dup ->
+                dao.deleteBom(dup)
+                removed++
+            }
+        }
+        return removed
+    }
+
     suspend fun applyBomProduction(
         db: AppDatabase,
         firmId: Long,
@@ -1594,14 +1929,15 @@ object AccountingEngine {
         payMode: String = "Cost Only",
         bankName: String = "",
         productionIdOverride: Long? = null,
-        userNote: String = ""
+        userNote: String = "",
+        openingRates: Map<Long, Double> = emptyMap()
     ) {
         val dao = db.dao()
         db.withTransaction {
             applyBomProductionInternal(
                 dao, firmId, bom, qtyToProduce, mats, extraOverheadBatch, date,
                 variantNameOverride, extraCosts, alreadyScaledForBatch, payMode, bankName,
-                productionIdOverride, userNote
+                productionIdOverride, userNote, openingRates
             )
         }
     }
@@ -1620,7 +1956,8 @@ object AccountingEngine {
         payMode: String = "Cost Only",
         bankName: String = "",
         productionIdOverride: Long? = null,
-        userNote: String = ""
+        userNote: String = "",
+        openingRates: Map<Long, Double> = emptyMap()
     ) {
         val chosenVariant = (variantNameOverride ?: bom.variantName).trim()
         val factor = if (alreadyScaledForBatch) 1.0 else if (bom.outQty > 0.0) qtyToProduce / bom.outQty else 1.0
@@ -1709,17 +2046,28 @@ object AccountingEngine {
                     )
                 )
             }
+            // Recompute exact Ind AS 2 Moving Weighted Average cost for FG and all consumed RMs
+            val affectedIds = buildSet {
+                if (bom.fgId > 0L) add(bom.fgId)
+                batchMats.forEach { if (it.itemId > 0L) add(it.itemId) }
+            }
+            syncItemsMovingAvgCost(dao, firmId, affectedIds, openingRates)
         }
     }
 
-    suspend fun rollbackAndDeleteProduction(db: AppDatabase, prod: ProductionEntity) {
+    suspend fun rollbackAndDeleteProduction(
+        db: AppDatabase,
+        prod: ProductionEntity,
+        openingRates: Map<Long, Double> = emptyMap()
+    ) {
         val dao = db.dao()
         db.withTransaction {
-            rollbackProductionInternal(dao, prod)
+            val affected = rollbackProductionInternal(dao, prod)
+            syncItemsMovingAvgCost(dao, prod.firmId, affected, openingRates)
         }
     }
 
-    private suspend fun rollbackProductionInternal(dao: AppDao, prod: ProductionEntity) {
+    private suspend fun rollbackProductionInternal(dao: AppDao, prod: ProductionEntity): Set<Long> {
         val latest = dao.getProductionById(prod.id) ?: prod
         val used = parseProdUsedList(latest.note)
         if (used.isNotEmpty()) {
@@ -1745,11 +2093,16 @@ object AccountingEngine {
                 }
             }
         }
+        val affectedIds = buildSet {
+            if (latest.fgId > 0L) add(latest.fgId)
+            used.forEach { if (it.itemId > 0L) add(it.itemId) }
+        }
         // Delete linked Mfg Overhead Cash/Bank txn if present
         dao.getTxnsForFirm(latest.firmId).filter { parseProdId(it.note) == latest.id }.forEach { t ->
             dao.deleteTxn(t)
         }
         dao.deleteProduction(latest)
+        return affectedIds
     }
 
     suspend fun replaceProductionBatch(
@@ -1764,11 +2117,12 @@ object AccountingEngine {
         variantName: String,
         payMode: String,
         bankName: String,
-        userNote: String = ""
+        userNote: String = "",
+        openingRates: Map<Long, Double> = emptyMap()
     ) {
         val dao = db.dao()
         db.withTransaction {
-            rollbackProductionInternal(dao, oldProd)
+            val oldAffected = rollbackProductionInternal(dao, oldProd)
             applyBomProductionInternal(
                 dao = dao,
                 firmId = firmId,
@@ -1783,8 +2137,17 @@ object AccountingEngine {
                 payMode = payMode,
                 bankName = bankName,
                 productionIdOverride = oldProd.id,
-                userNote = userNote
+                userNote = userNote,
+                openingRates = openingRates
             )
+            val newAffected = buildSet {
+                if (bom.fgId > 0L) add(bom.fgId)
+                matsBatch.forEach { if (it.itemId > 0L) add(it.itemId) }
+            }
+            val removedOnly = oldAffected - newAffected
+            if (removedOnly.isNotEmpty()) {
+                syncItemsMovingAvgCost(dao, firmId, removedOnly, openingRates)
+            }
         }
     }
 

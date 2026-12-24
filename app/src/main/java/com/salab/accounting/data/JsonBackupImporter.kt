@@ -738,6 +738,7 @@ object JsonBackupImporter {
             if (db != null) db.withTransaction { applyRollover() } else applyRollover()
             AppPrefs.setReconciledTxnIds(context, firm.id, emptySet())
             AppPrefs.setFirmActiveFy(context, firm.id, cleanNext)
+            AppPrefs.resetOpeningPurchRatesForItems(context, dao.getItemsForFirm(firm.id))
 
             CloseFyResult(
                 ok = true,
