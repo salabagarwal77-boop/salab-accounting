@@ -395,4 +395,82 @@ class AccountingEngineMathTest {
         assertTrue(s1.contains("INV-10"))
         assertTrue(s1.contains("0-30d: Rs. 0.00 | 31-60d: Rs. 500.00"))
     }
+
+    @Test
+    fun findDuplicateBoms_detectsSameFgAndVariantIgnoringCaseAndWhitespace() {
+        val b1 = BomEntity(id = 10L, firmId = 1L, fgId = 100L, fgName = "Ladies Bloomer", variantName = "50", outQty = 10.0)
+        val b2 = BomEntity(id = 20L, firmId = 1L, fgId = 100L, fgName = "Ladies Bloomer", variantName = " 50 ", outQty = 12.0)
+        val b3 = BomEntity(id = 30L, firmId = 1L, fgId = 100L, fgName = "Ladies Bloomer", variantName = "55", outQty = 10.0)
+        val b4 = BomEntity(id = 40L, firmId = 1L, fgId = 100L, fgName = "Ladies Bloomer", variantName = "", outQty = 10.0)
+
+        val dups = AccountingEngine.findDuplicateBoms(listOf(b1, b2, b3, b4))
+        assertEquals(1, dups.size)
+        assertEquals(10L, dups.first().id)
+    }
+
+    @Test
+    fun movingWeightedAverage_handlesConsumptionReturnAndOpeningStock() {
+        // Case 1: Buy 1000 @ 355, Buy 800 @ 400 -> 1800 @ 375.00
+        val clothIdle = ItemEntity(id = 1L, firmId = 1L, name = "Cloth", stock = 1800.0, purchRate = 0.0)
+        val buy1 = TxnEntity(
+            id = 101L, firmId = 1L, type = "Purchase", date = "2026-12-01",
+            itemsJson = """[{"itemId":1,"name":"Cloth","qty":1000.0,"rate":355.0,"taxable":355000.0,"tax":17750.0,"total":372750.0}]"""
+        )
+        val buy2 = TxnEntity(
+            id = 102L, firmId = 1L, type = "Purchase", date = "2026-12-10",
+            itemsJson = """[{"itemId":1,"name":"Cloth","qty":800.0,"rate":400.0,"taxable":320000.0,"tax":16000.0,"total":336000.0}]"""
+        )
+        val r1 = AccountingEngine.computeRawMaterialCostRates(listOf(clothIdle), listOf(buy1, buy2))[1L]!!
+        assertEquals(375.0, r1.weightedAvgRate, 0.01)
+        assertEquals(400.0, r1.latestRate, 0.01)
+        assertEquals(1800.0, r1.onHandQty, 0.01)
+        assertEquals(675000.0, r1.onHandValue, 0.01)
+
+        // Case 2: 900 kg consumed BEFORE Buy 2 -> 100@355 + 800@400 = 900 @ 395.00
+        val prodUsedNote = AccountingEngine.encodeProdUsedNote(
+            "",
+            listOf(AccountingEngine.ProdUsedItem(itemId = 1L, qty = 900.0, isFg = false, appliedRate = 355.0)),
+            0.0
+        )
+        val prod = com.salab.accounting.data.ProductionEntity(
+            id = 201L, firmId = 1L, bomId = 1L, fgId = 99L, fgName = "Bloomer",
+            qtyProduced = 500.0, totalCost = 319500.0, unitCost = 639.0,
+            date = "2026-12-05", note = prodUsedNote
+        )
+        val clothAfterUse = clothIdle.copy(stock = 900.0)
+        val r2 = AccountingEngine.computeRawMaterialCostRates(
+            listOf(clothAfterUse), listOf(buy1, buy2), listOf(prod)
+        )[1L]!!
+        assertEquals(395.0, r2.weightedAvgRate, 0.01)
+        assertEquals(375.0, r2.cumulativeAvgRate, 0.01)
+        assertEquals(400.0, r2.latestRate, 0.01)
+        assertEquals(355500.0, r2.onHandValue, 0.01)
+
+        // Case 3: Purchase Return of 200 @ 400 -> (355500 - 80000) / 700 = 393.57
+        val pRet = TxnEntity(
+            id = 103L, firmId = 1L, type = "Purchase Return", date = "2026-12-12",
+            itemsJson = """[{"itemId":1,"name":"Cloth","qty":200.0,"rate":400.0,"taxable":80000.0,"tax":4000.0,"total":84000.0}]"""
+        )
+        val r3 = AccountingEngine.computeRawMaterialCostRates(
+            listOf(clothAfterUse.copy(stock = 700.0)), listOf(buy1, buy2, pRet), listOf(prod)
+        )[1L]!!
+        assertEquals(393.57, r3.weightedAvgRate, 0.01)
+        assertEquals(700.0, r3.onHandQty, 0.01)
+
+        // Case 4: Opening stock (100 @ 300) + Buy (100 @ 400) + Buy (100 @ 500) = 300 @ 400.00 (no drift even if item.purchRate updated)
+        val clothOp = ItemEntity(id = 2L, firmId = 1L, name = "Elastic", stock = 300.0, purchRate = 350.0)
+        val opBuy1 = TxnEntity(
+            id = 301L, firmId = 1L, type = "Purchase", date = "2026-12-01",
+            itemsJson = """[{"itemId":2,"name":"Elastic","qty":100.0,"rate":400.0,"taxable":40000.0,"tax":0.0,"total":40000.0}]"""
+        )
+        val opBuy2 = TxnEntity(
+            id = 302L, firmId = 1L, type = "Purchase", date = "2026-12-05",
+            itemsJson = """[{"itemId":2,"name":"Elastic","qty":100.0,"rate":500.0,"taxable":50000.0,"tax":0.0,"total":50000.0}]"""
+        )
+        val r4 = AccountingEngine.computeRawMaterialCostRates(
+            listOf(clothOp), listOf(opBuy1, opBuy2), emptyList(), mapOf(2L to 300.0)
+        )[2L]!!
+        assertEquals(400.0, r4.weightedAvgRate, 0.01)
+        assertEquals(500.0, r4.latestRate, 0.01)
+    }
 }
