@@ -1297,6 +1297,7 @@ fun ItemDetailsSheet(
     boms: List<BomEntity>,
     txns: List<TxnEntity>,
     productions: List<ProductionEntity>,
+    liveRmRates: Map<Long, AccountingEngine.LiveRmRate> = emptyMap(),
     onBack: () -> Unit,
     onEditItem: () -> Unit,
     onOpenSizeMatrix: () -> Unit,
@@ -1309,8 +1310,8 @@ fun ItemDetailsSheet(
     val context = LocalContext.current
     val variants = remember(item.variantsJson) { parseVariants(item.variantsJson) }
     val itemMeta = AppPrefs.getItemMeta(context, item.id)
-    val mfgCostUnit = remember(item.id, item.purchRate, boms) {
-        AccountingEngine.computeItemBomMfgCost(item, boms, "")
+    val mfgCostUnit = remember(item.id, item.purchRate, boms, liveRmRates) {
+        AccountingEngine.computeItemBomMfgCost(item, boms, "", liveRmRates)
     }
     val effectiveCostRate = if (item.purchRate > 0.0) item.purchRate else if (mfgCostUnit > 0.0) mfgCostUnit else 0.0
     val stockValue = item.stock * effectiveCostRate
@@ -1622,7 +1623,7 @@ fun ItemDetailsSheet(
                                 }
                             }
                             variants.forEach { v ->
-                                val vMfg = AccountingEngine.computeItemBomMfgCost(item, boms, v.name)
+                                val vMfg = AccountingEngine.computeItemBomMfgCost(item, boms, v.name, liveRmRates)
                                 Surface(color = BgLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
@@ -1922,7 +1923,8 @@ fun ItemEditorScreen(
                 rateRemark = existingMeta.rateRemark,
                 mrp = mrpText.toDoubleOrNull() ?: 0.0,
                 customField1 = custom1Text.trim().takeIf { it.isNotEmpty() },
-                customField2 = custom2Text.trim().takeIf { it.isNotEmpty() }
+                customField2 = custom2Text.trim().takeIf { it.isNotEmpty() },
+                openingPurchRate = if (existing == null) purchR.takeIf { it > 0.0 } else (existingMeta.openingPurchRate ?: purchR.takeIf { it > 0.0 })
             )
         )
 

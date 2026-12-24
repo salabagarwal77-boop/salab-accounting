@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
+import com.salab.accounting.data.ItemEntity
 import com.salab.accounting.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -98,7 +99,8 @@ data class ItemExtraMeta(
     val rateRemark: String? = null,
     val mrp: Double = 0.0,
     val customField1: String? = null,
-    val customField2: String? = null
+    val customField2: String? = null,
+    val openingPurchRate: Double? = null
 )
 
 data class TaxGstSettings(
@@ -539,7 +541,8 @@ object AppPrefs {
             @Suppress("USELESS_ELVIS")
             m.copy(
                 description = m.description ?: "",
-                mrp = if (m.mrp.isNaN() || m.mrp.isInfinite()) 0.0 else m.mrp
+                mrp = if (m.mrp.isNaN() || m.mrp.isInfinite()) 0.0 else m.mrp,
+                openingPurchRate = m.openingPurchRate?.takeIf { !it.isNaN() && !it.isInfinite() && it > 0.0 }
             )
         } catch (_: Exception) {
             ItemExtraMeta()
@@ -552,6 +555,40 @@ object AppPrefs {
 
     fun clearItemMeta(context: Context, itemId: Long) {
         prefs(context).edit().remove("item_meta_$itemId").apply()
+    }
+
+    fun getOpeningPurchRatesMap(context: Context, items: List<ItemEntity>): Map<Long, Double> {
+        val out = mutableMapOf<Long, Double>()
+        items.forEach { itm ->
+            val op = getItemMeta(context, itm.id).openingPurchRate
+            if (op != null && op > 0.0 && !op.isNaN() && !op.isInfinite()) {
+                out[itm.id] = op
+            }
+        }
+        return out
+    }
+
+    fun captureMissingOpeningPurchRates(context: Context, items: List<ItemEntity>, targetIds: Set<Long>): Map<Long, Double> {
+        if (targetIds.isEmpty()) return getOpeningPurchRatesMap(context, items)
+        items.forEach { itm ->
+            if (itm.id in targetIds) {
+                val meta = getItemMeta(context, itm.id)
+                if (meta.openingPurchRate == null && itm.purchRate > 0.0 && !itm.purchRate.isNaN() && !itm.purchRate.isInfinite()) {
+                    setItemMeta(context, itm.id, meta.copy(openingPurchRate = itm.purchRate))
+                }
+            }
+        }
+        return getOpeningPurchRatesMap(context, items)
+    }
+
+    fun resetOpeningPurchRatesForItems(context: Context, items: List<ItemEntity>) {
+        items.forEach { itm ->
+            val meta = getItemMeta(context, itm.id)
+            val newOp = itm.purchRate.takeIf { it > 0.0 && !it.isNaN() && !it.isInfinite() }
+            if (meta.openingPurchRate != newOp) {
+                setItemMeta(context, itm.id, meta.copy(openingPurchRate = newOp))
+            }
+        }
     }
 
     fun getGeneralSettings(context: Context): GeneralSettings {

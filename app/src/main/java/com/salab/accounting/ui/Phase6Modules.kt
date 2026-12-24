@@ -374,7 +374,12 @@ fun TransactionDetailEditSheet(
             if (isEmpty()) append("Date: ${updated.date}")
         }.trim()
         scope.launch(Dispatchers.IO) {
-            AccountingEngine.replaceTransaction(db, txn, updated)
+            val affIds = buildSet {
+                AccountingEngine.safeParseBillLines(txn.itemsJson).forEach { if (it.itemId > 0L) add(it.itemId) }
+                AccountingEngine.safeParseBillLines(updated.itemsJson).forEach { if (it.itemId > 0L) add(it.itemId) }
+            }
+            val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(firm.id), affIds)
+            AccountingEngine.replaceTransaction(db, txn, updated, opRates)
             AppPrefs.recordAuditLog(context, firm.id, "EDIT", updated.type, updated.no, updated.partyName, txn.total, updated.total, diffSummary)
         }
         if (txn.type == "Opening Adj") {
@@ -730,7 +735,9 @@ fun TransactionDetailEditSheet(
                         }
                         scope.launch(Dispatchers.IO) {
                             AppPrefs.removeReconciledTxnId(context, firm.id, txn.id)
-                            AccountingEngine.deleteTransaction(db, txn)
+                            val affIds = AccountingEngine.safeParseBillLines(txn.itemsJson).mapNotNull { it.itemId.takeIf { id -> id > 0L } }.toSet()
+                            val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(firm.id), affIds)
+                            AccountingEngine.deleteTransaction(db, txn, opRates)
                             AppPrefs.recordAuditLog(context, firm.id, "DELETE", txn.type, txn.no, txn.partyName, txn.total, 0.0, delSummary)
                         }
                         if (txn.type == "Opening Adj") {
