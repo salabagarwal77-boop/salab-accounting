@@ -156,4 +156,42 @@ class AccountingEngineMathTest {
         assertEquals(140.0, rmRate.latestRate, 0.01)
         assertEquals(130.0, rmRate.weightedAvgRate, 0.01)
     }
+
+    @Test
+    fun remapBillAllocTag_remapsLinksMergesDuplicatesAndDropsDeletedBills() {
+        val txnMap = mapOf(101L to 901L, 102L to 902L, 201L to 950L)
+
+        // Remaps valid links & drops deleted bill 999
+        val remapped = AccountingEngine.remapBillAllocTag(
+            "NEFT [BILL_ALLOC:101=400.00,999=100.00,102=250.50]",
+            txnMap
+        )
+        assertEquals("NEFT [BILL_ALLOC:901=400.00,902=250.50]", remapped)
+
+        // Drops tag cleanly when all referenced bills were deleted
+        val dropped = AccountingEngine.remapBillAllocTag("Cash [BILL_ALLOC:888=500.00]", txnMap)
+        assertEquals("Cash", dropped)
+
+        // Merges duplicate bill IDs after mapping
+        val merged = AccountingEngine.remapBillAllocTag("[BILL_ALLOC:101=150.00,101=200.25]", txnMap)
+        assertEquals("[BILL_ALLOC:901=350.25]", merged)
+
+        // Preserves tag during Pass 1 when txnIdMap is empty
+        val untouched = AccountingEngine.remapBillAllocTag("Paid [BILL_ALLOC:101=300.00]", emptyMap())
+        assertEquals("Paid [BILL_ALLOC:101=300.00]", untouched)
+
+        // Works through remapTxnNoteTags alongside other internal tags
+        val combined = AccountingEngine.remapTxnNoteTags(
+            rawNote = "Settled [CHQ_ID:10] [BILL_ALLOC:102=120.00]",
+            partyIdMap = emptyMap(),
+            itemIdMap = emptyMap(),
+            chequeIdMap = mapOf(10L to 110L),
+            loanIdMap = emptyMap(),
+            assetIdMap = emptyMap(),
+            prodIdMap = emptyMap(),
+            txnIdMap = txnMap
+        )
+        assertTrue(combined.contains("[CHQ_ID:110]"))
+        assertTrue(combined.contains("[BILL_ALLOC:902=120.00]"))
+    }
 }
