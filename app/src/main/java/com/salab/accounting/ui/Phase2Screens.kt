@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -526,6 +527,67 @@ private fun PartyPendingBillsCard(
     }
 }
 
+private data class PartyEntryOption(
+    val key: String,
+    val shortLabel: String,
+    val fullLabel: String,
+    val icon: ImageVector,
+    val tint: Color
+)
+
+@Composable
+private fun PartyEntryGridSection(
+    sectionTitle: String,
+    options: List<PartyEntryOption>,
+    onSelect: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(sectionTitle, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextMuted)
+        options.chunked(2).forEach { rowOpts ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rowOpts.forEach { opt ->
+                    Surface(
+                        color = BgLight,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, opt.tint.copy(alpha = 0.2f)),
+                        modifier = Modifier.weight(1f).clickable { onSelect(opt.key) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(opt.tint.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(opt.icon, contentDescription = opt.fullLabel, tint = opt.tint, modifier = Modifier.size(18.dp))
+                            }
+                            Text(
+                                opt.fullLabel,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextDark,
+                                maxLines = 2,
+                                lineHeight = 14.sp,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+                if (rowOpts.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PartyDetailsSheet(
@@ -547,6 +609,7 @@ fun PartyDetailsSheet(
         firm?.let { f -> banks.find { it.id == AppPrefs.getPrintingBankId(context, f.id) } }
     }
     val ptyCfg = AppPrefs.getPartySettings(context)
+    val genCfg = AppPrefs.getGeneralSettings(context)
     val partyMeta = AppPrefs.getPartyMeta(context, party.id)
     val liveLoyaltyPts = remember(party.id, partyMeta.openingLoyaltyPoints, partyTxns, ptyCfg.loyaltyPointsPer100) {
         AccountingEngine.computePartyLoyaltyPoints(party.id, partyMeta.openingLoyaltyPoints, ptyCfg.loyaltyPointsPer100, partyTxns)
@@ -582,6 +645,38 @@ fun PartyDetailsSheet(
                     else -> t.type == txnFilter
                 }
             }
+    }
+
+    val partySalesOptions = remember(genCfg) {
+        buildList {
+            add(PartyEntryOption("Sale", "Sale", "Sale Invoice", Icons.Default.Receipt, SaleRed))
+            add(PartyEntryOption("Payment-In", "Pay-In", "Payment-In", Icons.Default.ArrowDownward, SuccessGreen))
+            add(PartyEntryOption("Sale Return", "Sale Ret", "Sale Return (Cr Note)", Icons.Default.AssignmentReturn, WarningOrange))
+            if (genCfg.enableEstimate) add(PartyEntryOption("Quotation", "Quotation", "Estimate / Quotation", Icons.Default.Description, BrandBlue))
+            if (genCfg.enableProformaInvoice) add(PartyEntryOption("Proforma Invoice", "Proforma", "Proforma Invoice", Icons.Default.RequestQuote, BrandBlue))
+            if (genCfg.enableSalePurchaseOrder) add(PartyEntryOption("Sale Order", "Sale Order", "Sale Order", Icons.Default.Event, BrandBlue))
+            if (genCfg.enableDeliveryChallan) add(PartyEntryOption("Delivery Challan", "Challan", "Delivery Challan", Icons.Default.SwapHoriz, BrandBlue))
+        }
+    }
+    val partyPurchaseOptions = remember(genCfg) {
+        buildList {
+            add(PartyEntryOption("Purchase", "Purchase", "Purchase Bill", Icons.Default.ShoppingCart, BrandBlue))
+            add(PartyEntryOption("Payment-Out", "Pay-Out", "Payment-Out", Icons.Default.ArrowUpward, SaleRed))
+            add(PartyEntryOption("Purchase Return", "Purch Ret", "Purchase Return (Dr Note)", Icons.Default.Undo, WarningOrange))
+            if (genCfg.enableSalePurchaseOrder) add(PartyEntryOption("Purchase Order", "Purch Order", "Purchase Order", Icons.Default.ReceiptLong, BrandBlue))
+        }
+    }
+    val quickStripOptions = remember(party.bal, partySalesOptions, partyPurchaseOptions) {
+        if (party.bal < 0.0) partyPurchaseOptions + partySalesOptions
+        else partySalesOptions.take(2) + partyPurchaseOptions.take(2) + partySalesOptions.drop(2) + partyPurchaseOptions.drop(2)
+    }
+
+    fun openPartyVoucher(vKey: String) {
+        when (vKey) {
+            "Sale" -> onAddSale?.invoke()
+            "Payment-In" -> onTakePayment?.invoke()
+            else -> onQuickVoucher?.invoke(vKey)
+        }
     }
 
     fun sendReminder() {
@@ -656,44 +751,64 @@ fun PartyDetailsSheet(
             )
         },
         bottomBar = {
-            if (onTakePayment != null || onAddSale != null) {
+            if (onTakePayment != null || onAddSale != null || onQuickVoucher != null) {
+                val isPayableParty = party.bal < 0.0
                 Surface(color = Color.White, shadowElevation = 10.dp) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Button(
-                            onClick = { onTakePayment?.invoke() },
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                            shape = RoundedCornerShape(26.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp),
+                            onClick = { openPartyVoucher(if (isPayableParty) "Payment-Out" else "Payment-In") },
+                            colors = ButtonDefaults.buttonColors(containerColor = if (isPayableParty) WarningOrange else BrandBlue),
+                            shape = RoundedCornerShape(24.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Take Payment", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (isPayableParty) "Payment-Out" else "Take Payment",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Surface(
                             modifier = Modifier
-                                .size(44.dp)
+                                .height(42.dp)
                                 .clickable { showPartyQuickSheet = true },
-                            shape = CircleShape,
-                            color = Color.White,
-                            border = BorderStroke(1.5.dp, BrandBlue)
+                            shape = RoundedCornerShape(24.dp),
+                            color = BrandBlueLight,
+                            border = BorderStroke(1.2.dp, BrandBlue)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.Add, contentDescription = "Party Quick Actions", tint = BrandBlue, modifier = Modifier.size(24.dp))
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "All Entries", tint = BrandBlue, modifier = Modifier.size(18.dp))
+                                Text("All", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = BrandBlue, maxLines = 1, softWrap = false)
                             }
                         }
                         Button(
-                            onClick = { onAddSale?.invoke() },
-                            colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
-                            shape = RoundedCornerShape(26.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp),
+                            onClick = { openPartyVoucher(if (isPayableParty) "Purchase" else "Sale") },
+                            colors = ButtonDefaults.buttonColors(containerColor = if (isPayableParty) BrandBlue else SaleRed),
+                            shape = RoundedCornerShape(24.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Add Sale", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (isPayableParty) "Add Purchase" else "Add Sale",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -845,6 +960,69 @@ fun PartyDetailsSheet(
                 }
             }
 
+            if (onTakePayment != null || onAddSale != null || onQuickVoucher != null) {
+                item(key = "party_quick_entry_strip") {
+                    Surface(
+                        color = Color.White,
+                        shape = RoundedCornerShape(12.dp),
+                        shadowElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Quick New Entry", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = TextMuted)
+                                Text(
+                                    "See All (${partySalesOptions.size + partyPurchaseOptions.size})",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BrandBlue,
+                                    modifier = Modifier.clickable { showPartyQuickSheet = true }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                quickStripOptions.forEach { opt ->
+                                    Surface(
+                                        color = opt.tint.copy(alpha = 0.09f),
+                                        shape = RoundedCornerShape(20.dp),
+                                        border = BorderStroke(1.dp, opt.tint.copy(alpha = 0.3f)),
+                                        modifier = Modifier.clickable { openPartyVoucher(opt.key) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(opt.icon, contentDescription = opt.fullLabel, tint = opt.tint, modifier = Modifier.size(15.dp))
+                                            Text(
+                                                opt.shortLabel,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = opt.tint,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (pendingBills.isNotEmpty()) {
                 item(key = "pending_bills_ageing") {
                     PartyPendingBillsCard(
@@ -885,7 +1063,7 @@ fun PartyDetailsSheet(
                                 )
                             }
                             DropdownMenu(expanded = showFilterMenu, onDismissRequest = { showFilterMenu = false }) {
-                                listOf("All", "Sale", "Purchase", "Payment-In", "Payment-Out", "Opening Adj", "Quotation", "Delivery Challan", "Sale Return", "Due Only").forEach { f ->
+                                listOf("All", "Sale", "Purchase", "Payment-In", "Payment-Out", "Sale Return", "Purchase Return", "Quotation", "Proforma Invoice", "Sale Order", "Purchase Order", "Delivery Challan", "Opening Adj", "Transfer", "Due Only").forEach { f ->
                                     DropdownMenuItem(
                                         text = {
                                             Text(
@@ -1029,47 +1207,32 @@ fun PartyDetailsSheet(
     }
 
     if (showPartyQuickSheet) {
-        ModalBottomSheet(onDismissRequest = { showPartyQuickSheet = false }, containerColor = Color.White) {
+        val partySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showPartyQuickSheet = false },
+            sheetState = partySheetState,
+            containerColor = Color.White
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("New Entry for ${party.name}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                listOf(
-                    "Sale" to "Add Sale Invoice",
-                    "Payment-In" to "Take Payment (Payment-In)",
-                    "Sale Return" to "Sale Return (Credit Note)",
-                    "Quotation" to "Estimate / Quotation",
-                    "Proforma Invoice" to "Proforma Invoice",
-                    "Delivery Challan" to "Delivery Challan",
-                    "Purchase" to "Add Purchase Bill",
-                    "Payment-Out" to "Payment-Out"
-                ).forEach { (vKey, label) ->
-                    Surface(
-                        color = BgLight,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            showPartyQuickSheet = false
-                            when (vKey) {
-                                "Sale" -> onAddSale?.invoke()
-                                "Payment-In" -> onTakePayment?.invoke()
-                                else -> onQuickVoucher?.invoke(vKey)
-                            }
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextDark)
-                            Icon(Icons.Default.ChevronRight, null, tint = BrandBlue, modifier = Modifier.size(18.dp))
-                        }
-                    }
+                Text("New Entry for ${party.name}", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+                val onPickOption: (String) -> Unit = { vKey ->
+                    showPartyQuickSheet = false
+                    openPartyVoucher(vKey)
+                }
+                if (party.bal < 0.0) {
+                    PartyEntryGridSection("PURCHASE & PAYMENTS", partyPurchaseOptions, onPickOption)
+                    PartyEntryGridSection("SALES & RECEIPTS", partySalesOptions, onPickOption)
+                } else {
+                    PartyEntryGridSection("SALES & RECEIPTS", partySalesOptions, onPickOption)
+                    PartyEntryGridSection("PURCHASE & PAYMENTS", partyPurchaseOptions, onPickOption)
                 }
             }
         }

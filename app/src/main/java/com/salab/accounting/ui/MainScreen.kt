@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -22,9 +24,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +49,7 @@ import java.util.*
 @Composable
 fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val dao = db.dao()
 
@@ -73,6 +79,9 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
 
     LaunchedEffect(activeFirmId) {
         activeFirmId?.let { AppPrefs.setActiveFirmId(context, it) }
+        partyGroupFilter = "All"
+        itemCategoryFilter = "All"
+        searchQuery = ""
     }
 
     // Silent Auto Backup trigger on app launch when interval elapsed
@@ -109,10 +118,20 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
 
     var selectedTab by remember { mutableStateOf("parties") }
     var searchQuery by remember { mutableStateOf("") }
+    var isSearchFocused by remember { mutableStateOf(false) }
     var partyFilter by remember { mutableStateOf("all") } // all, recv, pay
+    var partyGroupFilter by remember { mutableStateOf("All") }
     var txnTypeFilter by remember { mutableStateOf("All") }
     var txnDateFilter by remember { mutableStateOf("All") } // All, Today, Month
-    var sortByAZ by remember { mutableStateOf(true) }
+    var sortByAZ by remember { mutableStateOf(false) } // Default: Latest entry first
+    var itemCategoryFilter by remember { mutableStateOf("All") }
+    var groupItemsByCategory by remember { mutableStateOf(false) }
+
+    fun clearSearchAndKeyboard() {
+        searchQuery = ""
+        isSearchFocused = false
+        focusManager.clearFocus()
+    }
 
     var showAddFirmDialog by remember { mutableStateOf(false) }
     var showPartyDialog by remember { mutableStateOf(false) }
@@ -158,6 +177,11 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     var showCompanySwitcher by remember { mutableStateOf(false) }
     var showSettingsHub by remember { mutableStateOf(false) }
 
+    LaunchedEffect(selectedTab) {
+        searchQuery = ""
+        isSearchFocused = false
+        focusManager.clearFocus()
+    }
     LaunchedEffect(selectedTab, showSettingsHub) {
         if (!showSettingsHub && selectedTab == "items" && !AppPrefs.getItemSettings(context).enableItem) {
             selectedTab = "parties"
@@ -216,6 +240,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         paymentDialogType != null ||
         adjustingItem != null ||
         historyItem != null ||
+        searchQuery.isNotEmpty() ||
+        isSearchFocused ||
         selectedTab != "parties"
 
     BackHandler(enabled = hasActiveOverlay) {
@@ -265,6 +291,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             showCashInHand -> showCashInHand = false
             showDeskCrud -> showDeskCrud = false
             showDashboard -> showDashboard = false
+            searchQuery.isNotEmpty() || isSearchFocused -> clearSearchAndKeyboard()
             selectedTab != "parties" -> selectedTab = "parties"
         }
     }
@@ -959,6 +986,67 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         val todaySale = txns.filter { it.type == "Sale" && it.date == todayDateStr }.sumOf { it.total }
         val allSale = txns.filter { it.type == "Sale" }.sumOf { it.total }
         val pendingRecvCount = parties.count { it.bal > 0 }
+        val isSearching = isSearchFocused || searchQuery.isNotBlank()
+        val ptyCfgMain = remember(showSettingsHub) { AppPrefs.getPartySettings(context) }
+        val partyLatestMap = remember(parties, txns) {
+            val byId = HashMap<Long, Pair<String, Long>>()
+            val nameToId = HashMap<String, Long>()
+            parties.forEach { p ->
+                val k = p.name.trim().lowercase(Locale.US)
+                if (k.isNotEmpty() && k !in nameToId) nameToId[k] = p.id
+            }
+            fun bump(pid: Long, dt: String, tid: Long) {
+                if (pid == 0L) return
+                val cur = byId[pid]
+                if (cur == null || dt > cur.first || (dt == cur.first && tid > cur.second)) {
+                    byId[pid] = dt to tid
+                }
+            }
+            txns.forEach { t ->
+                if (t.type == "Expense" || t.type == "Cash Adjust" || t.type == "Bank Adjust" || t.type == "Bank Transfer" || t.type == "Mfg Overhead") {
+                    return@forEach
+                }
+                val dt = t.date.trim()
+                if (t.partyId != 0L) bump(t.partyId, dt, t.id)
+                if (t.type == "Transfer") {
+                    val link = AccountingEngine.parsePartyXferLink(t.note)
+                    if (link != null) {
+                        bump(link.fromPartyId, dt, t.id)
+                        bump(link.toPartyId, dt, t.id)
+                    } else {
+                        val parts = t.partyName.split(" → ")
+                        if (parts.size == 2) {
+                            nameToId[parts[0].trim().lowercase(Locale.US)]?.let { bump(it, dt, t.id) }
+                            nameToId[parts[1].trim().lowercase(Locale.US)]?.let { bump(it, dt, t.id) }
+                        }
+                    }
+                } else if (t.partyId == 0L && t.partyName.isNotBlank()) {
+                    nameToId[t.partyName.trim().lowercase(Locale.US)]?.let { bump(it, dt, t.id) }
+                }
+            }
+            byId
+        }
+        val partyGroups = remember(parties) {
+            parties.map { it.groupName.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
+        }
+        val itemCategoriesMap = remember(items, showItemEditor, showRateCardEditor, showSettingsHub) {
+            items.associate { it.id to AppPrefs.getItemMeta(context, it.id).rateRangeGroup?.trim()?.uppercase(Locale.US).orEmpty() }
+        }
+        val itemCategories = remember(itemCategoriesMap) {
+            val cats = itemCategoriesMap.values.filter { it.isNotEmpty() }.distinct().sorted()
+            val hasUncat = itemCategoriesMap.values.any { it.isEmpty() }
+            if (cats.isNotEmpty() && hasUncat) cats + "Uncategorized" else cats
+        }
+        LaunchedEffect(itemCategories) {
+            if (itemCategoryFilter != "All" && itemCategoryFilter !in itemCategories) {
+                itemCategoryFilter = "All"
+            }
+        }
+        LaunchedEffect(partyGroups) {
+            if (partyGroupFilter != "All" && partyGroupFilter !in partyGroups) {
+                partyGroupFilter = "All"
+            }
+        }
         val topItemName = remember(txns) {
             val counts = mutableMapOf<String, Double>()
             txns.filter { it.type == "Sale" }.forEach { t ->
@@ -1071,7 +1159,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             Scaffold(
                 containerColor = BgLight,
                 topBar = {
-                    TopAppBar(
+                    if (!isSearching) TopAppBar(
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = Color.White,
                             titleContentColor = TextDark
@@ -1111,7 +1199,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     )
                 },
                 bottomBar = {
-                    Surface(color = Color.White, shadowElevation = 8.dp) {
+                    if (!isSearching) Surface(color = Color.White, shadowElevation = 8.dp) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1157,32 +1245,58 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     }
                 }
             ) { padding ->
-                Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-                    // Compact Tabs + Search pinned so switching/typing never loses focus
+                Column(modifier = Modifier.padding(padding).imePadding().fillMaxSize()) {
+                    // Compact Tabs + Search pinned; collapses TopAppBar/cards/bottomBar while searching so results stay above keyboard
                     if (activeFirm != null) {
                         Surface(color = Color.White, shadowElevation = 1.dp) {
                             Column(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (isSearching) 6.dp else 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    TabPill("Parties", selectedTab == "parties", Modifier.weight(1f)) { selectedTab = "parties" }
-                                    TabPill("Transactions", selectedTab == "txns", Modifier.weight(1f)) { selectedTab = "txns" }
-                                    if (itemCfgMain.enableItem) {
-                                        TabPill("Items", selectedTab == "items", Modifier.weight(1f)) { selectedTab = "items" }
+                                if (!isSearching) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        TabPill("Parties", selectedTab == "parties", Modifier.weight(1f)) { selectedTab = "parties" }
+                                        TabPill("Transactions", selectedTab == "txns", Modifier.weight(1f)) { selectedTab = "txns" }
+                                        if (itemCfgMain.enableItem) {
+                                            TabPill("Items", selectedTab == "items", Modifier.weight(1f)) { selectedTab = "items" }
+                                        }
                                     }
+                                }
+                                val searchPlaceholder = when (selectedTab) {
+                                    "parties" -> "Search party, phone, group..."
+                                    "items" -> if (itemCfgMain.itemCategoryEnabled) "Search item, HSN, code, category..." else "Search item, HSN, code..."
+                                    else -> "Search party, bill no..."
                                 }
                                 OutlinedTextField(
                                     value = searchQuery,
                                     onValueChange = { searchQuery = it },
-                                    placeholder = { Text("Search ${selectedTab}...", maxLines = 1) },
-                                    leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue) },
+                                    placeholder = { Text(searchPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.5.sp) },
+                                    leadingIcon = {
+                                        if (isSearching) {
+                                            IconButton(onClick = { clearSearchAndKeyboard() }) {
+                                                Icon(Icons.Default.ArrowBack, contentDescription = "Close Search", tint = TextDark)
+                                            }
+                                        } else {
+                                            Icon(Icons.Default.Search, contentDescription = "Search", tint = BrandBlue)
+                                        }
+                                    },
+                                    trailingIcon = {
+                                        if (searchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { searchQuery = "" }) {
+                                                Icon(Icons.Default.Close, contentDescription = "Clear Search", tint = TextMuted)
+                                            }
+                                        }
+                                    },
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                                     shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { isSearchFocused = it.isFocused }
                                 )
                             }
                         }
@@ -1206,103 +1320,131 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = if (isSearching) 6.dp else 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            item {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    SummaryCard(
-                                        title = "You'll Get",
-                                        value = "₹ %.0f".format(totGet),
-                                        sub = "You'll Give: ₹ %.0f".format(totGive),
-                                        subColor = WarningOrange,
-                                        modifier = Modifier.weight(1f).clickable { selectedTab = "parties" }
-                                    )
-                                    SummaryCard(
-                                        title = "Sale (This Month)",
-                                        value = "₹ %.0f".format(monthSale),
-                                        sub = "Total: ₹ %.0f".format(allSale),
-                                        subColor = TextMuted,
-                                        modifier = Modifier.weight(1f).clickable { selectedTab = "txns" }
-                                    )
+                            if (!isSearching) {
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        SummaryCard(
+                                            title = "You'll Get",
+                                            value = "₹ %.0f".format(totGet),
+                                            sub = "You'll Give: ₹ %.0f".format(totGive),
+                                            subColor = WarningOrange,
+                                            modifier = Modifier.weight(1f).clickable { selectedTab = "parties" }
+                                        )
+                                        SummaryCard(
+                                            title = "Sale (This Month)",
+                                            value = "₹ %.0f".format(monthSale),
+                                            sub = "Total: ₹ %.0f".format(allSale),
+                                            subColor = TextMuted,
+                                            modifier = Modifier.weight(1f).clickable { selectedTab = "txns" }
+                                        )
+                                    }
                                 }
-                            }
 
-                            if (!dismissBackupBanner && AppPrefs.isBackupDue(context, txns.size)) {
+                                if (!dismissBackupBanner && AppPrefs.isBackupDue(context, txns.size)) {
+                                    item {
+                                        Surface(
+                                            color = BrandBlueLight,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text("Backup pending! Save local JSON", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                                TextButton(onClick = {
+                                                    NativeExportUtils.exportJsonBackup(context, listOf(activeFirm), parties, items, txns, boms, banks, productions, cheques, loans, assets, godowns)
+                                                    dismissBackupBanner = true
+                                                }) { Text("Backup", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                                IconButton(onClick = { dismissBackupBanner = true }, modifier = Modifier.size(28.dp)) {
+                                                    Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = TextMuted, modifier = Modifier.size(16.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 item {
                                     Surface(
-                                        color = BrandBlueLight,
-                                        shape = RoundedCornerShape(10.dp),
+                                        color = CardWhite,
+                                        shape = RoundedCornerShape(12.dp),
+                                        shadowElevation = 1.dp,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text("Backup pending! Save local JSON", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                            TextButton(onClick = {
-                                                NativeExportUtils.exportJsonBackup(context, listOf(activeFirm), parties, items, txns, boms, banks, productions, cheques, loans, assets, godowns)
-                                                dismissBackupBanner = true
-                                            }) { Text("Backup", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                            IconButton(onClick = { dismissBackupBanner = true }, modifier = Modifier.size(28.dp)) {
-                                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = TextMuted, modifier = Modifier.size(16.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("Today's Sale", fontSize = 10.sp, color = TextMuted, maxLines = 1)
+                                                Text("₹ %.0f".format(todaySale), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SuccessGreen, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text("Pending Parties", fontSize = 10.sp, color = TextMuted, maxLines = 1)
+                                                Text("$pendingRecvCount Due", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = WarningOrange, maxLines = 1)
+                                            }
+                                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                                Text("Top Item", fontSize = 10.sp, color = TextMuted, maxLines = 1)
+                                                Text(topItemName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         }
                                     }
                                 }
                             }
 
-                            item {
-                                Surface(
-                                    color = CardWhite,
-                                    shape = RoundedCornerShape(12.dp),
-                                    shadowElevation = 1.dp,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Today's Sale", fontSize = 10.sp, color = TextMuted, maxLines = 1)
-                                            Text("₹ %.0f".format(todaySale), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SuccessGreen, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("Pending Parties", fontSize = 10.sp, color = TextMuted, maxLines = 1)
-                                            Text("$pendingRecvCount Due", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = WarningOrange, maxLines = 1)
-                                        }
-                                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                                            Text("Top Item", fontSize = 10.sp, color = TextMuted, maxLines = 1)
-                                            Text(topItemName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (selectedTab == "parties") {
+                            if (selectedTab == "parties" && !isSearching) {
                                 item {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(
-                                            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            FilterChip(selected = partyFilter == "all", onClick = { partyFilter = "all" }, label = { Text("All", fontSize = 11.sp) })
-                                            FilterChip(selected = partyFilter == "recv", onClick = { partyFilter = "recv" }, label = { Text("Get", fontSize = 11.sp) })
-                                            FilterChip(selected = partyFilter == "pay", onClick = { partyFilter = "pay" }, label = { Text("Give", fontSize = 11.sp) })
+                                            Row(
+                                                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                FilterChip(selected = partyFilter == "all", onClick = { partyFilter = "all" }, label = { Text("All", fontSize = 11.sp) })
+                                                FilterChip(selected = partyFilter == "recv", onClick = { partyFilter = "recv" }, label = { Text("Get", fontSize = 11.sp) })
+                                                FilterChip(selected = partyFilter == "pay", onClick = { partyFilter = "pay" }, label = { Text("Give", fontSize = 11.sp) })
+                                            }
+                                            TextButton(
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                onClick = { sortByAZ = !sortByAZ }
+                                            ) {
+                                                Icon(Icons.Default.SwapVert, contentDescription = "Sort", tint = BrandBlue, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(2.dp))
+                                                Text(if (sortByAZ) "A-Z" else "Latest", fontSize = 12.sp, color = BrandBlue, fontWeight = FontWeight.Bold)
+                                            }
                                         }
-                                        TextButton(onClick = { sortByAZ = !sortByAZ }) {
-                                            Text(if (sortByAZ) "A-Z" else "Latest", fontSize = 12.sp, color = BrandBlue, fontWeight = FontWeight.Bold)
+                                        if (ptyCfgMain.partyGroupingEnabled && partyGroups.size > 1) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                FilterChip(
+                                                    selected = partyGroupFilter == "All",
+                                                    onClick = { partyGroupFilter = "All" },
+                                                    label = { Text("All Groups", fontSize = 10.5.sp) }
+                                                )
+                                                partyGroups.forEach { grp ->
+                                                    FilterChip(
+                                                        selected = partyGroupFilter == grp,
+                                                        onClick = { partyGroupFilter = grp },
+                                                        label = { Text(grp, fontSize = 10.5.sp) }
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                            } else if (selectedTab == "txns") {
+                            } else if (selectedTab == "txns" && !isSearching) {
                                 item {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1332,29 +1474,74 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                             }
                             when (selectedTab) {
                                 "parties" -> {
+                                    val qTrim = searchQuery.trim()
                                     val filtered = parties
-                                        .filter { it.name.contains(searchQuery, ignoreCase = true) }
-                                        .filter {
-                                            when (partyFilter) {
-                                                "recv" -> it.bal > 0
-                                                "pay" -> it.bal < 0
+                                        .filter { p ->
+                                            qTrim.isEmpty() ||
+                                                p.name.contains(qTrim, ignoreCase = true) ||
+                                                p.phone.contains(qTrim, ignoreCase = true) ||
+                                                p.groupName.contains(qTrim, ignoreCase = true)
+                                        }
+                                        .filter { p ->
+                                            if (isSearching) true else when (partyFilter) {
+                                                "recv" -> p.bal > 0
+                                                "pay" -> p.bal < 0
                                                 else -> true
                                             }
                                         }
-                                        .let { list ->
-                                            if (sortByAZ) list.sortedBy { it.name.lowercase() }
-                                            else list.sortedByDescending { it.id }
+                                        .filter { p ->
+                                            isSearching || !ptyCfgMain.partyGroupingEnabled || partyGroupFilter == "All" ||
+                                                p.groupName.trim().equals(partyGroupFilter, ignoreCase = true)
                                         }
-                                    val ptyCfgMain = AppPrefs.getPartySettings(context)
-                                    items(filtered) { p ->
+                                        .let { list ->
+                                            if (sortByAZ) list.sortedBy { it.name.lowercase(Locale.US) }
+                                            else list.sortedWith(
+                                                compareByDescending<PartyEntity> { p -> partyLatestMap[p.id]?.first.orEmpty() }
+                                                    .thenByDescending { p -> partyLatestMap[p.id]?.second ?: 0L }
+                                                    .thenByDescending { it.id }
+                                            )
+                                        }
+                                    if (isSearching) {
+                                        item(key = "search_party_hdr") {
+                                            Text(
+                                                "${filtered.size} ${if (filtered.size == 1) "party" else "parties"} found",
+                                                fontSize = 11.5.sp,
+                                                color = TextMuted,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    if (filtered.isEmpty()) {
+                                        item(key = "empty_parties") {
+                                            Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                                Column(
+                                                    modifier = Modifier.padding(24.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(if (qTrim.isNotEmpty()) "\"$qTrim\" ke naam se koi party nahi mili." else "Is filter me koi party nahi hai.", fontSize = 13.sp, color = TextMuted)
+                                                    if (qTrim.isNotEmpty()) {
+                                                        OutlinedButton(onClick = { clearSearchAndKeyboard() }) { Text("Clear Search") }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    items(filtered, key = { it.id }) { p ->
                                         val pMetaRow = if (ptyCfgMain.loyaltyPointsEnabled) AppPrefs.getPartyMeta(context, p.id) else null
                                         val pts = if (pMetaRow != null) AccountingEngine.computePartyLoyaltyPoints(p.id, pMetaRow.openingLoyaltyPoints, ptyCfgMain.loyaltyPointsPer100, txns) else 0.0
+                                        val lastTxnDt = partyLatestMap[p.id]?.first.orEmpty()
                                         val subParts = buildList {
                                             if (ptyCfgMain.partyGroupingEnabled && p.groupName.isNotBlank()) add(p.groupName)
                                             add(p.phone.ifBlank { p.state })
+                                            if (!sortByAZ && lastTxnDt.isNotBlank()) add(formatDisplayDateSlash(lastTxnDt))
                                             if (ptyCfgMain.loyaltyPointsEnabled && pts > 0.0) add("${"%.0f".format(pts)} pts")
                                         }.joinToString(" • ")
-                                        Box(modifier = Modifier.clickable { viewingParty = p }) {
+                                        Box(modifier = Modifier.clickable {
+                                            clearSearchAndKeyboard()
+                                            viewingParty = p
+                                        }) {
                                             ListCard(
                                                 title = p.name.uppercase(),
                                                 sub = subParts,
@@ -1366,46 +1553,89 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                     }
                                 }
                                 "items" -> {
-                                    item {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                listOf("All", "Variants", "Low Stock", "Goods", "Services").forEach { f ->
-                                                    FilterChip(
-                                                        selected = itemFilter == f,
-                                                        onClick = { itemFilter = f },
-                                                        label = { Text(f, fontSize = 11.sp) }
-                                                    )
+                                    if (!isSearching) {
+                                        item {
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        listOf("All", "Variants", "Low Stock", "Goods", "Services").forEach { f ->
+                                                            FilterChip(
+                                                                selected = itemFilter == f,
+                                                                onClick = { itemFilter = f },
+                                                                label = { Text(f, fontSize = 11.sp) }
+                                                            )
+                                                        }
+                                                    }
+                                                    Surface(
+                                                        color = BrandBlueLight,
+                                                        shape = RoundedCornerShape(20.dp),
+                                                        modifier = Modifier.clickable {
+                                                            editingItem = null
+                                                            showItemEditor = true
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            "+ New Item",
+                                                            color = BrandBlue,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 11.5.sp,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                                        )
+                                                    }
                                                 }
-                                            }
-                                            Surface(
-                                                color = BrandBlueLight,
-                                                shape = RoundedCornerShape(20.dp),
-                                                modifier = Modifier.clickable {
-                                                    editingItem = null
-                                                    showItemEditor = true
+                                                if (itemCfgMain.itemCategoryEnabled && itemCategories.isNotEmpty()) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            FilterChip(
+                                                                selected = itemCategoryFilter == "All",
+                                                                onClick = { itemCategoryFilter = "All" },
+                                                                label = { Text("All Categories", fontSize = 10.5.sp) }
+                                                            )
+                                                            itemCategories.forEach { cat ->
+                                                                FilterChip(
+                                                                    selected = itemCategoryFilter == cat,
+                                                                    onClick = { itemCategoryFilter = cat },
+                                                                    label = { Text(cat, fontSize = 10.5.sp) }
+                                                                )
+                                                            }
+                                                        }
+                                                        FilterChip(
+                                                            selected = groupItemsByCategory,
+                                                            onClick = { groupItemsByCategory = !groupItemsByCategory },
+                                                            leadingIcon = { Icon(Icons.Default.Category, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                                            label = { Text(if (groupItemsByCategory) "Grouped" else "Group", fontSize = 10.5.sp) }
+                                                        )
+                                                    }
                                                 }
-                                            ) {
-                                                Text(
-                                                    "+ New Item",
-                                                    color = BrandBlue,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 11.5.sp,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                                )
                                             }
                                         }
                                     }
+                                    val qTrim = searchQuery.trim()
                                     val filtered = items
-                                        .filter { it.name.contains(searchQuery, ignoreCase = true) || it.hsn.contains(searchQuery, ignoreCase = true) }
                                         .filter { itm ->
-                                            when (itemFilter) {
+                                            val cat = itemCategoriesMap[itm.id].orEmpty()
+                                            qTrim.isEmpty() ||
+                                                itm.name.contains(qTrim, ignoreCase = true) ||
+                                                itm.hsn.contains(qTrim, ignoreCase = true) ||
+                                                itm.code.contains(qTrim, ignoreCase = true) ||
+                                                (itemCfgMain.itemCategoryEnabled && cat.contains(qTrim, ignoreCase = true))
+                                        }
+                                        .filter { itm ->
+                                            if (isSearching) true else when (itemFilter) {
                                                 "Variants" -> parseVariants(itm.variantsJson).isNotEmpty()
                                                 "Low Stock" -> itm.stock <= 0.0 || (itm.minStock > 0.0 && itm.stock <= itm.minStock)
                                                 "Goods" -> itm.type != "Service"
@@ -1413,101 +1643,171 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                                 else -> true
                                             }
                                         }
-                                    items(filtered, key = { it.id }) { itm ->
-                                        val vars = remember(itm.variantsJson) { parseVariants(itm.variantsJson) }
-                                        val mfgCost = remember(itm.id, itm.purchRate, boms) {
-                                            AccountingEngine.computeItemBomMfgCost(itm, boms, "")
+                                        .filter { itm ->
+                                            if (isSearching || !itemCfgMain.itemCategoryEnabled || itemCategoryFilter == "All") true
+                                            else {
+                                                val cat = itemCategoriesMap[itm.id].orEmpty()
+                                                if (itemCategoryFilter == "Uncategorized") cat.isEmpty() else cat == itemCategoryFilter
+                                            }
                                         }
-                                        val isLow = itm.stock <= 0.0 || (itm.minStock > 0.0 && itm.stock <= itm.minStock)
-                                        Surface(
-                                            color = CardWhite,
-                                            shape = RoundedCornerShape(14.dp),
-                                            shadowElevation = 1.dp,
-                                            modifier = Modifier.fillMaxWidth().clickable { viewingItem = itm }
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
+                                    if (isSearching) {
+                                        item(key = "search_item_hdr") {
+                                            Text(
+                                                "${filtered.size} ${if (filtered.size == 1) "item" else "items"} found",
+                                                fontSize = 11.5.sp,
+                                                color = TextMuted,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    if (filtered.isEmpty()) {
+                                        item(key = "empty_items") {
+                                            Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                                Column(
+                                                    modifier = Modifier.padding(24.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(if (qTrim.isNotEmpty()) "\"$qTrim\" se koi item nahi mila." else "Is category / filter me koi item nahi hai.", fontSize = 13.sp, color = TextMuted)
+                                                    if (qTrim.isNotEmpty()) {
+                                                        OutlinedButton(onClick = { clearSearchAndKeyboard() }) { Text("Clear Search") }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    val groupedEntries: List<Pair<String, List<ItemEntity>>> = if (!isSearching && itemCfgMain.itemCategoryEnabled && groupItemsByCategory && itemCategories.isNotEmpty()) {
+                                        filtered.groupBy { itemCategoriesMap[it.id].orEmpty().ifBlank { "UNCATEGORIZED" } }
+                                            .entries
+                                            .sortedWith(compareBy<Map.Entry<String, List<ItemEntity>>> { if (it.key == "UNCATEGORIZED") 1 else 0 }.thenBy { it.key })
+                                            .map { it.key to it.value.sortedBy { x -> x.name.lowercase(Locale.US) } }
+                                    } else {
+                                        listOf("" to filtered)
+                                    }
+
+                                    groupedEntries.forEach { (catTitle, catItems) ->
+                                        if (catTitle.isNotEmpty()) {
+                                            item(key = "cat_hdr_$catTitle") {
                                                 Row(
-                                                    modifier = Modifier.fillMaxWidth(),
+                                                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Text(
-                                                        itm.name.uppercase(),
-                                                        fontSize = 14.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = TextDark,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f).padding(end = 6.dp)
-                                                    )
-                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                        if (vars.isNotEmpty()) {
-                                                            Surface(color = BrandBlueLight, shape = RoundedCornerShape(6.dp)) {
-                                                                Text(
-                                                                    "${vars.size} Sizes",
-                                                                    fontSize = 10.sp,
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    color = BrandBlue,
-                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                        Surface(color = Color(0xFFF1F5F9), shape = RoundedCornerShape(6.dp)) {
-                                                            Text(
-                                                                itm.type.uppercase(),
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = Color(0xFF475569),
-                                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                                            )
-                                                        }
-                                                        IconButton(
-                                                            modifier = Modifier.size(28.dp),
-                                                            onClick = { editingItem = itm; showItemEditor = true }
-                                                        ) {
-                                                            Icon(Icons.Default.Edit, contentDescription = "Edit Item", tint = BrandBlue, modifier = Modifier.size(18.dp))
-                                                        }
-                                                    }
+                                                    Text(catTitle, fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = BrandBlue)
+                                                    Text("${catItems.size} items", fontSize = 10.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
                                                 }
-                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text("Sale Price", fontSize = 11.sp, color = TextMuted)
-                                                        Text("₹ %.0f".format(itm.saleRate), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                                                    }
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text("Purchase Price", fontSize = 11.sp, color = TextMuted)
-                                                        Text("₹ %.0f".format(itm.purchRate), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                                                    }
-                                                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                                                        Text("In Stock", fontSize = 11.sp, color = TextMuted)
-                                                        Text(
-                                                            "%.1f".format(itm.stock),
-                                                            fontSize = 14.5.sp,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            color = if (isLow) SaleRed else SuccessGreen
-                                                        )
-                                                    }
+                                            }
+                                        }
+                                        items(catItems, key = { it.id }) { itm ->
+                                            val vars = remember(itm.variantsJson) { parseVariants(itm.variantsJson) }
+                                            val mfgCost = remember(itm.id, itm.purchRate, boms) {
+                                                AccountingEngine.computeItemBomMfgCost(itm, boms, "")
+                                            }
+                                            val catBadge = if (itemCfgMain.itemCategoryEnabled) itemCategoriesMap[itm.id].orEmpty() else ""
+                                            val isLow = itm.stock <= 0.0 || (itm.minStock > 0.0 && itm.stock <= itm.minStock)
+                                            Surface(
+                                                color = CardWhite,
+                                                shape = RoundedCornerShape(14.dp),
+                                                shadowElevation = 1.dp,
+                                                modifier = Modifier.fillMaxWidth().clickable {
+                                                    clearSearchAndKeyboard()
+                                                    viewingItem = itm
                                                 }
-                                                if (mfgCost > 0.0) {
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                                ) {
                                                     Row(
                                                         modifier = Modifier.fillMaxWidth(),
                                                         horizontalArrangement = Arrangement.SpaceBetween,
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
-                                                        Column {
-                                                            Text("MFG. Cost", fontSize = 10.5.sp, color = TextMuted)
-                                                            Text("₹ %.2f".format(mfgCost), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                                                        }
-                                                        if (vars.isNotEmpty()) {
+                                                        Column(modifier = Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                             Text(
-                                                                "Tap for variants & history →",
-                                                                fontSize = 10.5.sp,
-                                                                color = BrandBlue,
-                                                                fontWeight = FontWeight.Medium
+                                                                itm.name.uppercase(),
+                                                                fontSize = 14.5.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = TextDark,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis
                                                             )
+                                                            if (catBadge.isNotEmpty() && catTitle.isEmpty()) {
+                                                                Text(catBadge, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            }
+                                                        }
+                                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            if (vars.isNotEmpty()) {
+                                                                Surface(color = BrandBlueLight, shape = RoundedCornerShape(6.dp)) {
+                                                                    Text(
+                                                                        "${vars.size} Sizes",
+                                                                        fontSize = 10.sp,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = BrandBlue,
+                                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                            Surface(color = Color(0xFFF1F5F9), shape = RoundedCornerShape(6.dp)) {
+                                                                Text(
+                                                                    itm.type.uppercase(),
+                                                                    fontSize = 10.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = Color(0xFF475569),
+                                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                                )
+                                                            }
+                                                            IconButton(
+                                                                modifier = Modifier.size(28.dp),
+                                                                onClick = {
+                                                                    clearSearchAndKeyboard()
+                                                                    editingItem = itm
+                                                                    showItemEditor = true
+                                                                }
+                                                            ) {
+                                                                Icon(Icons.Default.Edit, contentDescription = "Edit Item", tint = BrandBlue, modifier = Modifier.size(18.dp))
+                                                            }
+                                                        }
+                                                    }
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text("Sale Price", fontSize = 11.sp, color = TextMuted)
+                                                            Text("₹ %.0f".format(itm.saleRate), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                                        }
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text("Purchase Price", fontSize = 11.sp, color = TextMuted)
+                                                            Text("₹ %.0f".format(itm.purchRate), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                                        }
+                                                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                                            Text("In Stock", fontSize = 11.sp, color = TextMuted)
+                                                            Text(
+                                                                "%.1f".format(itm.stock),
+                                                                fontSize = 14.5.sp,
+                                                                fontWeight = FontWeight.ExtraBold,
+                                                                color = if (isLow) SaleRed else SuccessGreen
+                                                            )
+                                                        }
+                                                    }
+                                                    if (mfgCost > 0.0) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Column {
+                                                                Text("MFG. Cost", fontSize = 10.5.sp, color = TextMuted)
+                                                                Text("₹ %.2f".format(mfgCost), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                                            }
+                                                            if (vars.isNotEmpty()) {
+                                                                Text(
+                                                                    "Tap for variants & history →",
+                                                                    fontSize = 10.5.sp,
+                                                                    color = BrandBlue,
+                                                                    fontWeight = FontWeight.Medium
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1516,22 +1816,53 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                     }
                                 }
                                 else -> {
+                                    val qTrim = searchQuery.trim()
                                     val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
                                     val filtered = txns
                                         .filter {
-                                            it.partyName.contains(searchQuery, ignoreCase = true) ||
-                                                it.no.contains(searchQuery, ignoreCase = true)
+                                            qTrim.isEmpty() ||
+                                                it.partyName.contains(qTrim, ignoreCase = true) ||
+                                                it.no.contains(qTrim, ignoreCase = true) ||
+                                                it.type.contains(qTrim, ignoreCase = true)
                                         }
-                                        .filter { txnTypeFilter == "All" || it.type == txnTypeFilter }
+                                        .filter { isSearching || txnTypeFilter == "All" || it.type == txnTypeFilter }
                                         .filter {
-                                            when (txnDateFilter) {
+                                            if (isSearching) true else when (txnDateFilter) {
                                                 "Today" -> it.date == todayStr
                                                 "Month" -> it.date.startsWith(curMonth)
                                                 else -> true
                                             }
                                         }
-                                    items(filtered) { t ->
+                                    if (isSearching) {
+                                        item(key = "search_txn_hdr") {
+                                            Text(
+                                                "${filtered.size} ${if (filtered.size == 1) "entry" else "entries"} found",
+                                                fontSize = 11.5.sp,
+                                                color = TextMuted,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    if (filtered.isEmpty()) {
+                                        item(key = "empty_txns") {
+                                            Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                                Column(
+                                                    modifier = Modifier.padding(24.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(if (qTrim.isNotEmpty()) "\"$qTrim\" se koi transaction nahi mila." else "Is filter me koi transaction nahi hai.", fontSize = 13.sp, color = TextMuted)
+                                                    if (qTrim.isNotEmpty()) {
+                                                        OutlinedButton(onClick = { clearSearchAndKeyboard() }) { Text("Clear Search") }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    items(filtered, key = { it.id }) { t ->
                                         Box(modifier = Modifier.clickable {
+                                            clearSearchAndKeyboard()
                                             if (t.type in INVOICE_VOUCHER_TYPES) {
                                                 editingInvoiceTxn = t
                                                 startInvoiceInViewMode = true
@@ -2361,12 +2692,12 @@ fun SummaryCard(title: String, value: String, sub: String, subColor: Color, modi
         shape = RoundedCornerShape(14.dp),
         shadowElevation = 2.dp
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(title, fontSize = 12.sp, color = TextMuted, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(4.dp))
-            Text(value, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+            Text(title, fontSize = 11.5.sp, color = TextMuted, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(2.dp))
-            Text(sub, fontSize = 11.sp, color = subColor, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(1.dp))
+            Text(sub, fontSize = 10.5.sp, color = subColor, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -2379,7 +2710,7 @@ fun TabPill(label: String, active: Boolean, modifier: Modifier = Modifier, onCli
         shape = RoundedCornerShape(20.dp),
         shadowElevation = 1.dp
     ) {
-        Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
             Text(
                 label,
                 fontSize = 13.sp,
