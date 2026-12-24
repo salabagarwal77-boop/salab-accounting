@@ -366,13 +366,14 @@ fun SalabSideDrawerContent(
                     DrawerSubRow(Icons.Default.Assessment, "Export GSTR-1 CSV", onRowClick = { onClose(); onAction("export_gstr1") })
                     DrawerSubRow(Icons.Default.TableChart, "Export GSTR-1 Excel (4 Sheets)", onRowClick = { onClose(); onAction("export_gstr1_xlsx") })
                     DrawerSubRow(Icons.Default.Assessment, "Export GSTR-2 CSV", onRowClick = { onClose(); onAction("export_gstr2") })
+                    DrawerSubRow(Icons.Default.TableChart, "Export GSTR-2 Excel (3 Sheets)", onRowClick = { onClose(); onAction("export_gstr2_xlsx") })
                     DrawerSubRow(Icons.Default.CalendarToday, "Close Financial Year", onRowClick = { onClose(); onAction("close_fy") })
                 }
             }
 
             Spacer(Modifier.height(14.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Version : 1.0.0-phase60", fontSize = 12.sp, color = TextMuted)
+                Text("Version : 1.0.0-phase66", fontSize = 12.sp, color = TextMuted)
                 Text("Offline SQLite • Multi-Firm Edition", fontSize = 11.sp, color = TextMuted.copy(alpha = 0.75f))
             }
         }
@@ -4772,3 +4773,157 @@ fun AuditTrailDialog(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GstrPeriodPickerDialog(
+    exportKind: String, // "export_gstr1", "export_gstr1_xlsx", "export_gstr2", "export_gstr2_xlsx"
+    onConfirm: (filter: ReportFilterState, saveToDownloads: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val initialRange = remember { computeDatePresetRange("This Month") }
+    var preset by remember { mutableStateOf("This Month") }
+    var fromDate by remember { mutableStateOf(initialRange.first) }
+    var toDate by remember { mutableStateOf(initialRange.second) }
+    var saveToDownloads by remember { mutableStateOf(false) }
+
+    val titleText = when (exportKind) {
+        "export_gstr1" -> "Export GSTR-1 CSV"
+        "export_gstr1_xlsx" -> "Export GSTR-1 Excel (4 Sheets)"
+        "export_gstr2" -> "Export GSTR-2 CSV"
+        else -> "Export GSTR-2 Excel (3 Sheets)"
+    }
+    val subtitleText = when (exportKind) {
+        "export_gstr1_xlsx" -> "Sheets: B2B, B2C, CDNR & HSN"
+        "export_gstr2_xlsx" -> "Sheets: GSTR-2, GSTR-3B & GST-Rates"
+        "export_gstr1" -> "Sales & Credit Notes (UTF-8 CSV)"
+        else -> "Purchases & Debit Notes (UTF-8 CSV)"
+    }
+    val periodLabel = if (fromDate.isBlank() && toDate.isBlank()) {
+        "All Time"
+    } else {
+        "${if (fromDate.isNotBlank()) formatDisplayDateSlash(fromDate) else "Start"} TO ${if (toDate.isNotBlank()) formatDisplayDateSlash(toDate) else "Today"}"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(titleText, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextDark)
+                Text(subtitleText, fontSize = 11.5.sp, color = BrandBlue, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Select Period", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextMuted)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    DATE_PRESETS.forEach { p ->
+                        FilterChip(
+                            selected = preset == p,
+                            onClick = {
+                                preset = p
+                                if (p != "Custom") {
+                                    val (f, t) = computeDatePresetRange(p)
+                                    fromDate = f
+                                    toDate = t
+                                }
+                            },
+                            label = { Text(p, fontSize = 11.sp) }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        OutlinedTextField(
+                            value = if (fromDate.isNotBlank()) formatDisplayDateSlash(fromDate) else "Start",
+                            onValueChange = {},
+                            readOnly = true,
+                            singleLine = true,
+                            label = { Text("From") },
+                            trailingIcon = { Icon(Icons.Default.CalendarToday, null, tint = BrandBlue, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clickable {
+                                    showAndroidDatePicker(context, fromDate) { picked ->
+                                        preset = "Custom"
+                                        fromDate = picked
+                                    }
+                                }
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        OutlinedTextField(
+                            value = if (toDate.isNotBlank()) formatDisplayDateSlash(toDate) else "Today",
+                            onValueChange = {},
+                            readOnly = true,
+                            singleLine = true,
+                            label = { Text("To") },
+                            trailingIcon = { Icon(Icons.Default.CalendarToday, null, tint = BrandBlue, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clickable {
+                                    showAndroidDatePicker(context, toDate) { picked ->
+                                        preset = "Custom"
+                                        toDate = picked
+                                    }
+                                }
+                        )
+                    }
+                }
+                Surface(color = BgLight, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "Range: $periodLabel",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextDark,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { saveToDownloads = !saveToDownloads },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Save Directly to Downloads", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = TextDark)
+                        Text("ON = Downloads/SalabAccounting • OFF = Share menu", fontSize = 10.5.sp, color = TextMuted)
+                    }
+                    Switch(checked = saveToDownloads, onCheckedChange = { saveToDownloads = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                onClick = {
+                    if (fromDate.isNotBlank() && toDate.isNotBlank() && fromDate > toDate) {
+                        Toast.makeText(context, "From date, To date se pehle honi chahiye", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    onConfirm(
+                        ReportFilterState(preset = preset, fromDate = fromDate, toDate = toDate),
+                        saveToDownloads
+                    )
+                }
+            ) { Text("Export", fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}

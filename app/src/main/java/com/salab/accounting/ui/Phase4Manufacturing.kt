@@ -32,6 +32,8 @@ import com.google.gson.reflect.TypeToken
 import com.salab.accounting.data.AccountingEngine
 import com.salab.accounting.data.BankEntity
 import com.salab.accounting.data.BomEntity
+import com.salab.accounting.data.FirmEntity
+import com.salab.accounting.data.NativeExportUtils
 import com.salab.accounting.data.ItemEntity
 import com.salab.accounting.data.ProductionEntity
 import com.salab.accounting.data.TxnEntity
@@ -70,6 +72,7 @@ private val MfgPeachBg = Color(0xFFFFF4E6)
 @Composable
 fun ManufacturingSheet(
     firmId: Long,
+    firm: FirmEntity? = null,
     items: List<ItemEntity>,
     boms: List<BomEntity>,
     productions: List<ProductionEntity>,
@@ -164,6 +167,7 @@ fun ManufacturingSheet(
     if (showProduceScreen) {
         ManufacturingProduceScreen(
             firmId = firmId,
+            firm = firm,
             items = items,
             boms = boms,
             liveRmRates = liveRmRates,
@@ -391,6 +395,13 @@ fun ManufacturingSheet(
                                         Text("Total: ${fmtMfgAmt(p.totalCost)}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
                                     }
                                     Row {
+                                        IconButton(modifier = Modifier.size(34.dp), onClick = {
+                                            val fgMatch = items.find { it.id == p.fgId }
+                                            val bomMatch = boms.find { it.id == p.bomId }
+                                            NativeExportUtils.generateProductionSlipPdf(context, firm, p, fgMatch, bomMatch)
+                                        }) {
+                                            Icon(Icons.Default.PictureAsPdf, contentDescription = "Production Slip PDF", tint = SuccessGreen, modifier = Modifier.size(19.dp))
+                                        }
                                         IconButton(modifier = Modifier.size(34.dp), onClick = {
                                             editingProd = p
                                             producingBom = boms.find { it.id == p.bomId }
@@ -816,6 +827,7 @@ fun BomFormulaEditorScreen(
 @Composable
 fun ManufacturingProduceScreen(
     firmId: Long,
+    firm: FirmEntity? = null,
     items: List<ItemEntity>,
     boms: List<BomEntity>,
     banks: List<BankEntity>,
@@ -976,6 +988,18 @@ fun ManufacturingProduceScreen(
                     )
                 },
                 actions = {
+                    editingProduction?.let { ep ->
+                        IconButton(onClick = {
+                            NativeExportUtils.shareProductionSlipText(context, firm, ep, selectedFg, activeBom)
+                        }) {
+                            Icon(Icons.Default.Share, contentDescription = "Share Production Slip", tint = SuccessGreen)
+                        }
+                        IconButton(onClick = {
+                            NativeExportUtils.generateProductionSlipPdf(context, firm, ep, selectedFg, activeBom)
+                        }) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = "Production Slip PDF", tint = BrandBlue)
+                        }
+                    }
                     selectedFg?.let { fg ->
                         IconButton(onClick = { onEditBomFormula(fg.id, selectedVariant, activeBom) }) {
                             Icon(Icons.Default.Edit, contentDescription = "Edit BOM Formula", tint = BrandBlue)

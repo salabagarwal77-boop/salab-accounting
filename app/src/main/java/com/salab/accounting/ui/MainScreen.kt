@@ -167,6 +167,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     var showVerifyData by remember { mutableStateOf(false) }
     var showRecycleBin by remember { mutableStateOf(false) }
     var showAuditTrail by remember { mutableStateOf(false) }
+    var pendingGstrExportKind by remember { mutableStateOf<String?>(null) }
     var showBulkTax by remember { mutableStateOf(false) }
     var showCloseFY by remember { mutableStateOf(false) }
     var showDateLock by remember { mutableStateOf(false) }
@@ -198,6 +199,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         showDashboard ||
         showRecycleBin ||
         showAuditTrail ||
+        pendingGstrExportKind != null ||
         showVerifyData ||
         showCalculator ||
         showBulkTax ||
@@ -223,6 +225,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             showPinDialog -> showPinDialog = false
             showRecycleBin -> showRecycleBin = false
             showAuditTrail -> showAuditTrail = false
+            pendingGstrExportKind != null -> pendingGstrExportKind = null
             showVerifyData -> showVerifyData = false
             showCalculator -> showCalculator = false
             showBulkTax -> showBulkTax = false
@@ -664,6 +667,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     if (showManufacturing && activeFirmId != null) {
         ManufacturingSheet(
             firmId = activeFirmId!!,
+            firm = activeFirm,
             items = items,
             boms = boms,
             productions = productions,
@@ -1048,87 +1052,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                 val r = items.map { listOf(it.name, it.hsn, it.unit, it.gst.toString(), it.saleRate.toString(), it.wholeRate.toString(), it.purchRate.toString(), it.stock.toString()) }
                                 NativeExportUtils.exportCsvReport(context, "Salab_Items_Stock.csv", h, r)
                             }
-                            "export_gstr1" -> {
-                                val h = listOf("Type", "GSTIN", "Party", "Bill No", "Date", "HSN", "Place of Supply", "Taxable", "IGST", "CGST", "SGST", "Total Tax", "Extra Charge", "Round-Off", "Grand Total")
-                                val r = txns.filter { it.type == "Sale" || it.type == "Sale Return" }.map { t ->
-                                    val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
-                                    val sgn = if (t.type == "Sale Return") -1.0 else 1.0
-                                    val hsns = AccountingEngine.safeParseBillLines(t.itemsJson).mapNotNull { it.hsn.trim().takeIf { x -> x.isNotEmpty() } }.distinct().joinToString(";")
-                                    val pObj = parties.find { it.id == t.partyId }
-                                    val pos = parseTxnMeta(t.note, "").stateOfSupply.ifBlank { pObj?.state ?: "" }
-                                    listOf(
-                                        t.type,
-                                        pObj?.gstin ?: "",
-                                        t.partyName,
-                                        t.no,
-                                        t.date,
-                                        hsns,
-                                        pos,
-                                        "%.2f".format(Locale.US, sgn * bd.netTaxable),
-                                        "%.2f".format(Locale.US, sgn * bd.igst),
-                                        "%.2f".format(Locale.US, sgn * bd.cgst),
-                                        "%.2f".format(Locale.US, sgn * bd.sgst),
-                                        "%.2f".format(Locale.US, sgn * bd.netTax),
-                                        "%.2f".format(Locale.US, sgn * bd.extraCharge),
-                                        "%.2f".format(Locale.US, sgn * bd.roundOff),
-                                        "%.2f".format(Locale.US, sgn * bd.grandTotal)
-                                    )
-                                }
-                                NativeExportUtils.exportCsvReport(context, "Salab_GSTR1.csv", h, r)
-                            }
-                            "export_gstr1_xlsx" -> {
-                                if (activeFirm != null) {
-                                    val gstrFilter = ReportFilterState(preset = "All Time", fromDate = "", toDate = "")
-                                    val sheets = buildGstr1ExcelSheets(
-                                        firm = activeFirm,
-                                        parties = parties,
-                                        items = items,
-                                        txns = txns,
-                                        boms = boms,
-                                        banks = banks,
-                                        productions = productions,
-                                        cheques = cheques,
-                                        loans = loans,
-                                        assets = assets,
-                                        godowns = godowns,
-                                        filter = gstrFilter
-                                    )
-                                    NativeExportUtils.exportMultiSheetXlsxReport(
-                                        context = context,
-                                        firm = activeFirm,
-                                        sheets = sheets,
-                                        fileNameTitle = "GSTR1_Bundle",
-                                        dateRangeLabel = "All Time",
-                                        saveToDownloads = false
-                                    )
-                                } else showAddFirmDialog = true
-                            }
-                            "export_gstr2" -> {
-                                val h = listOf("Type", "GSTIN", "Supplier", "Bill No", "Date", "HSN", "Mode", "Taxable", "IGST", "CGST", "SGST", "Total Tax", "Extra Charge", "Round-Off", "Grand Total")
-                                val r = txns.filter { it.type == "Purchase" || it.type == "Purchase Return" }.map { t ->
-                                    val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
-                                    val sgn = if (t.type == "Purchase Return") -1.0 else 1.0
-                                    val hsns = AccountingEngine.safeParseBillLines(t.itemsJson).mapNotNull { it.hsn.trim().takeIf { x -> x.isNotEmpty() } }.distinct().joinToString(";")
-                                    val pObj = parties.find { it.id == t.partyId }
-                                    listOf(
-                                        t.type,
-                                        pObj?.gstin ?: "",
-                                        t.partyName,
-                                        t.no,
-                                        t.date,
-                                        hsns,
-                                        t.payMode,
-                                        "%.2f".format(Locale.US, sgn * bd.netTaxable),
-                                        "%.2f".format(Locale.US, sgn * bd.igst),
-                                        "%.2f".format(Locale.US, sgn * bd.cgst),
-                                        "%.2f".format(Locale.US, sgn * bd.sgst),
-                                        "%.2f".format(Locale.US, sgn * bd.netTax),
-                                        "%.2f".format(Locale.US, sgn * bd.extraCharge),
-                                        "%.2f".format(Locale.US, sgn * bd.roundOff),
-                                        "%.2f".format(Locale.US, sgn * bd.grandTotal)
-                                    )
-                                }
-                                NativeExportUtils.exportCsvReport(context, "Salab_GSTR2.csv", h, r)
+                            "export_gstr1", "export_gstr1_xlsx", "export_gstr2", "export_gstr2_xlsx" -> {
+                                if (activeFirm != null) pendingGstrExportKind = act else showAddFirmDialog = true
                             }
                             "verify_data" -> showVerifyData = true
                             "opening_adj" -> if (activeFirm != null) showOpeningAdj = true else showAddFirmDialog = true
@@ -1817,6 +1742,137 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             onThemeChanged = onThemeChanged
         )
     }
+    pendingGstrExportKind?.let { kind ->
+        val firmForExport = activeFirm
+        if (firmForExport != null) {
+            GstrPeriodPickerDialog(
+                exportKind = kind,
+                onDismiss = { pendingGstrExportKind = null },
+                onConfirm = { gstrFilter, saveToDownloads ->
+                    pendingGstrExportKind = null
+                    val fFrom = gstrFilter.fromDate
+                    val fTo = gstrFilter.toDate
+                    val periodLabel = if (fFrom.isBlank() && fTo.isBlank()) {
+                        "All Time"
+                    } else {
+                        "${if (fFrom.isNotBlank()) formatDisplayDateSlash(fFrom) else "Start"} TO ${if (fTo.isNotBlank()) formatDisplayDateSlash(fTo) else "Today"}"
+                    }
+                    val fileSlugPeriod = if (fFrom.isBlank() && fTo.isBlank()) "All_Time" else "${fFrom.ifBlank { "Start" }}_to_${fTo.ifBlank { "Today" }}"
+                    fun matchesPeriod(dt: String): Boolean {
+                        if (fFrom.isNotBlank() && dt.isNotBlank() && dt < fFrom) return false
+                        if (fTo.isNotBlank() && dt.isNotBlank() && dt > fTo) return false
+                        return true
+                    }
+                    when (kind) {
+                        "export_gstr1" -> {
+                            val h = listOf("Type", "GSTIN", "Party", "Bill No", "Date", "HSN", "Place of Supply", "Taxable", "IGST", "CGST", "SGST", "Total Tax", "Extra Charge", "Round-Off", "Grand Total")
+                            val r = txns.filter { (it.type == "Sale" || it.type == "Sale Return") && matchesPeriod(it.date) }.map { t ->
+                                val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                                val sgn = if (t.type == "Sale Return") -1.0 else 1.0
+                                val hsns = AccountingEngine.safeParseBillLines(t.itemsJson).mapNotNull { it.hsn.trim().takeIf { x -> x.isNotEmpty() } }.distinct().joinToString(";")
+                                val pObj = parties.find { it.id == t.partyId }
+                                val pos = parseTxnMeta(t.note, "").stateOfSupply.ifBlank { pObj?.state ?: "" }
+                                listOf(
+                                    t.type,
+                                    pObj?.gstin ?: "",
+                                    t.partyName,
+                                    t.no,
+                                    t.date,
+                                    hsns,
+                                    pos,
+                                    "%.2f".format(Locale.US, sgn * bd.netTaxable),
+                                    "%.2f".format(Locale.US, sgn * bd.igst),
+                                    "%.2f".format(Locale.US, sgn * bd.cgst),
+                                    "%.2f".format(Locale.US, sgn * bd.sgst),
+                                    "%.2f".format(Locale.US, sgn * bd.netTax),
+                                    "%.2f".format(Locale.US, sgn * bd.extraCharge),
+                                    "%.2f".format(Locale.US, sgn * bd.roundOff),
+                                    "%.2f".format(Locale.US, sgn * bd.grandTotal)
+                                )
+                            }
+                            NativeExportUtils.exportCsvReport(context, "Salab_GSTR1_$fileSlugPeriod.csv", h, r, saveToDownloads = saveToDownloads)
+                        }
+                        "export_gstr1_xlsx" -> {
+                            val sheets = buildGstr1ExcelSheets(
+                                firm = firmForExport,
+                                parties = parties,
+                                items = items,
+                                txns = txns,
+                                boms = boms,
+                                banks = banks,
+                                productions = productions,
+                                cheques = cheques,
+                                loans = loans,
+                                assets = assets,
+                                godowns = godowns,
+                                filter = gstrFilter
+                            )
+                            NativeExportUtils.exportMultiSheetXlsxReport(
+                                context = context,
+                                firm = firmForExport,
+                                sheets = sheets,
+                                fileNameTitle = "GSTR1_Bundle_${gstrFilter.preset}",
+                                dateRangeLabel = periodLabel,
+                                saveToDownloads = saveToDownloads
+                            )
+                        }
+                        "export_gstr2" -> {
+                            val h = listOf("Type", "GSTIN", "Supplier", "Bill No", "Date", "HSN", "Mode", "Taxable", "IGST", "CGST", "SGST", "Total Tax", "Extra Charge", "Round-Off", "Grand Total")
+                            val r = txns.filter { (it.type == "Purchase" || it.type == "Purchase Return") && matchesPeriod(it.date) }.map { t ->
+                                val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
+                                val sgn = if (t.type == "Purchase Return") -1.0 else 1.0
+                                val hsns = AccountingEngine.safeParseBillLines(t.itemsJson).mapNotNull { it.hsn.trim().takeIf { x -> x.isNotEmpty() } }.distinct().joinToString(";")
+                                val pObj = parties.find { it.id == t.partyId }
+                                listOf(
+                                    t.type,
+                                    pObj?.gstin ?: "",
+                                    t.partyName,
+                                    t.no,
+                                    t.date,
+                                    hsns,
+                                    t.payMode,
+                                    "%.2f".format(Locale.US, sgn * bd.netTaxable),
+                                    "%.2f".format(Locale.US, sgn * bd.igst),
+                                    "%.2f".format(Locale.US, sgn * bd.cgst),
+                                    "%.2f".format(Locale.US, sgn * bd.sgst),
+                                    "%.2f".format(Locale.US, sgn * bd.netTax),
+                                    "%.2f".format(Locale.US, sgn * bd.extraCharge),
+                                    "%.2f".format(Locale.US, sgn * bd.roundOff),
+                                    "%.2f".format(Locale.US, sgn * bd.grandTotal)
+                                )
+                            }
+                            NativeExportUtils.exportCsvReport(context, "Salab_GSTR2_$fileSlugPeriod.csv", h, r, saveToDownloads = saveToDownloads)
+                        }
+                        "export_gstr2_xlsx" -> {
+                            val sheets = buildGstr2ExcelSheets(
+                                firm = firmForExport,
+                                parties = parties,
+                                items = items,
+                                txns = txns,
+                                boms = boms,
+                                banks = banks,
+                                productions = productions,
+                                cheques = cheques,
+                                loans = loans,
+                                assets = assets,
+                                godowns = godowns,
+                                filter = gstrFilter
+                            )
+                            NativeExportUtils.exportMultiSheetXlsxReport(
+                                context = context,
+                                firm = firmForExport,
+                                sheets = sheets,
+                                fileNameTitle = "GSTR2_Bundle_${gstrFilter.preset}",
+                                dateRangeLabel = periodLabel,
+                                saveToDownloads = saveToDownloads
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    }
+
     if (showAuditTrail && activeFirm != null) {
         AuditTrailDialog(
             firm = activeFirm,

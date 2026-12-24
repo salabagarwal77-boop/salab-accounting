@@ -1817,3 +1817,42 @@ fun buildGstr1ExcelSheets(
         )
     }
 }
+
+fun buildGstr2ExcelSheets(
+    firm: FirmEntity,
+    parties: List<PartyEntity>,
+    items: List<ItemEntity>,
+    txns: List<TxnEntity>,
+    boms: List<BomEntity>,
+    banks: List<BankEntity>,
+    productions: List<ProductionEntity>,
+    cheques: List<ChequeEntity>,
+    loans: List<LoanEntity>,
+    assets: List<AssetEntity>,
+    godowns: List<GodownEntity>,
+    filter: ReportFilterState
+): List<Pair<String, ReportDataset>> {
+    val specs = listOf(
+        "GSTR-2" to "gstr_2",
+        "GSTR-3B" to "gstr_3b",
+        "GST-Rates" to "gst_rate_report"
+    )
+    return specs.mapNotNull { (tabName, repId) ->
+        val def = ALL_REPORT_DEFS.find { it.id == repId } ?: return@mapNotNull null
+        tabName to buildReportDataset(
+            def = def,
+            firm = firm,
+            parties = parties,
+            items = items,
+            txns = txns,
+            boms = boms,
+            banks = banks,
+            productions = productions,
+            cheques = cheques,
+            loans = loans,
+            assets = assets,
+            godowns = godowns,
+            filter = filter
+        )
+    }
+}

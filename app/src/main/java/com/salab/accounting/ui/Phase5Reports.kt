@@ -896,6 +896,33 @@ private fun ReportDetailViewer(
                         )
                     }
                 }
+                if (def.id in setOf("gstr_2", "gstr_3b", "gst_rate_report")) {
+                    ExportOptionRow(Icons.Default.TableChart, "GSTR-2 CA Bundle (.xlsx — 3 Sheets)", "GSTR-2, GSTR-3B & GST-Rates sheets for ${dataset.dateRangeLabel}", XlsBadgeGreen) {
+                        showExportSheet = false
+                        val sheets = buildGstr2ExcelSheets(
+                            firm = firm,
+                            parties = parties,
+                            items = items,
+                            txns = txns,
+                            boms = boms,
+                            banks = banks,
+                            productions = productions,
+                            cheques = cheques,
+                            loans = loans,
+                            assets = assets,
+                            godowns = godowns,
+                            filter = filterState
+                        )
+                        NativeExportUtils.exportMultiSheetXlsxReport(
+                            context = context,
+                            firm = firm,
+                            sheets = sheets,
+                            fileNameTitle = "GSTR2_Bundle",
+                            dateRangeLabel = dataset.dateRangeLabel,
+                            saveToDownloads = saveDirectlyToDownloads
+                        )
+                    }
+                }
                 ExportOptionRow(Icons.Default.Description, "Spreadsheet CSV (.csv)", "UTF-8 BOM — Excel / Google Sheets / Tally ready", BrandBlue) {
                     showExportSheet = false
                     NativeExportUtils.exportReportCsv(context, firm, dataset, saveDirectlyToDownloads)
