@@ -1496,7 +1496,8 @@ object NativeExportUtils {
             "itemMeta" to items.associate { itm -> itm.id.toString() to AppPrefs.getItemMeta(context, itm.id) }
         )
         val json = GsonBuilder().setPrettyPrinting().create().toJson(payload)
-        val file = File(context.cacheDir, "Salab_Accounting_Backup_Phase23.json")
+        val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+        val file = File(context.cacheDir, "Salab_Accounting_Backup_$ts.json")
         file.writeText(json, Charsets.UTF_8)
         AppPrefs.markBackupNow(context)
         shareFile(context, file, "application/json", "Save / Share JSON Backup")
@@ -4856,5 +4857,371 @@ object NativeExportUtils {
             summaryNote = ageingSummaryNote
         )
         generateMultiPageReportPdf(context, firm, data, orientation = "Portrait")
+    }
+
+    fun sharePaymentReceiptText(
+        context: Context,
+        firm: FirmEntity,
+        txn: TxnEntity,
+        party: PartyEntity? = null,
+        allTxns: List<TxnEntity> = emptyList()
+    ) {
+        val gs = AppPrefs.getGeneralSettings(context)
+        val ps = AppPrefs.getInvoicePrintSettings(context)
+        val cur = gs.businessCurrency.ifBlank { "₹" }
+        val dec = if (ps.amountWithDecimal) gs.decimalPlaces.coerceIn(0, 4) else 0
+        val grp = ps.amountGrouping
+        val isPayIn = txn.type == "Payment-In"
+        val meta = parseTxnMeta(txn.note, "")
+        val allocs = AccountingEngine.parseBillAllocTag(txn.note)
+        val billById = allTxns.associateBy { it.id }
+        val totalCredit = AccountingEngine.round2(txn.total + meta.paymentDiscount)
+        val titleStr = if (isPayIn) "PAYMENT RECEIPT" else "PAYMENT VOUCHER"
+        val partyLbl = if (isPayIn) "Received From" else "Paid To"
+
+        val sb = StringBuilder()
+        sb.appendLine("*${firm.name.uppercase(Locale.US)}*")
+        if (ps.printGstinOnSale && firm.gstin.isNotBlank()) sb.appendLine("GSTIN: ${firm.gstin}")
+        sb.appendLine("*$titleStr${if (txn.no.isNotBlank()) " #${txn.no}" else ""}*")
+        sb.appendLine("Date: ${formatDateDashDdMmYyyy(txn.date)}")
+        sb.appendLine("$partyLbl: ${party?.name ?: txn.partyName}")
+        sb.appendLine("-------------------")
+        sb.appendLine("*Amount: $cur ${formatIndianNumber(txn.total, dec, !ps.amountWithDecimal, grp)}*")
+        if (meta.paymentDiscount > 0.005) {
+            sb.appendLine("Discount: $cur ${formatIndianNumber(meta.paymentDiscount, dec, !ps.amountWithDecimal, grp)}")
+            sb.appendLine("Total Settled: $cur ${formatIndianNumber(totalCredit, dec, !ps.amountWithDecimal, grp)}")
+        }
+        sb.appendLine("Mode: ${txn.payMode}${if (txn.bankName.isNotBlank()) " (${txn.bankName})" else ""}")
+        if (allocs.isNotEmpty()) {
+            sb.appendLine("-------------------")
+            sb.appendLine("Settled Bills:")
+            var allocSum = 0.0
+            allocs.forEach { a ->
+                allocSum += a.amount
+                val bill = billById[a.txnId]
+                val refLbl = bill?.no?.ifBlank { "Bill" } ?: "Ref #${a.txnId.toString().takeLast(6)}"
+                val dtLbl = bill?.date?.takeIf { it.isNotBlank() }?.let { " (${formatDateDashDdMmYyyy(it)})" }.orEmpty()
+                sb.appendLine("- $refLbl$dtLbl: $cur ${formatIndianNumber(a.amount, dec, !ps.amountWithDecimal, grp)}")
+            }
+            val unalloc = AccountingEngine.round2((totalCredit - allocSum).coerceAtLeast(0.0))
+            if (unalloc > 0.005) {
+                sb.appendLine("- On-Account: $cur ${formatIndianNumber(unalloc, dec, !ps.amountWithDecimal, grp)}")
+            }
+        }
+        val cleanNote = AccountingEngine.stripInternalTags(meta.userNote).trim()
+        if (cleanNote.isNotBlank()) sb.appendLine("Note: $cleanNote")
+        if (ps.showPartyCurrentBalance && party != null) {
+            sb.appendLine("Current Balance: $cur ${formatIndianNumber(kotlin.math.abs(party.bal), dec, !ps.amountWithDecimal, grp)} ${if (party.bal >= 0.0) "To Get" else "To Give"}")
+        }
+        sb.appendLine("Thank you!")
+
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "${firm.name} — $titleStr ${txn.no}")
+            putExtra(Intent.EXTRA_TEXT, sb.toString().trim())
+        }
+        try {
+            context.startActivity(Intent.createChooser(intent, "Share Payment Receipt"))
+        } catch (e: Exception) {
+            showToastSafe(context, "Share error: ${e.message}", Toast.LENGTH_SHORT)
+        }
+    }
+
+    fun generatePaymentReceiptPdf(
+        context: Context,
+        firm: FirmEntity,
+        txn: TxnEntity,
+        party: PartyEntity? = null,
+        allTxns: List<TxnEntity> = emptyList(),
+        includeBankAndSign: Boolean = true,
+        printingBank: BankEntity? = null,
+        saveToDownloads: Boolean = false
+    ) {
+        try {
+            val gs = AppPrefs.getGeneralSettings(context)
+            val ps = AppPrefs.getInvoicePrintSettings(context)
+            val cur = gs.businessCurrency.ifBlank { "₹" }
+            val dec = if (ps.amountWithDecimal) gs.decimalPlaces.coerceIn(0, 4) else 0
+            val grp = ps.amountGrouping
+            val isPayIn = txn.type == "Payment-In"
+            val titleText = if (isPayIn) "PAYMENT RECEIPT" else if (txn.type == "Payment-Out") "PAYMENT VOUCHER" else "${txn.type.uppercase(Locale.US)} VOUCHER"
+            val partyHeading = if (isPayIn) "Received With Thanks From" else "Paid To"
+            val accentHex = if (isPayIn) "#15803D" else "#1565C0"
+            val lightBgHex = if (isPayIn) "#ECFDF5" else "#EFF6FF"
+            val effBankSign = includeBankAndSign && ps.includeBankAndSign
+
+            val meta = parseTxnMeta(txn.note, "")
+            val cleanNote = AccountingEngine.stripInternalTags(meta.userNote).trim()
+            val allocs = AccountingEngine.parseBillAllocTag(txn.note)
+            val billById = allTxns.associateBy { it.id }
+            val totalSettled = AccountingEngine.round2(txn.total + meta.paymentDiscount)
+            val allocSum = AccountingEngine.round2(allocs.sumOf { it.amount })
+            val unallocAmt = AccountingEngine.round2((totalSettled - allocSum).coerceAtLeast(0.0))
+
+            val pageW = 595
+            val pageH = 842
+            val leftX = 32f
+            val rightX = 563f
+            val contentW = rightX - leftX // 531f
+            val footerY = pageH - 28f
+
+            val accentPaint = Paint().apply { color = Color.parseColor(accentHex); isAntiAlias = true }
+            val lightBgPaint = Paint().apply { color = Color.parseColor(lightBgHex); isAntiAlias = true }
+            val boxBgPaint = Paint().apply { color = Color.parseColor("#F8FAFC"); isAntiAlias = true }
+            val zebraPaint = Paint().apply { color = Color.parseColor("#F1F5F9") }
+            val borderPaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 0.8f; style = Paint.Style.STROKE }
+            val strongLinePaint = Paint().apply { color = Color.parseColor(accentHex); strokeWidth = 1.2f }
+            val hdrFillPaint = Paint().apply { color = Color.parseColor("#0F2942") }
+
+            val firmNamePaint = Paint().apply { color = Color.WHITE; textSize = 15.5f; isFakeBoldText = true; isAntiAlias = true }
+            val firmSubPaint = Paint().apply { color = Color.parseColor("#E2E8F0"); textSize = 8.4f; isAntiAlias = true }
+            val badgeTitlePaint = Paint().apply { color = Color.WHITE; textSize = 11.5f; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+            val lblPaint = Paint().apply { color = Color.parseColor("#64748B"); textSize = 8.0f; isAntiAlias = true }
+            val valPaint = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 9.5f; isFakeBoldText = true; isAntiAlias = true }
+            val bodyPaint = Paint().apply { color = Color.parseColor("#1E293B"); textSize = 8.7f; isAntiAlias = true }
+            val bigAmtPaint = Paint().apply { color = Color.parseColor(accentHex); textSize = 17.5f; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+            val tblHdrPaint = Paint().apply { color = Color.WHITE; textSize = 8.2f; isFakeBoldText = true; isAntiAlias = true }
+            val tblHdrR = Paint(tblHdrPaint).apply { textAlign = Paint.Align.RIGHT }
+            val cellPaint = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 8.4f; isAntiAlias = true }
+            val cellR = Paint(cellPaint).apply { textAlign = Paint.Align.RIGHT }
+            val cellBold = Paint(cellPaint).apply { isFakeBoldText = true }
+            val cellBoldR = Paint(cellR).apply { isFakeBoldText = true }
+            val footPaint = Paint().apply { color = Color.parseColor("#64748B"); textSize = 7.6f; isAntiAlias = true }
+
+            val logoBmp = if (ps.printCompanyLogo) FirmMediaStore.loadBitmap(context, firm.id, "logo") else null
+            val signBmp = if (effBankSign) FirmMediaStore.loadBitmap(context, firm.id, "sign") else null
+
+            val pdf = PdfDocument()
+            val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, 1).create())
+            val canvas = page.canvas
+            var y = 30f
+
+            // Outer frame
+            val cardTop = y
+            // 1. Header Band
+            val hdrH = 68f
+            canvas.drawRect(leftX, y, rightX, y + hdrH, accentPaint)
+            val txtX = if (logoBmp != null) {
+                drawBitmapFit(canvas, logoBmp, leftX + 10f, y + 12f, 44f, 44f, centerH = true, centerV = true)
+                leftX + 62f
+            } else leftX + 14f
+            val fNameShown = wrapTextToWidth(firm.name.uppercase(Locale.US), firmNamePaint, 300f, maxLines = 1).firstOrNull().orEmpty()
+            canvas.drawText(fNameShown, txtX, y + 25f, firmNamePaint)
+            val fSub1 = buildList {
+                if (ps.printAddress && firm.addr.isNotBlank()) add(firm.addr.replace("\n", ", ").trim())
+            }.joinToString("").take(64)
+            if (fSub1.isNotBlank()) canvas.drawText(fSub1, txtX, y + 39f, firmSubPaint)
+            val fSub2 = buildList {
+                if (ps.printGstinOnSale && firm.gstin.isNotBlank()) add("GSTIN: ${firm.gstin}")
+                if (ps.printPhone && firm.phone.isNotBlank()) add("Ph: ${firm.phone}")
+                if (firm.state.isNotBlank()) add(firm.state.substringAfter("-", firm.state))
+            }.joinToString("  |  ").take(70)
+            if (fSub2.isNotBlank()) canvas.drawText(fSub2, txtX, y + 53f, firmSubPaint)
+
+            canvas.drawText(titleText, rightX - 14f, y + 30f, badgeTitlePaint)
+            canvas.drawText(
+                if (txn.no.isNotBlank()) "No: ${txn.no}" else "Ref ID: ${txn.id.toString().takeLast(6)}",
+                rightX - 14f, y + 46f,
+                Paint(firmSubPaint).apply { textAlign = Paint.Align.RIGHT; isFakeBoldText = true }
+            )
+            y += hdrH
+
+            // 2. Meta Strip (Date | Mode | Bank)
+            val metaH = 38f
+            canvas.drawRect(leftX, y, rightX, y + metaH, boxBgPaint)
+            canvas.drawLine(leftX, y + metaH, rightX, y + metaH, borderPaint)
+            val col3 = contentW / 3f
+            canvas.drawLine(leftX + col3, y, leftX + col3, y + metaH, borderPaint)
+            canvas.drawLine(leftX + col3 * 2f, y, leftX + col3 * 2f, y + metaH, borderPaint)
+
+            canvas.drawText("Receipt Date", leftX + 12f, y + 14f, lblPaint)
+            canvas.drawText(formatDateDashDdMmYyyy(txn.date), leftX + 12f, y + 29f, valPaint)
+
+            canvas.drawText("Payment Mode", leftX + col3 + 12f, y + 14f, lblPaint)
+            canvas.drawText(txn.payMode.ifBlank { "Cash" }, leftX + col3 + 12f, y + 29f, valPaint)
+
+            val bankLabel = if (txn.payMode == "Bank / UPI") txn.bankName.ifBlank { printingBank?.name ?: "-" } else "-"
+            canvas.drawText("Bank / Account", leftX + col3 * 2f + 12f, y + 14f, lblPaint)
+            canvas.drawText(bankLabel.take(26), leftX + col3 * 2f + 12f, y + 29f, valPaint)
+            y += metaH + 14f
+
+            // 3. Party Box
+            val partyName = (party?.name?.takeIf { it.isNotBlank() } ?: txn.partyName).uppercase(Locale.US)
+            val pMetaLines = buildList {
+                if (party != null && party.phone.isNotBlank()) add("Phone: ${party.phone}")
+                if (party != null && party.gstin.isNotBlank()) add("GSTIN: ${party.gstin}")
+                if (party != null && party.addr.isNotBlank()) add(party.addr.replace("\n", ", ").trim().take(72))
+            }
+            val partyH = 38f + pMetaLines.size * 12f
+            canvas.drawRoundRect(RectF(leftX + 12f, y, rightX - 12f, y + partyH), 6f, 6f, boxBgPaint)
+            canvas.drawRoundRect(RectF(leftX + 12f, y, rightX - 12f, y + partyH), 6f, 6f, borderPaint)
+            canvas.drawText(partyHeading, leftX + 24f, y + 15f, lblPaint)
+            canvas.drawText(wrapTextToWidth(partyName, valPaint, contentW - 180f, maxLines = 1).firstOrNull().orEmpty(), leftX + 24f, y + 30f, Paint(valPaint).apply { textSize = 11.5f })
+            if (ps.showPartyCurrentBalance && party != null) {
+                val balTxt = "Cur. Bal: $cur ${formatIndianNumber(kotlin.math.abs(party.bal), dec, !ps.amountWithDecimal, grp)} ${if (party.bal >= 0.0) "Dr" else "Cr"}"
+                canvas.drawText(balTxt, rightX - 24f, y + 29f, Paint(lblPaint).apply { textAlign = Paint.Align.RIGHT; color = Color.parseColor(accentHex); isFakeBoldText = true })
+            }
+            var py = y + 43f
+            pMetaLines.forEach { ln ->
+                canvas.drawText(ln, leftX + 24f, py, bodyPaint)
+                py += 12f
+            }
+            y += partyH + 14f
+
+            // 4. Amount Highlight Box
+            val hasDisc = meta.paymentDiscount > 0.005
+            val amtBoxH = if (hasDisc) 82f else 64f
+            canvas.drawRoundRect(RectF(leftX + 12f, y, rightX - 12f, y + amtBoxH), 6f, 6f, lightBgPaint)
+            canvas.drawRoundRect(RectF(leftX + 12f, y, rightX - 12f, y + amtBoxH), 6f, 6f, strongLinePaint)
+            canvas.drawText(if (isPayIn) "AMOUNT RECEIVED" else "AMOUNT PAID", leftX + 24f, y + 18f, Paint(lblPaint).apply { isFakeBoldText = true; color = Color.parseColor(accentHex) })
+            val wordsStr = amountToIndianWordsExact(
+                txn.total,
+                useIndianRupeesPrefix = false,
+                lowercaseOnly = false,
+                international = ps.amountInWordsFormat == "International"
+            )
+            val wLines = wrapTextToWidth(wordsStr, bodyPaint, contentW - 220f, maxLines = 2)
+            wLines.forEachIndexed { i, ln ->
+                canvas.drawText(ln, leftX + 24f, y + 34f + i * 11.5f, Paint(bodyPaint).apply { isFakeBoldText = true })
+            }
+            canvas.drawText("$cur ${formatIndianNumber(txn.total, dec, !ps.amountWithDecimal, grp)}", rightX - 24f, y + 34f, bigAmtPaint)
+            if (hasDisc) {
+                canvas.drawLine(leftX + 24f, y + 58f, rightX - 24f, y + 58f, borderPaint)
+                val discStr = "Payment Discount: $cur ${formatIndianNumber(meta.paymentDiscount, dec, !ps.amountWithDecimal, grp)}   |   Total Settled Credit: $cur ${formatIndianNumber(totalSettled, dec, !ps.amountWithDecimal, grp)}"
+                canvas.drawText(discStr, leftX + 24f, y + 73f, cellBold)
+            }
+            y += amtBoxH + 16f
+
+            // 5. Settled Bills Allocation Table
+            val tLeft = leftX + 12f
+            val tRight = rightX - 12f
+            val tW = tRight - tLeft
+            val cNo = tLeft
+            val cDate = tLeft + tW * 0.28f
+            val cBillTot = tLeft + tW * 0.56f
+            val cSettled = tLeft + tW * 0.78f
+
+            if (allocs.isNotEmpty()) {
+                canvas.drawText("BILL-WISE SETTLEMENT DETAILS (${allocs.size})", tLeft, y, Paint(valPaint).apply { textSize = 9.0f; color = Color.parseColor("#0F2942") })
+                y += 7f
+                val thH = 20f
+                canvas.drawRect(tLeft, y, tRight, y + thH, hdrFillPaint)
+                canvas.drawText("Bill / Inv No", cNo + 6f, y + 13.5f, tblHdrPaint)
+                canvas.drawText("Bill Date", cDate + 6f, y + 13.5f, tblHdrPaint)
+                canvas.drawText("Bill Total", cSettled - 6f, y + 13.5f, tblHdrR)
+                canvas.drawText("Settled Now", tRight - 6f, y + 13.5f, tblHdrR)
+                y += thH
+
+                val maxVisibleRows = 16
+                val visibleAllocs = allocs.take(maxVisibleRows)
+                visibleAllocs.forEachIndexed { idx, a ->
+                    val rH = 18f
+                    if (idx % 2 == 1) canvas.drawRect(tLeft, y, tRight, y + rH, zebraPaint)
+                    val bill = billById[a.txnId]
+                    val bNo = bill?.no?.ifBlank { "Bill" } ?: "Ref #${a.txnId.toString().takeLast(6)}"
+                    val bDate = bill?.date?.takeIf { it.isNotBlank() }?.let { formatDateDashDdMmYyyy(it) } ?: "-"
+                    val bTot = bill?.let { "$cur ${formatIndianNumber(it.total, dec, !ps.amountWithDecimal, grp)}" } ?: "-"
+                    canvas.drawText(bNo.take(22), cNo + 6f, y + 12.2f, cellPaint)
+                    canvas.drawText(bDate, cDate + 6f, y + 12.2f, cellPaint)
+                    canvas.drawText(bTot, cSettled - 6f, y + 12.2f, cellR)
+                    canvas.drawText("$cur ${formatIndianNumber(a.amount, dec, !ps.amountWithDecimal, grp)}", tRight - 6f, y + 12.2f, cellBoldR)
+                    y += rH
+                    canvas.drawLine(tLeft, y, tRight, y, borderPaint)
+                }
+                if (allocs.size > maxVisibleRows) {
+                    canvas.drawText("+ ${allocs.size - maxVisibleRows} more settled bill(s) linked to this payment", tLeft + 6f, y + 13f, footPaint)
+                    y += 18f
+                }
+                val totH = 20f
+                canvas.drawRect(tLeft, y, tRight, y + totH, lightBgPaint)
+                canvas.drawLine(tLeft, y, tRight, y, strongLinePaint)
+                canvas.drawText("TOTAL ALLOCATED", cNo + 6f, y + 13.5f, cellBold)
+                canvas.drawText("$cur ${formatIndianNumber(allocSum, dec, !ps.amountWithDecimal, grp)}", tRight - 6f, y + 13.5f, cellBoldR)
+                y += totH
+                canvas.drawLine(tLeft, y, tRight, y, strongLinePaint)
+
+                if (unallocAmt > 0.005) {
+                    canvas.drawText("Unallocated / On-Account Advance: $cur ${formatIndianNumber(unallocAmt, dec, !ps.amountWithDecimal, grp)}", tLeft + 6f, y + 14f, footPaint)
+                    y += 18f
+                }
+                y += 12f
+            } else {
+                canvas.drawRoundRect(RectF(tLeft, y, tRight, y + 26f), 5f, 5f, boxBgPaint)
+                canvas.drawRoundRect(RectF(tLeft, y, tRight, y + 26f), 5f, 5f, borderPaint)
+                canvas.drawText("Allocation: On-Account / General Ledger Settlement", tLeft + 10f, y + 16.5f, bodyPaint)
+                y += 40f
+            }
+
+            // 6. Remarks / Note
+            if (cleanNote.isNotBlank()) {
+                val nLines = wrapTextToWidth("Remarks / Ref: $cleanNote", bodyPaint, contentW - 24f, maxLines = 3)
+                nLines.forEachIndexed { idx, ln ->
+                    canvas.drawText(ln, leftX + 12f, y + 10f + idx * 11.5f, bodyPaint)
+                }
+                y += nLines.size * 11.5f + 16f
+            }
+
+            // 7. Signatures & Bank Info
+            val sigTop = max(y + 12f, 410f).coerceAtMost(footerY - 96f)
+            val bName = printingBank?.name?.takeIf { it.isNotBlank() } ?: firm.bank
+            val bAc = printingBank?.ac?.takeIf { it.isNotBlank() } ?: firm.ac
+            val bIfsc = printingBank?.ifsc?.takeIf { it.isNotBlank() } ?: firm.ifsc
+            if (effBankSign && (bName.isNotBlank() || bAc.isNotBlank() || firm.upi.isNotBlank())) {
+                var by = sigTop + 10f
+                canvas.drawText("Bank Details", leftX + 14f, by, cellBold); by += 11f
+                if (bName.isNotBlank()) { canvas.drawText("Bank: ${bName.take(36)}", leftX + 14f, by, footPaint); by += 10f }
+                if (bAc.isNotBlank()) { canvas.drawText("A/C: $bAc  ${if (bIfsc.isNotBlank()) "| IFSC: $bIfsc" else ""}", leftX + 14f, by, footPaint); by += 10f }
+                if (firm.upi.isNotBlank()) { canvas.drawText("UPI: ${firm.upi}".take(38), leftX + 14f, by, footPaint) }
+            }
+
+            if (isPayIn) {
+                canvas.drawLine(leftX + 14f, sigTop + 62f, leftX + 150f, sigTop + 62f, borderPaint)
+                canvas.drawText("Payer's Signature", leftX + 14f, sigTop + 74f, footPaint)
+            } else {
+                canvas.drawLine(leftX + 14f, sigTop + 62f, leftX + 150f, sigTop + 62f, borderPaint)
+                canvas.drawText("Receiver's Signature", leftX + 14f, sigTop + 74f, footPaint)
+            }
+
+            val forLbl = "For ${firm.name.uppercase(Locale.US)}"
+            val rCenterX = rightX - 92f
+            canvas.drawText(wrapTextToWidth(forLbl, cellBold, 170f, maxLines = 1).firstOrNull().orEmpty(), rCenterX, sigTop + 12f, Paint(cellBold).apply { textAlign = Paint.Align.CENTER })
+            if (effBankSign && signBmp != null) {
+                drawBitmapFit(canvas, signBmp, rCenterX - 52f, sigTop + 18f, 104f, 38f, centerH = true, centerV = true)
+            }
+            canvas.drawLine(rightX - 170f, sigTop + 62f, rightX - 14f, sigTop + 62f, borderPaint)
+            if (ps.printSignatureText) {
+                canvas.drawText(ps.customSignatureText.ifBlank { "Authorized Signatory" }, rCenterX, sigTop + 74f, Paint(footPaint).apply { textAlign = Paint.Align.CENTER })
+            }
+
+            val cardBottom = (sigTop + 88f).coerceAtMost(footerY - 14f)
+            canvas.drawRect(leftX, cardTop, rightX, cardBottom, borderPaint)
+
+            // Footer
+            val footText = if (SHOW_INVOICE_APP_BRANDING) "Generated by Salab Accounting (Offline)" else "This is a Computer Generated Receipt"
+            canvas.drawText(footText, leftX, footerY, footPaint)
+            val genAt = SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.US).format(Date())
+            canvas.drawText("Generated: $genAt", rightX, footerY, Paint(footPaint).apply { textAlign = Paint.Align.RIGHT })
+
+            pdf.finishPage(page)
+            logoBmp?.recycle()
+            signBmp?.recycle()
+
+            val baos = ByteArrayOutputStream()
+            pdf.writeTo(baos)
+            pdf.close()
+
+            val slugNo = txn.no.ifBlank { txn.id.toString().takeLast(6) }
+            val fileName = "${sanitizeFileSlug("${txn.type}_$slugNo", txn.date)}.pdf"
+            saveBytesToDownloadsOrShare(
+                context = context,
+                fileName = fileName,
+                mimeType = "application/pdf",
+                bytes = baos.toByteArray(),
+                saveToDownloads = saveToDownloads,
+                shareTitle = if (isPayIn) "Save / Share Payment Receipt PDF" else "Save / Share Payment Voucher PDF"
+            )
+        } catch (e: Exception) {
+            showToastSafe(context, "Receipt PDF error: ${e.message}", Toast.LENGTH_LONG)
+        }
     }
 }
