@@ -79,9 +79,6 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
 
     LaunchedEffect(activeFirmId) {
         activeFirmId?.let { AppPrefs.setActiveFirmId(context, it) }
-        partyGroupFilter = "All"
-        itemCategoryFilter = "All"
-        searchQuery = ""
     }
 
     // Silent Auto Backup trigger on app launch when interval elapsed
@@ -131,6 +128,12 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         searchQuery = ""
         isSearchFocused = false
         focusManager.clearFocus()
+    }
+
+    LaunchedEffect(activeFirmId) {
+        partyGroupFilter = "All"
+        itemCategoryFilter = "All"
+        clearSearchAndKeyboard()
     }
 
     var showAddFirmDialog by remember { mutableStateOf(false) }
