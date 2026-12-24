@@ -865,6 +865,7 @@ object NativeExportUtils {
                 "firmLockDates" to selectedFirms.associate { f -> f.id.toString() to AppPrefs.getFirmLockDate(context, f.id) },
                 "reconciledTxnIds" to selectedFirms.associate { f -> f.id.toString() to AppPrefs.getReconciledTxnIds(context, f.id).toList() },
                 "openingAuditLogs" to selectedFirms.associate { f -> f.id.toString() to AppPrefs.getOpeningAuditLog(context, f.id) },
+                "auditLogs" to selectedFirms.associate { f -> f.id.toString() to AppPrefs.getAuditLogs(context, f.id) },
                 "partyMeta" to partyMetaMap,
                 "itemMeta" to itemMetaMap
             )
@@ -1094,6 +1095,7 @@ object NativeExportUtils {
                 "firmLockDates" to mapOf(firm.id.toString() to AppPrefs.getFirmLockDate(context, firm.id)),
                 "reconciledTxnIds" to mapOf(firm.id.toString() to AppPrefs.getReconciledTxnIds(context, firm.id).toList()),
                 "openingAuditLogs" to mapOf(firm.id.toString() to AppPrefs.getOpeningAuditLog(context, firm.id)),
+                "auditLogs" to mapOf(firm.id.toString() to AppPrefs.getAuditLogs(context, firm.id)),
                 "partyMeta" to partiesAll.associate { p -> p.id.toString() to AppPrefs.getPartyMeta(context, p.id) },
                 "itemMeta" to itemsAll.associate { itm -> itm.id.toString() to AppPrefs.getItemMeta(context, itm.id) }
             )
@@ -1235,6 +1237,7 @@ object NativeExportUtils {
             "firmLockDates" to firms.associate { f -> f.id.toString() to AppPrefs.getFirmLockDate(context, f.id) },
             "reconciledTxnIds" to firms.associate { f -> f.id.toString() to AppPrefs.getReconciledTxnIds(context, f.id).toList() },
             "openingAuditLogs" to firms.associate { f -> f.id.toString() to AppPrefs.getOpeningAuditLog(context, f.id) },
+            "auditLogs" to firms.associate { f -> f.id.toString() to AppPrefs.getAuditLogs(context, f.id) },
             "partyMeta" to parties.associate { p -> p.id.toString() to AppPrefs.getPartyMeta(context, p.id) },
             "itemMeta" to items.associate { itm -> itm.id.toString() to AppPrefs.getItemMeta(context, itm.id) }
         )

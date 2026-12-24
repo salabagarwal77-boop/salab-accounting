@@ -518,7 +518,7 @@ object JsonBackupImporter {
             )
         }
 
-        // 12. Restore per-firm extended preferences (custom GST slabs, Rate Card hidden list, FY lock date, reconciled txns, opening audit log)
+        // 12. Restore per-firm extended preferences (custom GST slabs, Rate Card hidden list, FY lock date, reconciled txns, opening audit log, edit/delete audit trail)
         if (context != null) {
             if (root.has("taxGstSettings") && root.get("taxGstSettings").isJsonObject) {
                 try {
@@ -538,6 +538,7 @@ object JsonBackupImporter {
             val lockObj = if (root.has("firmLockDates") && root.get("firmLockDates").isJsonObject) root.getAsJsonObject("firmLockDates") else null
             val recObj = if (root.has("reconciledTxnIds") && root.get("reconciledTxnIds").isJsonObject) root.getAsJsonObject("reconciledTxnIds") else null
             val auditObj = if (root.has("openingAuditLogs") && root.get("openingAuditLogs").isJsonObject) root.getAsJsonObject("openingAuditLogs") else null
+            val editAuditObj = if (root.has("auditLogs") && root.get("auditLogs").isJsonObject) root.getAsJsonObject("auditLogs") else null
             val gRestore = Gson()
             firmIdMap.forEach { (oldFid, newFid) ->
                 val fKey = oldFid.toString()
@@ -566,6 +567,15 @@ object JsonBackupImporter {
                         } catch (_: Exception) { null }
                     }
                     if (mappedAudits.isNotEmpty()) AppPrefs.setOpeningAuditLog(context, newFid, mappedAudits)
+                }
+                if (editAuditObj != null && editAuditObj.has(fKey) && editAuditObj.get(fKey).isJsonArray) {
+                    val mappedEditAudits = editAuditObj.getAsJsonArray(fKey).mapNotNull { el ->
+                        if (!el.isJsonObject) return@mapNotNull null
+                        try {
+                            gRestore.fromJson(el, com.salab.accounting.ui.AuditLogEntry::class.java)
+                        } catch (_: Exception) { null }
+                    }
+                    if (mappedEditAudits.isNotEmpty()) AppPrefs.setAuditLogs(context, newFid, mappedEditAudits)
                 }
             }
         }
