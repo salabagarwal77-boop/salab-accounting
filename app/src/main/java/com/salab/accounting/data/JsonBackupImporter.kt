@@ -365,7 +365,12 @@ object JsonBackupImporter {
                 )
             )
         }
-        if (txns.isNotEmpty()) dao.insertTxns(txns)
+        val finalTxns = txns.map { t ->
+            if (t.note.contains("[BILL_ALLOC:")) {
+                t.copy(note = AccountingEngine.remapBillAllocTag(t.note, txnIdMap))
+            } else t
+        }
+        if (finalTxns.isNotEmpty()) dao.insertTxns(finalTxns)
 
         // 5. BOMs (remap id + firmId + fgId + materials[].itemId)
         val bomIdMap = mutableMapOf<Long, Long>()
