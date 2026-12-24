@@ -1,6 +1,8 @@
 package com.salab.accounting
 
 import com.salab.accounting.data.AccountingEngine
+import com.salab.accounting.data.AppDatabase
+import java.io.File
 import com.salab.accounting.data.ItemEntity
 import com.salab.accounting.data.TxnEntity
 import org.junit.Assert.assertEquals
@@ -193,5 +195,36 @@ class AccountingEngineMathTest {
         )
         assertTrue(combined.contains("[CHQ_ID:110]"))
         assertTrue(combined.contains("[BILL_ALLOC:902=120.00]"))
+    }
+
+    @Test
+    fun appDatabase_readsSqliteHeaderUserVersionSafely() {
+        assertEquals(6, AppDatabase.CURRENT_SCHEMA_VERSION)
+        assertTrue(AppDatabase.MIGRATIONS.isEmpty())
+
+        val validFile = File.createTempFile("salab_hdr_ok_", ".db")
+        val badFile = File.createTempFile("salab_hdr_bad_", ".db")
+        try {
+            val bytes = ByteArray(100)
+            val magic = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+            System.arraycopy(magic, 0, bytes, 0, magic.size)
+            // Big-endian user_version = 6 at offset 60..63
+            bytes[63] = 6
+            validFile.writeBytes(bytes)
+            assertEquals(6, AppDatabase.readSqliteUserVersion(validFile))
+
+            // Check multi-byte big-endian encoding (0x0102 = 258)
+            bytes[62] = 1
+            bytes[63] = 2
+            validFile.writeBytes(bytes)
+            assertEquals(258, AppDatabase.readSqliteUserVersion(validFile))
+
+            badFile.writeBytes("not a sqlite database file".toByteArray(Charsets.US_ASCII))
+            assertEquals(0, AppDatabase.readSqliteUserVersion(badFile))
+            assertEquals(0, AppDatabase.readSqliteUserVersion(File(validFile.path + ".missing")))
+        } finally {
+            validFile.delete()
+            badFile.delete()
+        }
     }
 }
