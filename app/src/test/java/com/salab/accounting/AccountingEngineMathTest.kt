@@ -2,6 +2,7 @@ package com.salab.accounting
 
 import com.salab.accounting.data.AccountingEngine
 import com.salab.accounting.data.AppDatabase
+import com.salab.accounting.data.BomEntity
 import com.salab.accounting.data.FirmEntity
 import com.salab.accounting.data.NativeExportUtils
 import com.salab.accounting.data.ReportDataset
@@ -277,5 +278,121 @@ class AccountingEngineMathTest {
         assertTrue(rels.contains("Id=\"rId5\""))
         assertTrue(rels.contains("Target=\"styles.xml\""))
         assertTrue(entries["xl/worksheets/sheet1.xml"]!!.contains("A &lt; B &amp; C"))
+    }
+
+    @Test
+    fun nextVoucherNumber_handlesPaymentPrefixesAndFloor() {
+        val txns = listOf(
+            TxnEntity(id = 1L, firmId = 1L, type = "Payment-In", no = "REC-9"),
+            TxnEntity(id = 2L, firmId = 1L, type = "Payment-In", no = "PYI-14"),
+            TxnEntity(id = 3L, firmId = 1L, type = "Payment-In", no = "MANUAL"),
+            TxnEntity(id = 4L, firmId = 1L, type = "Payment-Out", no = "PAY-3")
+        )
+        assertEquals("15", AccountingEngine.nextVoucherNumber(txns, "Payment-In", invStart = 1))
+        assertEquals("50", AccountingEngine.nextVoucherNumber(txns, "Payment-In", invStart = 50))
+        assertEquals("4", AccountingEngine.nextVoucherNumber(txns, "Payment-Out", invStart = 1))
+        assertEquals("10", AccountingEngine.nextVoucherNumber(emptyList(), "Payment-In", invStart = 10))
+    }
+
+    @Test
+    fun computePendingBills_handlesPartialDiscountAndAgeingBoundaries() {
+        val s91 = TxnEntity(id = 11L, firmId = 1L, type = "Sale", date = "2026-10-01", partyId = 9L, total = 1000.0, balDue = 1000.0, no = "S-91")
+        val s61 = TxnEntity(id = 12L, firmId = 1L, type = "Sale", date = "2026-10-31", partyId = 9L, total = 800.0, balDue = 800.0, no = "S-61")
+        val s31 = TxnEntity(id = 13L, firmId = 1L, type = "Sale", date = "2026-11-30", partyId = 9L, total = 600.0, balDue = 600.0, no = "S-31")
+        val s30 = TxnEntity(id = 14L, firmId = 1L, type = "Sale", date = "2026-12-01", partyId = 9L, total = 400.0, balDue = 400.0, no = "S-30")
+        // Explicit partial on S-61 (250 cash + 50 payment discount = 300 total credit), plus 100 leftover going FIFO to S-91
+        val pay = TxnEntity(
+            id = 21L, firmId = 1L, type = "Payment-In", date = "2026-12-10", partyId = 9L,
+            total = 350.0, note = "Partial [PDISC:50.00] [BILL_ALLOC:12=300.00]"
+        )
+
+        val pending = AccountingEngine.computePendingBills(
+            partyId = 9L,
+            isReceivable = true,
+            txns = listOf(s91, s61, s31, s30, pay),
+            asOnIso = "2026-12-31"
+        )
+        assertEquals(4, pending.size)
+        assertEquals(900.0, pending[0].remainingDue, 0.01) // s91 reduced by leftover FIFO 100
+        assertEquals(91L, pending[0].ageDays)
+        assertEquals(500.0, pending[1].remainingDue, 0.01) // s61 reduced by explicit 300
+        assertEquals(61L, pending[1].ageDays)
+        assertEquals(600.0, pending[2].remainingDue, 0.01)
+        assertEquals(31L, pending[2].ageDays)
+        assertEquals(400.0, pending[3].remainingDue, 0.01)
+        assertEquals(30L, pending[3].ageDays)
+    }
+
+    @Test
+    fun daysBetweenIso_clampsNegativeAndHandlesMalformedDates() {
+        assertEquals(0L, AccountingEngine.daysBetweenIso("2026-12-24", "2026-12-24"))
+        assertEquals(0L, AccountingEngine.daysBetweenIso("2026-12-31", "2026-12-01"))
+        assertEquals(0L, AccountingEngine.daysBetweenIso("bad-date", "2026-12-31"))
+        assertEquals(30L, AccountingEngine.daysBetweenIso("2026-12-01", "2026-12-31"))
+        assertEquals(31L, AccountingEngine.daysBetweenIso("2026-11-30", "2026-12-31"))
+    }
+
+    @Test
+    fun computeItemBomMfgCost_prefersVariantBomAndScalesByOutQty() {
+        val fg = ItemEntity(id = 77L, firmId = 1L, name = "Floor Cleaner", purchRate = 45.0)
+        val commonBom = BomEntity(
+            id = 1L, firmId = 1L, fgId = 77L, fgName = "Floor Cleaner", variantName = "", outQty = 10.0,
+            materialsJson = """[{"itemId":1,"name":"SLES","unit":"Kg","qty":2.0,"rate":100.0}]""",
+            extraListJson = """[{"name":"Packing","amount":50.0}]"""
+        )
+        val varBom = BomEntity(
+            id = 2L, firmId = 1L, fgId = 77L, fgName = "Floor Cleaner", variantName = "5L", outQty = 5.0,
+            materialsJson = """[{"itemId":1,"name":"SLES","unit":"Kg","qty":2.5,"rate":100.0}]""",
+            extraListJson = """[{"name":"Can & Cap","amount":100.0}]"""
+        )
+        assertEquals(25.0, AccountingEngine.computeItemBomMfgCost(fg, listOf(commonBom, varBom), ""), 0.01)
+        assertEquals(70.0, AccountingEngine.computeItemBomMfgCost(fg, listOf(commonBom, varBom), "5L"), 0.01)
+        assertEquals(25.0, AccountingEngine.computeItemBomMfgCost(fg, listOf(commonBom, varBom), "1L"), 0.01)
+        assertEquals(45.0, AccountingEngine.computeItemBomMfgCost(fg, emptyList(), "5L"), 0.01)
+    }
+
+    @Test
+    fun multiSheetXlsx_gstr2BundleAndSummaryRowsRenderValidOpenXml() {
+        val firm = FirmEntity(id = 1L, name = "Om Enterprises", gstin = "09ABCDE1234F1Z5")
+        val g2 = ReportDataset(
+            reportId = "gstr_2",
+            title = "GSTR-2",
+            category = "GST reports",
+            dateRangeLabel = "01/12/2026 TO 31/12/2026",
+            headers = listOf("Supplier", "Taxable", "ITC"),
+            rows = listOf(listOf("Raw Chem <Pvt> & Co.", "1000.00", "180.00")),
+            totalsRow = listOf("TOTAL", "1000.00", "180.00"),
+            numericCols = setOf(1, 2),
+            summaryTitle = "Pending Bills & Ageing Summary",
+            summaryHeaders = listOf("Bill No", "Age", "Pending Due"),
+            summaryRows = listOf(listOf("INV-10", "45d", "500.00")),
+            summaryTotalsRow = listOf("TOTAL", "45d max", "500.00"),
+            summaryNote = "0-30d: Rs. 0.00 | 31-60d: Rs. 500.00"
+        )
+        val g3b = g2.copy(reportId = "gstr_3b", title = "GSTR-3B", summaryHeaders = emptyList(), summaryRows = emptyList())
+        val rates = g2.copy(reportId = "gst_rate_report", title = "GST Rate Report", summaryHeaders = emptyList(), summaryRows = emptyList())
+
+        val bytes = NativeExportUtils.buildMultiSheetXlsxBytes(
+            firm,
+            listOf("GSTR-2" to g2, "GSTR-3B" to g3b, "GST-Rates" to rates)
+        )
+        val entries = mutableMapOf<String, String>()
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                entries[entry.name] = zis.readBytes().toString(Charsets.UTF_8)
+                zis.closeEntry()
+            }
+        }
+        val wb = entries["xl/workbook.xml"]!!
+        listOf("GSTR-2", "GSTR-3B", "GST-Rates").forEach { tab ->
+            assertTrue("Missing tab $tab", wb.contains("name=\"$tab\""))
+        }
+        assertTrue(entries["xl/_rels/workbook.xml.rels"]!!.contains("Id=\"rId4\""))
+        val s1 = entries["xl/worksheets/sheet1.xml"]!!
+        assertTrue(s1.contains("Raw Chem &lt;Pvt&gt; &amp; Co."))
+        assertTrue(s1.contains("Pending Bills &amp; Ageing Summary"))
+        assertTrue(s1.contains("INV-10"))
+        assertTrue(s1.contains("0-30d: Rs. 0.00 | 31-60d: Rs. 500.00"))
     }
 }
