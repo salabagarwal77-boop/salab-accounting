@@ -364,6 +364,7 @@ fun SalabSideDrawerContent(
                     DrawerSubRow(Icons.Default.Share, "Export Transactions CSV", onRowClick = { onClose(); onAction("export_txns_csv") })
                     DrawerSubRow(Icons.Default.Share, "Export Items CSV", onRowClick = { onClose(); onAction("export_items_csv") })
                     DrawerSubRow(Icons.Default.Assessment, "Export GSTR-1 CSV", onRowClick = { onClose(); onAction("export_gstr1") })
+                    DrawerSubRow(Icons.Default.TableChart, "Export GSTR-1 Excel (4 Sheets)", onRowClick = { onClose(); onAction("export_gstr1_xlsx") })
                     DrawerSubRow(Icons.Default.Assessment, "Export GSTR-2 CSV", onRowClick = { onClose(); onAction("export_gstr2") })
                     DrawerSubRow(Icons.Default.CalendarToday, "Close Financial Year", onRowClick = { onClose(); onAction("close_fy") })
                 }

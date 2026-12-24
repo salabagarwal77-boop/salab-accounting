@@ -869,6 +869,33 @@ private fun ReportDetailViewer(
                     showExportSheet = false
                     NativeExportUtils.exportXlsxReport(context, firm, dataset, saveDirectlyToDownloads)
                 }
+                if (def.id in setOf("gstr_1", "gstr1_b2b", "gstr1_b2c", "gstr1_cdnr", "sale_summary_hsn")) {
+                    ExportOptionRow(Icons.Default.TableChart, "GSTR-1 CA Bundle (.xlsx — 4 Sheets)", "B2B, B2C, CDNR & HSN sheets for ${dataset.dateRangeLabel}", XlsBadgeGreen) {
+                        showExportSheet = false
+                        val sheets = buildGstr1ExcelSheets(
+                            firm = firm,
+                            parties = parties,
+                            items = items,
+                            txns = txns,
+                            boms = boms,
+                            banks = banks,
+                            productions = productions,
+                            cheques = cheques,
+                            loans = loans,
+                            assets = assets,
+                            godowns = godowns,
+                            filter = filterState
+                        )
+                        NativeExportUtils.exportMultiSheetXlsxReport(
+                            context = context,
+                            firm = firm,
+                            sheets = sheets,
+                            fileNameTitle = "GSTR1_Bundle",
+                            dateRangeLabel = dataset.dateRangeLabel,
+                            saveToDownloads = saveDirectlyToDownloads
+                        )
+                    }
+                }
                 ExportOptionRow(Icons.Default.Description, "Spreadsheet CSV (.csv)", "UTF-8 BOM — Excel / Google Sheets / Tally ready", BrandBlue) {
                     showExportSheet = false
                     NativeExportUtils.exportReportCsv(context, firm, dataset, saveDirectlyToDownloads)

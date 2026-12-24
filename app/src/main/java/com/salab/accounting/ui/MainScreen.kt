@@ -1076,6 +1076,33 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                 }
                                 NativeExportUtils.exportCsvReport(context, "Salab_GSTR1.csv", h, r)
                             }
+                            "export_gstr1_xlsx" -> {
+                                if (activeFirm != null) {
+                                    val gstrFilter = ReportFilterState(preset = "All Time", fromDate = "", toDate = "")
+                                    val sheets = buildGstr1ExcelSheets(
+                                        firm = activeFirm,
+                                        parties = parties,
+                                        items = items,
+                                        txns = txns,
+                                        boms = boms,
+                                        banks = banks,
+                                        productions = productions,
+                                        cheques = cheques,
+                                        loans = loans,
+                                        assets = assets,
+                                        godowns = godowns,
+                                        filter = gstrFilter
+                                    )
+                                    NativeExportUtils.exportMultiSheetXlsxReport(
+                                        context = context,
+                                        firm = activeFirm,
+                                        sheets = sheets,
+                                        fileNameTitle = "GSTR1_Bundle",
+                                        dateRangeLabel = "All Time",
+                                        saveToDownloads = false
+                                    )
+                                } else showAddFirmDialog = true
+                            }
                             "export_gstr2" -> {
                                 val h = listOf("Type", "GSTIN", "Supplier", "Bill No", "Date", "HSN", "Mode", "Taxable", "IGST", "CGST", "SGST", "Total Tax", "Extra Charge", "Round-Off", "Grand Total")
                                 val r = txns.filter { it.type == "Purchase" || it.type == "Purchase Return" }.map { t ->

@@ -1777,3 +1777,43 @@ private fun ReportBuildContext.buildMiscReports(): ReportDataset? {
         else -> null
     }
 }
+
+fun buildGstr1ExcelSheets(
+    firm: FirmEntity,
+    parties: List<PartyEntity>,
+    items: List<ItemEntity>,
+    txns: List<TxnEntity>,
+    boms: List<BomEntity>,
+    banks: List<BankEntity>,
+    productions: List<ProductionEntity>,
+    cheques: List<ChequeEntity>,
+    loans: List<LoanEntity>,
+    assets: List<AssetEntity>,
+    godowns: List<GodownEntity>,
+    filter: ReportFilterState
+): List<Pair<String, ReportDataset>> {
+    val specs = listOf(
+        "B2B" to "gstr1_b2b",
+        "B2C" to "gstr1_b2c",
+        "CDNR" to "gstr1_cdnr",
+        "HSN" to "sale_summary_hsn"
+    )
+    return specs.mapNotNull { (tabName, repId) ->
+        val def = ALL_REPORT_DEFS.find { it.id == repId } ?: return@mapNotNull null
+        tabName to buildReportDataset(
+            def = def,
+            firm = firm,
+            parties = parties,
+            items = items,
+            txns = txns,
+            boms = boms,
+            banks = banks,
+            productions = productions,
+            cheques = cheques,
+            loans = loans,
+            assets = assets,
+            godowns = godowns,
+            filter = filter
+        )
+    }
+}
