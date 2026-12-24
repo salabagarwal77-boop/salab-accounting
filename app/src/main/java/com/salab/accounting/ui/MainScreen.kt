@@ -682,17 +682,47 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 mfgStartInBomEditor = false
                 mfgEditingProd = null
             },
-            onSaveBom = { bom -> scope.launch(Dispatchers.IO) { dao.insertBom(bom) } },
-            onDeleteBom = { bom -> scope.launch(Dispatchers.IO) { dao.deleteBom(bom) } },
+            onSaveBom = { bom ->
+                val fid = activeFirmId!!
+                scope.launch(Dispatchers.IO) {
+                    val oldBom = dao.getBomById(bom.id)
+                    dao.insertBom(bom)
+                    if (oldBom != null) {
+                        val diff = buildString {
+                            if (oldBom.fgName != bom.fgName) append("FG ${oldBom.fgName}→${bom.fgName} ")
+                            if (oldBom.variantName != bom.variantName) append("Var ${oldBom.variantName.ifBlank { "Common" }}→${bom.variantName.ifBlank { "Common" }} ")
+                            if (kotlin.math.abs(oldBom.outQty - bom.outQty) > 0.0001) append("OutQty ${oldBom.outQty}→${bom.outQty} ")
+                            if (isEmpty()) append("OutQty: ${bom.outQty}")
+                        }.trim()
+                        AppPrefs.recordAuditLog(
+                            context, fid, "EDIT", "BOM Formula",
+                            bom.variantName.ifBlank { "Common" }, bom.fgName,
+                            bomBatchCost(oldBom), bomBatchCost(bom), diff
+                        )
+                    }
+                }
+            },
+            onDeleteBom = { bom ->
+                scope.launch(Dispatchers.IO) {
+                    val oldCost = bomBatchCost(bom)
+                    dao.deleteBom(bom)
+                    AppPrefs.recordAuditLog(
+                        context, bom.firmId, "DELETE", "BOM Formula",
+                        bom.variantName.ifBlank { "Common" }, bom.fgName,
+                        oldCost, 0.0, "OutQty: ${bom.outQty}"
+                    )
+                }
+            },
             onProduceBatch = { bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoUpdateBom ->
-                if (AppPrefs.isDateLocked(context, activeFirmId!!, dt)) {
-                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, activeFirmId!!)}).", Toast.LENGTH_LONG).show()
+                val fid = activeFirmId!!
+                if (AppPrefs.isDateLocked(context, fid, dt)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, fid)}).", Toast.LENGTH_LONG).show()
                     return@ManufacturingSheet
                 }
                 scope.launch(Dispatchers.IO) {
                     AccountingEngine.applyBomProduction(
                         db = db,
-                        firmId = activeFirmId!!,
+                        firmId = fid,
                         bom = bom,
                         qtyToProduce = qty,
                         mats = matsBatch,
@@ -706,16 +736,24 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         userNote = note
                     )
                     if (alsoUpdateBom && bom.id != 0L) {
+                        val oldBom = dao.getBomById(bom.id)
                         val f = if (qty > 0.0) bom.outQty / qty else 1.0
                         val normMats = matsBatch.map { m -> m.copy(qty = m.qty * f) }
                         val normExtras = extrasBatch.map { e -> e.copy(amount = e.amount * f) }
-                        dao.insertBom(
-                            bom.copy(
-                                variantName = vName,
-                                materialsJson = Gson().toJson(normMats),
-                                extraListJson = Gson().toJson(normExtras)
-                            )
+                        val updatedBom = bom.copy(
+                            variantName = vName,
+                            materialsJson = Gson().toJson(normMats),
+                            extraListJson = Gson().toJson(normExtras)
                         )
+                        dao.insertBom(updatedBom)
+                        if (oldBom != null) {
+                            AppPrefs.recordAuditLog(
+                                context, fid, "EDIT", "BOM Formula",
+                                updatedBom.variantName.ifBlank { "Common" }, updatedBom.fgName,
+                                bomBatchCost(oldBom), bomBatchCost(updatedBom),
+                                "Updated from Production Batch ($dt)"
+                            )
+                        }
                     }
                 }
                 Toast.makeText(
@@ -725,15 +763,16 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 ).show()
             },
             onUpdateProduction = { oldProd, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note ->
-                if (AppPrefs.isDateLocked(context, activeFirmId!!, oldProd.date) || AppPrefs.isDateLocked(context, activeFirmId!!, dt)) {
-                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, activeFirmId!!)}).", Toast.LENGTH_LONG).show()
+                val fid = activeFirmId!!
+                if (AppPrefs.isDateLocked(context, fid, oldProd.date) || AppPrefs.isDateLocked(context, fid, dt)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, fid)}).", Toast.LENGTH_LONG).show()
                     return@ManufacturingSheet
                 }
                 scope.launch(Dispatchers.IO) {
                     AccountingEngine.replaceProductionBatch(
                         db = db,
                         oldProd = oldProd,
-                        firmId = activeFirmId!!,
+                        firmId = fid,
                         bom = bom,
                         qtyToProduce = qty,
                         matsBatch = matsBatch,
@@ -744,6 +783,23 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         bankName = bankName,
                         userNote = note
                     )
+                    val newCost = AccountingEngine.round2(
+                        matsBatch.sumOf { it.qty * it.rate } + extrasBatch.sumOf { it.amount }
+                    )
+                    val oldVar = AccountingEngine.parseProdVariant(oldProd)
+                    val oldPay = AccountingEngine.parseProdPayMode(oldProd)
+                    val diff = buildString {
+                        if (oldProd.date != dt) append("Date ${oldProd.date}→$dt ")
+                        if (kotlin.math.abs(oldProd.qtyProduced - qty) > 0.0001) append("Qty ${oldProd.qtyProduced}→$qty ")
+                        if (oldVar != vName) append("Var ${oldVar.ifBlank { "Common" }}→${vName.ifBlank { "Common" }} ")
+                        if (oldPay != payMode) append("Pay $oldPay→$payMode ")
+                        if (isEmpty()) append("Date: $dt • Qty: $qty")
+                    }.trim()
+                    AppPrefs.recordAuditLog(
+                        context, fid, "EDIT", "Manufacturing",
+                        vName.ifBlank { "Batch" }, bom.fgName,
+                        oldProd.totalCost, newCost, diff
+                    )
                 }
             },
             onDeleteProduction = { prod ->
@@ -752,7 +808,13 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     return@ManufacturingSheet
                 }
                 scope.launch(Dispatchers.IO) {
+                    val pVar = AccountingEngine.parseProdVariant(prod)
                     AccountingEngine.rollbackAndDeleteProduction(db, prod)
+                    AppPrefs.recordAuditLog(
+                        context, prod.firmId, "DELETE", "Manufacturing",
+                        pVar.ifBlank { "Batch" }, prod.fgName,
+                        prod.totalCost, 0.0, "Date: ${prod.date} • Qty: ${prod.qtyProduced}"
+                    )
                 }
                 Toast.makeText(context, "Production rolled back & stock restored!", Toast.LENGTH_SHORT).show()
             }
@@ -2397,3 +2459,8 @@ private fun QuickActionSection(
         }
     }
 }
+
+private fun bomBatchCost(bom: BomEntity): Double = AccountingEngine.round2(
+    parseBomMaterials(bom.materialsJson).sumOf { it.qty * it.rate } +
+        parseBomExtras(bom.extraListJson).sumOf { it.amount }
+)

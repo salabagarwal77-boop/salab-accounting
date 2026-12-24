@@ -118,6 +118,20 @@ private fun moneyRowTitle(t: TxnEntity): String = when {
     else -> t.type
 }
 
+private fun moneyAuditDiff(oldT: TxnEntity, newT: TxnEntity): String = buildString {
+    if (oldT.date != newT.date) append("Date ${oldT.date}→${newT.date} ")
+    if (oldT.partyName != newT.partyName) append("${oldT.partyName}→${newT.partyName} ")
+    if (oldT.bankName != newT.bankName && (oldT.bankName.isNotBlank() || newT.bankName.isNotBlank())) {
+        append("Bank ${oldT.bankName.ifBlank { "-" }}→${newT.bankName.ifBlank { "-" }} ")
+    }
+    if (isEmpty()) {
+        append("Date: ${newT.date}")
+        if (newT.bankName.isNotBlank()) append(" • Bank: ${newT.bankName}")
+    }
+    val cleanNote = AccountingEngine.stripInternalTags(newT.note).trim()
+    if (cleanNote.isNotBlank()) append(" • ${cleanNote.take(40)}")
+}.trim()
+
 // ---------- EXPANDABLE SIDE DRAWER ----------
 
 @Composable
@@ -1187,15 +1201,23 @@ fun CashInHandSheet(
             onDismiss = { showCashAdjust = false; editingCashAdjust = null },
             onDelete = editingCashAdjust?.let { target -> { showCashAdjust = false; editingCashAdjust = null; deletingTxn = target } },
             onSave = { updatedTxn ->
-                if (AppPrefs.isDateLocked(context, firm.id, updatedTxn.date) || (editingCashAdjust != null && AppPrefs.isDateLocked(context, firm.id, editingCashAdjust!!.date))) {
+                val prevCash = editingCashAdjust
+                if (AppPrefs.isDateLocked(context, firm.id, updatedTxn.date) || (prevCash != null && AppPrefs.isDateLocked(context, firm.id, prevCash.date))) {
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
                     return@CashAdjustDialog
                 }
                 scope.launch(Dispatchers.IO) {
-                    if (editingCashAdjust == null) AccountingEngine.saveNewTransaction(db, updatedTxn)
-                    else AccountingEngine.replaceTransaction(db, editingCashAdjust!!, updatedTxn)
+                    if (prevCash == null) AccountingEngine.saveNewTransaction(db, updatedTxn)
+                    else {
+                        AccountingEngine.replaceTransaction(db, prevCash, updatedTxn)
+                        AppPrefs.recordAuditLog(
+                            context, firm.id, "EDIT", updatedTxn.type, updatedTxn.no,
+                            updatedTxn.partyName, prevCash.total, updatedTxn.total,
+                            moneyAuditDiff(prevCash, updatedTxn)
+                        )
+                    }
                 }
-                Toast.makeText(context, if (editingCashAdjust == null) "Cash Adjusted!" else "Cash Entry Updated!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, if (prevCash == null) "Cash Adjusted!" else "Cash Entry Updated!", Toast.LENGTH_SHORT).show()
                 showCashAdjust = false
                 editingCashAdjust = null
             }
@@ -1211,13 +1233,21 @@ fun CashInHandSheet(
             onDismiss = { showTransfer = false; editingTransfer = null },
             onDelete = editingTransfer?.let { target -> { showTransfer = false; editingTransfer = null; deletingTxn = target } },
             onSave = { updatedTxn ->
-                if (AppPrefs.isDateLocked(context, firm.id, updatedTxn.date) || (editingTransfer != null && AppPrefs.isDateLocked(context, firm.id, editingTransfer!!.date))) {
+                val prevTransfer = editingTransfer
+                if (AppPrefs.isDateLocked(context, firm.id, updatedTxn.date) || (prevTransfer != null && AppPrefs.isDateLocked(context, firm.id, prevTransfer.date))) {
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
                     return@BankTransferDialog
                 }
                 scope.launch(Dispatchers.IO) {
-                    if (editingTransfer == null) AccountingEngine.saveNewTransaction(db, updatedTxn)
-                    else AccountingEngine.replaceTransaction(db, editingTransfer!!, updatedTxn)
+                    if (prevTransfer == null) AccountingEngine.saveNewTransaction(db, updatedTxn)
+                    else {
+                        AccountingEngine.replaceTransaction(db, prevTransfer, updatedTxn)
+                        AppPrefs.recordAuditLog(
+                            context, firm.id, "EDIT", updatedTxn.type, updatedTxn.no,
+                            updatedTxn.partyName, prevTransfer.total, updatedTxn.total,
+                            moneyAuditDiff(prevTransfer, updatedTxn)
+                        )
+                    }
                 }
                 Toast.makeText(context, "Transfer Saved!", Toast.LENGTH_SHORT).show()
                 showTransfer = false
@@ -1246,7 +1276,16 @@ fun CashInHandSheet(
                             return@Button
                         }
                         AppPrefs.removeReconciledTxnId(context, firm.id, target.id)
-                        scope.launch(Dispatchers.IO) { AccountingEngine.deleteTransaction(db, target) }
+                        scope.launch(Dispatchers.IO) {
+                            AccountingEngine.deleteTransaction(db, target)
+                            val sum = buildString {
+                                append("Date: ${target.date}")
+                                if (target.bankName.isNotBlank()) append(" • Bank: ${target.bankName}")
+                                val cn = AccountingEngine.stripInternalTags(target.note).trim()
+                                if (cn.isNotBlank()) append(" • ${cn.take(40)}")
+                            }
+                            AppPrefs.recordAuditLog(context, firm.id, "DELETE", target.type, target.no, target.partyName, target.total, 0.0, sum)
+                        }
                         Toast.makeText(context, "Entry Deleted & Adjusted", Toast.LENGTH_SHORT).show()
                         deletingTxn = null
                     }
@@ -1574,12 +1613,20 @@ fun BankAccountsSheet(
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
                     onClick = {
+                        val delLinked = deleteLinkedEntries
                         scope.launch(Dispatchers.IO) {
-                            if (deleteLinkedEntries) {
+                            if (delLinked) {
                                 txns.filter {
                                     (it.type == "Bank Adjust" && it.bankName.equals(target.name, ignoreCase = true)) ||
                                         (it.type == "Bank Transfer" && it.partyName.split(" → ").any { p -> p.equals(target.name, ignoreCase = true) })
-                                }.forEach { AppPrefs.removeReconciledTxnId(context, firm.id, it.id); AccountingEngine.deleteTransaction(db, it) }
+                                }.forEach {
+                                    AppPrefs.removeReconciledTxnId(context, firm.id, it.id)
+                                    AccountingEngine.deleteTransaction(db, it)
+                                    AppPrefs.recordAuditLog(
+                                        context, firm.id, "DELETE", it.type, it.no, it.partyName,
+                                        it.total, 0.0, "Bank deleted (${target.name}) • Date: ${it.date}"
+                                    )
+                                }
                             }
                             dao.deleteBank(target)
                         }
@@ -1931,7 +1978,14 @@ private fun BankDetailLedgerSheet(
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
                     return@BankAdjustDialog
                 }
-                scope.launch(Dispatchers.IO) { AccountingEngine.replaceTransaction(db, target, upd) }
+                scope.launch(Dispatchers.IO) {
+                    AccountingEngine.replaceTransaction(db, target, upd)
+                    AppPrefs.recordAuditLog(
+                        context, firm.id, "EDIT", upd.type, upd.no,
+                        upd.partyName, target.total, upd.total,
+                        moneyAuditDiff(target, upd)
+                    )
+                }
                 Toast.makeText(context, "Bank Entry Updated!", Toast.LENGTH_SHORT).show()
                 editingAdjust = null
             }
@@ -1950,7 +2004,14 @@ private fun BankDetailLedgerSheet(
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
                     return@BankTransferDialog
                 }
-                scope.launch(Dispatchers.IO) { AccountingEngine.replaceTransaction(db, target, upd) }
+                scope.launch(Dispatchers.IO) {
+                    AccountingEngine.replaceTransaction(db, target, upd)
+                    AppPrefs.recordAuditLog(
+                        context, firm.id, "EDIT", upd.type, upd.no,
+                        upd.partyName, target.total, upd.total,
+                        moneyAuditDiff(target, upd)
+                    )
+                }
                 Toast.makeText(context, "Transfer Updated!", Toast.LENGTH_SHORT).show()
                 editingTransfer = null
             }
@@ -1975,7 +2036,16 @@ private fun BankDetailLedgerSheet(
                             return@Button
                         }
                         AppPrefs.removeReconciledTxnId(context, firm.id, target.id)
-                        scope.launch(Dispatchers.IO) { AccountingEngine.deleteTransaction(db, target) }
+                        scope.launch(Dispatchers.IO) {
+                            AccountingEngine.deleteTransaction(db, target)
+                            val sum = buildString {
+                                append("Date: ${target.date}")
+                                if (target.bankName.isNotBlank()) append(" • Bank: ${target.bankName}")
+                                val cn = AccountingEngine.stripInternalTags(target.note).trim()
+                                if (cn.isNotBlank()) append(" • ${cn.take(40)}")
+                            }
+                            AppPrefs.recordAuditLog(context, firm.id, "DELETE", target.type, target.no, target.partyName, target.total, 0.0, sum)
+                        }
                         Toast.makeText(context, "Bank Entry Deleted & Adjusted", Toast.LENGTH_SHORT).show()
                         deletingTxn = null
                     }
@@ -4537,7 +4607,7 @@ fun AuditTrailDialog(
                 }
                 if (shown.isEmpty()) {
                     Text(
-                        "Abhi koi Edit/Delete/Restore history record nahi hai.\nAage jab bhi koi bill edit ya delete hoga, uska record yahan save hoga.",
+                        "Abhi koi Edit/Delete/Restore history record nahi hai.\nAage jab bhi koi bill, cash/bank entry, ya BOM/batch edit ya delete hoga, uska record yahan save hoga.",
                         fontSize = 12.5.sp,
                         color = TextMuted,
                         modifier = Modifier.padding(vertical = 16.dp)
