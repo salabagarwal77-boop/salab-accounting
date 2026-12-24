@@ -56,7 +56,13 @@ data class ReportDataset(
     val totalsRow: List<String> = emptyList(),
     val colWeights: List<Float> = emptyList(),
     val numericCols: Set<Int> = emptySet(),
-    val footnote: String = ""
+    val footnote: String = "",
+    val summaryTitle: String = "",
+    val summaryHeaders: List<String> = emptyList(),
+    val summaryRows: List<List<String>> = emptyList(),
+    val summaryTotalsRow: List<String> = emptyList(),
+    val summaryNumericCols: Set<Int> = emptySet(),
+    val summaryNote: String = ""
 )
 
 data class FyBackupResult(
@@ -178,129 +184,7 @@ object NativeExportUtils {
 
     // ---------- REAL OPENXML .XLSX EXPORTER (NO EXTERNAL LIBS) ----------
 
-    fun exportXlsxReport(
-        context: Context,
-        firm: FirmEntity,
-        data: ReportDataset,
-        saveToDownloads: Boolean = false
-    ) {
-        try {
-            val colCount = max(data.headers.size, 1)
-            val maxLens = IntArray(colCount) { idx ->
-                val hLen = data.headers.getOrNull(idx)?.length ?: 10
-                val tLen = data.totalsRow.getOrNull(idx)?.length ?: 0
-                var m = max(hLen, tLen)
-                data.rows.take(200).forEach { r ->
-                    val rl = r.getOrNull(idx)?.length ?: 0
-                    if (rl > m) m = rl
-                }
-                (m + 4).coerceIn(11, 42)
-            }
-
-            val sheet = StringBuilder()
-            sheet.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
-            sheet.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
-            sheet.append("""<sheetViews><sheetView workbookViewId="0">""")
-            val headerRowIndex = if (data.kpis.isNotEmpty()) 7 else 4
-            sheet.append("""<pane ySplit="$headerRowIndex" topLeftCell="A${headerRowIndex + 1}" activePane="bottomLeft" state="frozen"/>""")
-            sheet.append("""</sheetView></sheetViews>""")
-            sheet.append("<cols>")
-            maxLens.forEachIndexed { idx, w ->
-                sheet.append("""<col min="${idx + 1}" max="${idx + 1}" width="$w" customWidth="1"/>""")
-            }
-            sheet.append("</cols><sheetData>")
-
-            var rNum = 1
-            fun addTextRow(values: List<String>, styleIdx: Int, height: Int = 20) {
-                sheet.append("""<row r="$rNum" ht="$height" customHeight="1">""")
-                values.forEachIndexed { cIdx, v ->
-                    val ref = "${colIndexToExcelRef(cIdx)}$rNum"
-                    sheet.append("""<c r="$ref" t="inlineStr" s="$styleIdx"><is><t>${escapeXml(v)}</t></is></c>""")
-                }
-                sheet.append("</row>")
-                rNum += 1
-            }
-
-            fun addDataRow(values: List<String>, isZebra: Boolean, isTotal: Boolean) {
-                sheet.append("""<row r="$rNum">""")
-                values.forEachIndexed { cIdx, v ->
-                    val ref = "${colIndexToExcelRef(cIdx)}$rNum"
-                    val isNumCol = cIdx in data.numericCols || isTotal
-                    val numVal = if (isNumCol) parseCleanNumberOrNull(v) else null
-                    val sIdx = when {
-                        isTotal && numVal != null -> 6
-                        isTotal -> 7
-                        numVal != null -> 5
-                        isZebra -> 4
-                        else -> 0
-                    }
-                    if (numVal != null) {
-                        sheet.append("""<c r="$ref" t="n" s="$sIdx"><v>$numVal</v></c>""")
-                    } else {
-                        sheet.append("""<c r="$ref" t="inlineStr" s="$sIdx"><is><t>${escapeXml(v)}</t></is></c>""")
-                    }
-                }
-                sheet.append("</row>")
-                rNum += 1
-            }
-
-            val metaLine = buildString {
-                if (firm.gstin.isNotBlank()) append("GSTIN: ${firm.gstin}  |  ")
-                append("Period: ${data.dateRangeLabel}")
-                if (data.filterSummary.isNotBlank()) append("  |  ${data.filterSummary}")
-            }
-            addTextRow(listOf("${firm.name.uppercase()} — ${data.title}"), 1, 24)
-            addTextRow(listOf(metaLine), 2, 18)
-            if (data.kpis.isNotEmpty()) {
-                rNum += 1 // spacer row
-                val kpiLabels = data.kpis.map { it.label }
-                val kpiVals = data.kpis.map { it.value }
-                addTextRow(kpiLabels, 7, 18)
-                addDataRow(kpiVals, isZebra = false, isTotal = true)
-            }
-            rNum += 1 // spacer row before table header
-            addTextRow(data.headers, 3, 22)
-
-            data.rows.forEachIndexed { idx, row ->
-                addDataRow(row, isZebra = (idx % 2 == 1), isTotal = false)
-            }
-            if (data.totalsRow.isNotEmpty()) {
-                addDataRow(data.totalsRow, isZebra = false, isTotal = true)
-            }
-            if (data.footnote.isNotBlank()) {
-                rNum += 1
-                addTextRow(listOf("Note: ${data.footnote}"), 2, 18)
-            }
-
-            sheet.append("</sheetData></worksheet>")
-
-            val safeSheetName = data.title.replace(Regex("[\\\\/*?:\\[\\]]"), " ").trim().take(28).ifBlank { "Report" }
-            val contentTypes = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-</Types>"""
-
-            val rootRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
-</Relationships>"""
-
-            val workbook = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets><sheet name="${escapeXml(safeSheetName)}" sheetId="1" r:id="rId1"/></sheets>
-</workbook>"""
-
-            val wbRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>"""
-
-            val styles = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    private const val XLSX_STYLES_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <fonts count="5">
     <font><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
@@ -339,32 +223,236 @@ object NativeExportUtils {
   </cellXfs>
 </styleSheet>"""
 
-            val baos = ByteArrayOutputStream()
-            ZipOutputStream(baos).use { zos ->
-                fun put(path: String, content: String) {
-                    zos.putNextEntry(ZipEntry(path))
-                    zos.write(content.toByteArray(Charsets.UTF_8))
-                    zos.closeEntry()
-                }
-                put("[Content_Types].xml", contentTypes)
-                put("_rels/.rels", rootRels)
-                put("xl/workbook.xml", workbook)
-                put("xl/_rels/workbook.xml.rels", wbRels)
-                put("xl/styles.xml", styles)
-                put("xl/worksheets/sheet1.xml", sheet.toString())
+    private fun sanitizeExcelSheetName(raw: String, usedLower: MutableSet<String>): String {
+        val base = raw.replace(Regex("[\\\\/*?:\\[\\]]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(31)
+            .ifBlank { "Sheet" }
+        var candidate = base
+        var idx = 2
+        while (candidate.lowercase(Locale.US) in usedLower) {
+            val suffix = "_$idx"
+            candidate = base.take((31 - suffix.length).coerceAtLeast(1)) + suffix
+            idx += 1
+        }
+        usedLower.add(candidate.lowercase(Locale.US))
+        return candidate
+    }
+
+    private fun buildXlsxWorksheetXml(firm: FirmEntity, data: ReportDataset): String {
+        val colCount = maxOf(data.headers.size, data.summaryHeaders.size, 1)
+        val maxLens = IntArray(colCount) { idx ->
+            var m = max(data.headers.getOrNull(idx)?.length ?: 10, data.totalsRow.getOrNull(idx)?.length ?: 0)
+            m = max(m, data.summaryHeaders.getOrNull(idx)?.length ?: 0)
+            m = max(m, data.summaryTotalsRow.getOrNull(idx)?.length ?: 0)
+            data.rows.take(200).forEach { r ->
+                val rl = r.getOrNull(idx)?.length ?: 0
+                if (rl > m) m = rl
             }
-            val fileName = "${sanitizeFileSlug(data.title, data.dateRangeLabel)}.xlsx"
+            data.summaryRows.take(100).forEach { r ->
+                val rl = r.getOrNull(idx)?.length ?: 0
+                if (rl > m) m = rl
+            }
+            (m + 4).coerceIn(11, 42)
+        }
+
+        val sheet = StringBuilder()
+        sheet.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+        sheet.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+        sheet.append("""<sheetViews><sheetView workbookViewId="0">""")
+        val headerRowIndex = if (data.kpis.isNotEmpty()) 7 else 4
+        sheet.append("""<pane ySplit="$headerRowIndex" topLeftCell="A${headerRowIndex + 1}" activePane="bottomLeft" state="frozen"/>""")
+        sheet.append("""</sheetView></sheetViews>""")
+        sheet.append("<cols>")
+        maxLens.forEachIndexed { idx, w ->
+            sheet.append("""<col min="${idx + 1}" max="${idx + 1}" width="$w" customWidth="1"/>""")
+        }
+        sheet.append("</cols><sheetData>")
+
+        var rNum = 1
+        fun addTextRow(values: List<String>, styleIdx: Int, height: Int = 20) {
+            sheet.append("""<row r="$rNum" ht="$height" customHeight="1">""")
+            values.forEachIndexed { cIdx, v ->
+                val ref = "${colIndexToExcelRef(cIdx)}$rNum"
+                sheet.append("""<c r="$ref" t="inlineStr" s="$styleIdx"><is><t>${escapeXml(v)}</t></is></c>""")
+            }
+            sheet.append("</row>")
+            rNum += 1
+        }
+
+        fun addDataRow(values: List<String>, isZebra: Boolean, isTotal: Boolean, numCols: Set<Int>) {
+            sheet.append("""<row r="$rNum">""")
+            values.forEachIndexed { cIdx, v ->
+                val ref = "${colIndexToExcelRef(cIdx)}$rNum"
+                val isNumCol = cIdx in numCols || isTotal
+                val numVal = if (isNumCol) parseCleanNumberOrNull(v) else null
+                val sIdx = when {
+                    isTotal && numVal != null -> 6
+                    isTotal -> 7
+                    numVal != null -> 5
+                    isZebra -> 4
+                    else -> 0
+                }
+                if (numVal != null) {
+                    sheet.append("""<c r="$ref" t="n" s="$sIdx"><v>$numVal</v></c>""")
+                } else {
+                    sheet.append("""<c r="$ref" t="inlineStr" s="$sIdx"><is><t>${escapeXml(v)}</t></is></c>""")
+                }
+            }
+            sheet.append("</row>")
+            rNum += 1
+        }
+
+        val metaLine = buildString {
+            if (firm.gstin.isNotBlank()) append("GSTIN: ${firm.gstin}  |  ")
+            append("Period: ${data.dateRangeLabel}")
+            if (data.filterSummary.isNotBlank()) append("  |  ${data.filterSummary}")
+        }
+        addTextRow(listOf("${firm.name.uppercase(Locale.US)} — ${data.title}"), 1, 24)
+        addTextRow(listOf(metaLine), 2, 18)
+        if (data.kpis.isNotEmpty()) {
+            rNum += 1
+            addTextRow(data.kpis.map { it.label }, 7, 18)
+            addDataRow(data.kpis.map { it.value }, isZebra = false, isTotal = true, numCols = data.numericCols)
+        }
+        rNum += 1
+        addTextRow(data.headers, 3, 22)
+
+        data.rows.forEachIndexed { idx, row ->
+            addDataRow(row, isZebra = (idx % 2 == 1), isTotal = false, numCols = data.numericCols)
+        }
+        if (data.totalsRow.isNotEmpty()) {
+            addDataRow(data.totalsRow, isZebra = false, isTotal = true, numCols = data.numericCols)
+        }
+
+        if (data.summaryHeaders.isNotEmpty() && data.summaryRows.isNotEmpty()) {
+            rNum += 1
+            if (data.summaryTitle.isNotBlank()) addTextRow(listOf(data.summaryTitle), 1, 20)
+            addTextRow(data.summaryHeaders, 3, 20)
+            data.summaryRows.forEachIndexed { idx, row ->
+                addDataRow(row, isZebra = (idx % 2 == 1), isTotal = false, numCols = data.summaryNumericCols)
+            }
+            if (data.summaryTotalsRow.isNotEmpty()) {
+                addDataRow(data.summaryTotalsRow, isZebra = false, isTotal = true, numCols = data.summaryNumericCols)
+            }
+            if (data.summaryNote.isNotBlank()) {
+                addTextRow(listOf(data.summaryNote), 2, 18)
+            }
+        }
+
+        if (data.footnote.isNotBlank()) {
+            rNum += 1
+            addTextRow(listOf("Note: ${data.footnote}"), 2, 18)
+        }
+
+        sheet.append("</sheetData></worksheet>")
+        return sheet.toString()
+    }
+
+    fun buildMultiSheetXlsxBytes(
+        firm: FirmEntity,
+        sheets: List<Pair<String, ReportDataset>>
+    ): ByteArray {
+        val usedLower = mutableSetOf<String>()
+        val resolved = sheets.map { (rawName, ds) ->
+            sanitizeExcelSheetName(rawName, usedLower) to ds
+        }
+        val contentTypes = buildString {
+            append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+            append("""<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">""")
+            append("""<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>""")
+            append("""<Default Extension="xml" ContentType="application/xml"/>""")
+            append("""<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>""")
+            resolved.indices.forEach { idx ->
+                append("""<Override PartName="/xl/worksheets/sheet${idx + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>""")
+            }
+            append("""<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>""")
+            append("""</Types>""")
+        }
+        val rootRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"""
+        val workbook = buildString {
+            append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+            append("""<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">""")
+            append("<sheets>")
+            resolved.forEachIndexed { idx, (name, _) ->
+                append("""<sheet name="${escapeXml(name)}" sheetId="${idx + 1}" r:id="rId${idx + 1}"/>""")
+            }
+            append("</sheets></workbook>")
+        }
+        val wbRels = buildString {
+            append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+            append("""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">""")
+            resolved.indices.forEach { idx ->
+                append("""<Relationship Id="rId${idx + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${idx + 1}.xml"/>""")
+            }
+            append("""<Relationship Id="rId${resolved.size + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>""")
+            append("""</Relationships>""")
+        }
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zos ->
+            fun put(path: String, content: String) {
+                zos.putNextEntry(ZipEntry(path))
+                zos.write(content.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+            put("[Content_Types].xml", contentTypes)
+            put("_rels/.rels", rootRels)
+            put("xl/workbook.xml", workbook)
+            put("xl/_rels/workbook.xml.rels", wbRels)
+            put("xl/styles.xml", XLSX_STYLES_XML)
+            resolved.forEachIndexed { idx, (_, ds) ->
+                put("xl/worksheets/sheet${idx + 1}.xml", buildXlsxWorksheetXml(firm, ds))
+            }
+        }
+        return baos.toByteArray()
+    }
+
+    fun exportMultiSheetXlsxReport(
+        context: Context,
+        firm: FirmEntity,
+        sheets: List<Pair<String, ReportDataset>>,
+        fileNameTitle: String,
+        dateRangeLabel: String,
+        saveToDownloads: Boolean = false
+    ) {
+        if (sheets.isEmpty()) {
+            showToastSafe(context, "No sheets to export", Toast.LENGTH_SHORT)
+            return
+        }
+        try {
+            val bytes = buildMultiSheetXlsxBytes(firm, sheets)
+            val fileName = "${sanitizeFileSlug(fileNameTitle, dateRangeLabel)}.xlsx"
             saveBytesToDownloadsOrShare(
                 context = context,
                 fileName = fileName,
                 mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                bytes = baos.toByteArray(),
+                bytes = bytes,
                 saveToDownloads = saveToDownloads,
                 shareTitle = "Save / Share Excel (.xlsx)"
             )
         } catch (e: Exception) {
             showToastSafe(context, "Excel export error: ${e.message}", Toast.LENGTH_LONG)
         }
+    }
+
+    fun exportXlsxReport(
+        context: Context,
+        firm: FirmEntity,
+        data: ReportDataset,
+        saveToDownloads: Boolean = false
+    ) {
+        exportMultiSheetXlsxReport(
+            context = context,
+            firm = firm,
+            sheets = listOf(data.title to data),
+            fileNameTitle = data.title,
+            dateRangeLabel = data.dateRangeLabel,
+            saveToDownloads = saveToDownloads
+        )
     }
 
     // ---------- UNIVERSAL REPORT CSV (UTF-8 BOM FOR EXCEL) ----------
@@ -507,6 +595,95 @@ object NativeExportUtils {
         }
     }
 
+    private fun drawPdfSummaryTable(
+        canvas: Canvas,
+        startY: Float,
+        margin: Float,
+        contentW: Float,
+        data: ReportDataset,
+        rowsSlice: List<List<String>>,
+        showTitleAndHeader: Boolean,
+        showTotals: Boolean,
+        showNote: Boolean
+    ): Float {
+        var y = startY
+        val sCols = max(data.summaryHeaders.size, 1)
+        val sWeights = List(sCols) { idx -> if (idx == 0) 1.3f else 1f }
+        val wSum = sWeights.sum()
+        val sWidths = sWeights.map { (it / wSum) * contentW }
+        val sXs = mutableListOf<Float>()
+        var sx = margin
+        sWidths.forEach { w -> sXs.add(sx); sx += w }
+
+        val titleBg = Paint().apply { color = Color.parseColor("#0F2942") }
+        val hdrBg = Paint().apply { color = Color.parseColor("#1E3A5F") }
+        val zebraBg = Paint().apply { color = Color.parseColor("#F8FAFC") }
+        val totBg = Paint().apply { color = Color.parseColor("#E3F2FD") }
+        val borderP = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 0.65f }
+        val strongP = Paint().apply { color = Color.parseColor("#0F2942"); strokeWidth = 1.1f }
+
+        val titleTextP = Paint().apply { color = Color.WHITE; textSize = 8.8f; isFakeBoldText = true; isAntiAlias = true }
+        val hdrTextP = Paint().apply { color = Color.WHITE; textSize = 7.6f; isFakeBoldText = true; isAntiAlias = true }
+        val rowTextP = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 7.6f; isAntiAlias = true }
+        val totTextP = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 7.7f; isFakeBoldText = true; isAntiAlias = true }
+        val noteBg = Paint().apply { color = Color.parseColor("#EFF6FF") }
+        val noteTextP = Paint().apply { color = Color.parseColor("#1E3A5F"); textSize = 7.8f; isFakeBoldText = true; isAntiAlias = true }
+
+        if (showTitleAndHeader && data.summaryTitle.isNotBlank()) {
+            canvas.drawRect(margin, y, margin + contentW, y + 19f, titleBg)
+            canvas.drawText(data.summaryTitle.take(96), margin + 6f, y + 12.8f, titleTextP)
+            y += 19f
+        }
+        if (showTitleAndHeader && data.summaryHeaders.isNotEmpty()) {
+            canvas.drawRect(margin, y, margin + contentW, y + 18f, hdrBg)
+            data.summaryHeaders.forEachIndexed { idx, h ->
+                val txt = h.take(20)
+                val isNum = idx in data.summaryNumericCols
+                val x = if (isNum) sXs[idx] + sWidths[idx] - 4f - hdrTextP.measureText(txt) else sXs[idx] + 4f
+                canvas.drawText(txt, x.coerceAtLeast(sXs[idx] + 2f), y + 12.2f, hdrTextP)
+            }
+            y += 18f
+        }
+        rowsSlice.forEachIndexed { rIdx, row ->
+            val rH = 15.5f
+            if (rIdx % 2 == 1) canvas.drawRect(margin, y, margin + contentW, y + rH, zebraBg)
+            data.summaryHeaders.indices.forEach { cIdx ->
+                val raw = row.getOrElse(cIdx) { "" }
+                val txt = wrapTextToWidth(raw, rowTextP, (sWidths[cIdx] - 8f).coerceAtLeast(18f), maxLines = 1).firstOrNull().orEmpty()
+                val isNum = cIdx in data.summaryNumericCols
+                val x = if (isNum) sXs[cIdx] + sWidths[cIdx] - 4f - rowTextP.measureText(txt) else sXs[cIdx] + 4f
+                canvas.drawText(txt, x.coerceAtLeast(sXs[cIdx] + 2f), y + 10.8f, rowTextP)
+            }
+            y += rH
+            canvas.drawLine(margin, y, margin + contentW, y, borderP)
+        }
+        if (showTotals && data.summaryTotalsRow.isNotEmpty()) {
+            val tH = 17f
+            canvas.drawRect(margin, y, margin + contentW, y + tH, totBg)
+            canvas.drawLine(margin, y, margin + contentW, y, strongP)
+            data.summaryHeaders.indices.forEach { cIdx ->
+                val raw = data.summaryTotalsRow.getOrElse(cIdx) { "" }
+                val txt = wrapTextToWidth(raw, totTextP, (sWidths[cIdx] - 8f).coerceAtLeast(18f), maxLines = 1).firstOrNull().orEmpty()
+                val isNum = cIdx in data.summaryNumericCols || parseCleanNumberOrNull(raw) != null
+                val x = if (isNum) sXs[cIdx] + sWidths[cIdx] - 4f - totTextP.measureText(txt) else sXs[cIdx] + 4f
+                canvas.drawText(txt, x.coerceAtLeast(sXs[cIdx] + 2f), y + 11.8f, totTextP)
+            }
+            y += tH
+            canvas.drawLine(margin, y, margin + contentW, y, strongP)
+        }
+        if (showNote && data.summaryNote.isNotBlank()) {
+            val nLines = wrapTextToWidth(data.summaryNote, noteTextP, contentW - 14f, maxLines = 2)
+            val nH = nLines.size * 10.5f + 8f
+            canvas.drawRect(margin, y, margin + contentW, y + nH, noteBg)
+            canvas.drawLine(margin, y + nH, margin + contentW, y + nH, strongP)
+            nLines.forEachIndexed { idx, line ->
+                canvas.drawText(line, margin + 6f, y + 11.5f + idx * 10.5f, noteTextP)
+            }
+            y += nH
+        }
+        return y
+    }
+
     fun generateMultiPageReportPdf(
         context: Context,
         firm: FirmEntity,
@@ -579,14 +756,21 @@ object NativeExportUtils {
             val wrappedRows = data.rows.map { wrapRow(it, cellPaint) }
             val wrappedTotal = if (data.totalsRow.isNotEmpty()) wrapRow(data.totalsRow, totalTextPaint).copy(isTotal = true) else null
 
-            // Pre-paginate all rows so Page X of Y is 100% accurate
-            val pages = mutableListOf<MutableList<WrappedRow>>()
+            // Pre-paginate all rows (and optional Summary/Ageing table) so Page X of Y is accurate
+            data class PdfPageSlot(
+                val mainRows: MutableList<WrappedRow>,
+                val summarySlice: List<List<String>> = emptyList(),
+                val showSummaryHeader: Boolean = false,
+                val showSummaryTotals: Boolean = false,
+                val showSummaryNote: Boolean = false
+            )
+            val pages = mutableListOf<PdfPageSlot>()
             var curPage = mutableListOf<WrappedRow>()
             var curY = firstPageHeaderBottom
 
             wrappedRows.forEach { wr ->
                 if (curPage.isNotEmpty() && curY + wr.height > maxContentY) {
-                    pages.add(curPage)
+                    pages.add(PdfPageSlot(curPage))
                     curPage = mutableListOf()
                     curY = nextPageHeaderBottom
                 }
@@ -594,17 +778,69 @@ object NativeExportUtils {
                 curY += wr.height
             }
 
-            // Add Totals row on same page if room, else dedicated continuation page
             if (wrappedTotal != null) {
                 if (curPage.isNotEmpty() && curY + wrappedTotal.height + (if (data.footnote.isNotBlank()) 22f else 0f) > maxContentY) {
-                    pages.add(curPage)
+                    pages.add(PdfPageSlot(curPage))
                     curPage = mutableListOf()
                     curY = nextPageHeaderBottom
                 }
                 curPage.add(wrappedTotal)
                 curY += wrappedTotal.height
             }
-            if (curPage.isNotEmpty() || pages.isEmpty()) pages.add(curPage)
+            if (curPage.isNotEmpty() || pages.isEmpty()) pages.add(PdfPageSlot(curPage))
+
+            val hasSummaryBlock = data.summaryHeaders.isNotEmpty() && data.summaryRows.isNotEmpty()
+            if (hasSummaryBlock) {
+                val sumRowH = 15.5f
+                val sumHdrH = (if (data.summaryTitle.isNotBlank()) 19f else 0f) + 18f
+                val sumTotH = if (data.summaryTotalsRow.isNotEmpty()) 17f else 0f
+                val sumNoteH = if (data.summaryNote.isNotBlank()) 30f else 0f
+                val gapH = 16f
+                val sumOnlyPageTop = margin + 32f
+                val fullSumH = sumHdrH + data.summaryRows.size * sumRowH + sumTotH + sumNoteH
+
+                val lastIdx = pages.lastIndex
+                if (curY + gapH + fullSumH <= maxContentY) {
+                    pages[lastIdx] = pages[lastIdx].copy(
+                        summarySlice = data.summaryRows,
+                        showSummaryHeader = true,
+                        showSummaryTotals = data.summaryTotalsRow.isNotEmpty(),
+                        showSummaryNote = data.summaryNote.isNotBlank()
+                    )
+                } else {
+                    var remRows = data.summaryRows
+                    while (remRows.isNotEmpty()) {
+                        val availOnNew = (maxContentY - sumOnlyPageTop - sumHdrH).coerceAtLeast(sumRowH)
+                        val maxRowsFit = (availOnNew / sumRowH).toInt().coerceAtLeast(1)
+                        val fitsTotalsHere = remRows.size <= maxRowsFit &&
+                            (sumOnlyPageTop + sumHdrH + remRows.size * sumRowH + sumTotH + sumNoteH <= maxContentY)
+                        val takeCount = if (fitsTotalsHere) remRows.size else maxRowsFit
+                        val slice = remRows.take(takeCount)
+                        remRows = remRows.drop(takeCount)
+                        val isFinal = remRows.isEmpty()
+                        pages.add(
+                            PdfPageSlot(
+                                mainRows = mutableListOf(),
+                                summarySlice = slice,
+                                showSummaryHeader = true,
+                                showSummaryTotals = isFinal && fitsTotalsHere && data.summaryTotalsRow.isNotEmpty(),
+                                showSummaryNote = isFinal && fitsTotalsHere && data.summaryNote.isNotBlank()
+                            )
+                        )
+                        if (isFinal && !fitsTotalsHere && (data.summaryTotalsRow.isNotEmpty() || data.summaryNote.isNotBlank())) {
+                            pages.add(
+                                PdfPageSlot(
+                                    mainRows = mutableListOf(),
+                                    summarySlice = emptyList(),
+                                    showSummaryHeader = false,
+                                    showSummaryTotals = data.summaryTotalsRow.isNotEmpty(),
+                                    showSummaryNote = data.summaryNote.isNotBlank()
+                                )
+                            )
+                        }
+                    }
+                }
+            }
 
             val totalPages = pages.size
             val generatedAt = SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.US).format(Date())
@@ -624,7 +860,9 @@ object NativeExportUtils {
                 return topY + tableHeaderH
             }
 
-            pages.forEachIndexed { pIdx, pRows ->
+            pages.forEachIndexed { pIdx, slot ->
+                val pRows = slot.mainRows
+                val hasSummaryOnPage = slot.summarySlice.isNotEmpty() || slot.showSummaryTotals || slot.showSummaryNote
                 val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, pIdx + 1).create()
                 val page = pdf.startPage(pageInfo)
                 val canvas = page.canvas
@@ -683,32 +921,48 @@ object NativeExportUtils {
                     y += 32f
                 }
 
-                // Table Header Bar (repeated on every page!)
-                y = drawTableHeaders(canvas, y)
-
-                if (pRows.isEmpty()) {
-                    canvas.drawText("No records found for the selected date range / filters.", margin + 8f, y + 20f, cellPaint)
-                    y += 32f
-                } else {
-                    pRows.forEachIndexed { rIdx, wr ->
-                        if (wr.isTotal) {
-                            canvas.drawRect(margin, y, margin + contentW, y + wr.height, totalBgPaint)
-                            canvas.drawLine(margin, y, margin + contentW, y, strongLinePaint)
-                        } else if (rIdx % 2 == 1) {
-                            canvas.drawRect(margin, y, margin + contentW, y + wr.height, zebraPaint)
-                        }
-                        val paintToUse = if (wr.isTotal) totalTextPaint else cellPaint
-                        wr.cells.forEachIndexed { cIdx, cLines ->
-                            val isNum = cIdx in data.numericCols || (wr.isTotal && parseCleanNumberOrNull(cLines.firstOrNull() ?: "") != null)
-                            cLines.forEachIndexed { lIdx, txt ->
-                                val ly = y + rowPadV + (lIdx + 1) * lineH - 2.2f
-                                val lx = if (isNum) colXs[cIdx] + colWidths[cIdx] - 4f - paintToUse.measureText(txt) else colXs[cIdx] + 4f
-                                canvas.drawText(txt, lx.coerceAtLeast(colXs[cIdx] + 2f), ly, paintToUse)
+                if (pRows.isNotEmpty() || !hasSummaryOnPage) {
+                    // Table Header Bar (repeated on every main table page)
+                    y = drawTableHeaders(canvas, y)
+                    if (pRows.isEmpty()) {
+                        canvas.drawText("No records found for the selected date range / filters.", margin + 8f, y + 20f, cellPaint)
+                        y += 32f
+                    } else {
+                        pRows.forEachIndexed { rIdx, wr ->
+                            if (wr.isTotal) {
+                                canvas.drawRect(margin, y, margin + contentW, y + wr.height, totalBgPaint)
+                                canvas.drawLine(margin, y, margin + contentW, y, strongLinePaint)
+                            } else if (rIdx % 2 == 1) {
+                                canvas.drawRect(margin, y, margin + contentW, y + wr.height, zebraPaint)
                             }
+                            val paintToUse = if (wr.isTotal) totalTextPaint else cellPaint
+                            wr.cells.forEachIndexed { cIdx, cLines ->
+                                val isNum = cIdx in data.numericCols || (wr.isTotal && parseCleanNumberOrNull(cLines.firstOrNull() ?: "") != null)
+                                cLines.forEachIndexed { lIdx, txt ->
+                                    val ly = y + rowPadV + (lIdx + 1) * lineH - 2.2f
+                                    val lx = if (isNum) colXs[cIdx] + colWidths[cIdx] - 4f - paintToUse.measureText(txt) else colXs[cIdx] + 4f
+                                    canvas.drawText(txt, lx.coerceAtLeast(colXs[cIdx] + 2f), ly, paintToUse)
+                                }
+                            }
+                            y += wr.height
+                            canvas.drawLine(margin, y, margin + contentW, y, if (wr.isTotal) strongLinePaint else borderPaint)
                         }
-                        y += wr.height
-                        canvas.drawLine(margin, y, margin + contentW, y, if (wr.isTotal) strongLinePaint else borderPaint)
                     }
+                }
+
+                if (hasSummaryOnPage) {
+                    val sumStartY = if (pRows.isNotEmpty()) y + 14f else y
+                    y = drawPdfSummaryTable(
+                        canvas = canvas,
+                        startY = sumStartY,
+                        margin = margin,
+                        contentW = contentW,
+                        data = data,
+                        rowsSlice = slot.summarySlice,
+                        showTitleAndHeader = slot.showSummaryHeader,
+                        showTotals = slot.showSummaryTotals,
+                        showNote = slot.showSummaryNote
+                    )
                 }
 
                 // Draw footnote on last page
@@ -4548,26 +4802,42 @@ object NativeExportUtils {
             ))
         }
         val balLabel = if (party.bal >= 0) "Receivable" else "Payable"
+        val isRecv = party.bal >= 0.0
         val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        val pendingBills = AccountingEngine.computePendingBills(party.id, party.bal >= 0.0, txns, todayStr)
-        val ageingNote = if (pendingBills.isNotEmpty()) {
-            var b0 = 0.0; var b30 = 0.0; var b60 = 0.0; var b90 = 0.0
-            pendingBills.forEach { pb ->
-                when {
-                    pb.ageDays <= 30L -> b0 += pb.remainingDue
-                    pb.ageDays <= 60L -> b30 += pb.remainingDue
-                    pb.ageDays <= 90L -> b60 += pb.remainingDue
-                    else -> b90 += pb.remainingDue
-                }
+        val pendingBills = if (kotlin.math.abs(party.bal) > 0.005) {
+            AccountingEngine.computePendingBills(party.id, isRecv, txns, todayStr)
+        } else emptyList()
+        var b0 = 0.0; var b30 = 0.0; var b60 = 0.0; var b90 = 0.0
+        var totOrig = 0.0; var totPaid = 0.0; var totRem = 0.0; var maxAge = 0L
+        val pendingRows = pendingBills.map { pb ->
+            totOrig += pb.originalDue
+            totPaid += pb.allocatedPaid
+            totRem += pb.remainingDue
+            if (pb.ageDays > maxAge) maxAge = pb.ageDays
+            when {
+                pb.ageDays <= 30L -> b0 += pb.remainingDue
+                pb.ageDays <= 60L -> b30 += pb.remainingDue
+                pb.ageDays <= 90L -> b60 += pb.remainingDue
+                else -> b90 += pb.remainingDue
             }
-            " | Pending Bills (${pendingBills.size}) Ageing — 0-30d: Rs.${"%.2f".format(Locale.US, b0)}, 31-60d: Rs.${"%.2f".format(Locale.US, b30)}, 61-90d: Rs.${"%.2f".format(Locale.US, b60)}, 90+d: Rs.${"%.2f".format(Locale.US, b90)}"
+            listOf(
+                pb.txn.no.ifBlank { "Bill" },
+                pb.txn.date,
+                "${pb.ageDays}d",
+                "%.2f".format(Locale.US, pb.originalDue),
+                "%.2f".format(Locale.US, pb.allocatedPaid),
+                "%.2f".format(Locale.US, pb.remainingDue)
+            )
+        }
+        val ageingSummaryNote = if (pendingBills.isNotEmpty()) {
+            "Ageing Buckets — 0-30d: Rs. ${"%.2f".format(Locale.US, b0)}  |  31-60d: Rs. ${"%.2f".format(Locale.US, b30)}  |  61-90d: Rs. ${"%.2f".format(Locale.US, b60)}  |  90+d Overdue: Rs. ${"%.2f".format(Locale.US, b90)}"
         } else ""
         val data = ReportDataset(
             reportId = "party_statement",
             title = "Party Statement — ${party.name}",
             category = "Party reports",
             dateRangeLabel = "All Transactions",
-            filterSummary = "Ph: ${party.phone.ifBlank { "-" }} | GSTIN: ${party.gstin.ifBlank { "-" }}$ageingNote",
+            filterSummary = "Ph: ${party.phone.ifBlank { "-" }} | GSTIN: ${party.gstin.ifBlank { "-" }}",
             kpis = listOf(
                 ReportKpi("Total Debit", "Rs. %.2f".format(totalDr), "#1565C0"),
                 ReportKpi("Total Credit", "Rs. %.2f".format(totalCr), "#15803D"),
@@ -4577,7 +4847,13 @@ object NativeExportUtils {
             rows = rows,
             totalsRow = listOf("Closing", "${sorted.size} entries", "", "%.2f".format(totalDr), "%.2f".format(totalCr), "%.2f".format(runBal)),
             colWeights = listOf(1.1f, 2.2f, 0.9f, 1.0f, 1.0f, 1.1f),
-            numericCols = setOf(3, 4, 5)
+            numericCols = setOf(3, 4, 5),
+            summaryTitle = if (pendingBills.isNotEmpty()) "Pending Bills & Ageing Summary (${if (isRecv) "Receivable" else "Payable"} • As on $todayStr)" else "",
+            summaryHeaders = if (pendingBills.isNotEmpty()) listOf("Bill No", "Date", "Age", "Orig. Due", "Paid / Adj", "Pending Due") else emptyList(),
+            summaryRows = pendingRows,
+            summaryTotalsRow = if (pendingBills.isNotEmpty()) listOf("TOTAL", "${pendingBills.size} bills", "${maxAge}d max", "%.2f".format(Locale.US, totOrig), "%.2f".format(Locale.US, totPaid), "%.2f".format(Locale.US, totRem)) else emptyList(),
+            summaryNumericCols = if (pendingBills.isNotEmpty()) setOf(3, 4, 5) else emptySet(),
+            summaryNote = ageingSummaryNote
         )
         generateMultiPageReportPdf(context, firm, data, orientation = "Portrait")
     }
