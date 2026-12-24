@@ -447,6 +447,25 @@ object AccountingEngine {
     /**
      * Remaps all internal entity-ID tags embedded in TxnEntity.note during backup restore / FY archive clone.
      */
+    fun remapBillAllocTag(rawNote: String, txnIdMap: Map<Long, Long>): String {
+        if (!rawNote.contains("[BILL_ALLOC:") || txnIdMap.isEmpty()) return rawNote
+        val allocs = parseBillAllocTag(rawNote)
+        val cleaned = rawNote
+            .replace(Regex("\\[BILL_ALLOC:[^\\]]*]"), "")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
+        if (allocs.isEmpty()) return cleaned
+        val mapped = linkedMapOf<Long, Double>()
+        allocs.forEach { a ->
+            val newId = txnIdMap[a.txnId] ?: return@forEach
+            if (newId > 0L && a.amount > 0.005) {
+                mapped[newId] = round2((mapped[newId] ?: 0.0) + a.amount)
+            }
+        }
+        val tag = encodeBillAllocTag(mapped)
+        return if (tag.isBlank()) cleaned else listOf(cleaned, tag).filter { it.isNotBlank() }.joinToString(" ")
+    }
+
     fun remapTxnNoteTags(
         rawNote: String,
         partyIdMap: Map<Long, Long>,
@@ -454,7 +473,8 @@ object AccountingEngine {
         chequeIdMap: Map<Long, Long>,
         loanIdMap: Map<Long, Long>,
         assetIdMap: Map<Long, Long>,
-        prodIdMap: Map<Long, Long>
+        prodIdMap: Map<Long, Long>,
+        txnIdMap: Map<Long, Long> = emptyMap()
     ): String {
         if (!rawNote.contains("[")) return rawNote
         var n = rawNote
@@ -482,6 +502,9 @@ object AccountingEngine {
         parseGodownXferLink(n)?.let { gx ->
             val ni = itemIdMap[gx.itemId] ?: gx.itemId
             n = encodeTag(n, "GDN_XFER", "$ni:${b64Enc(gx.fromGodown)}:${b64Enc(gx.toGodown)}:${gx.qty}")
+        }
+        if (txnIdMap.isNotEmpty()) {
+            n = remapBillAllocTag(n, txnIdMap)
         }
         return n
     }
