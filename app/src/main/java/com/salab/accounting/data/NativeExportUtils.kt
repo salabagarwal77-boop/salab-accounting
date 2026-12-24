@@ -23,6 +23,10 @@ import com.salab.accounting.ui.ItemExtraMeta
 import com.salab.accounting.ui.PartyExtraMeta
 import com.salab.accounting.ui.PartySettings
 import com.salab.accounting.ui.BillLine
+import com.salab.accounting.ui.BomExtraCost
+import com.salab.accounting.ui.BomMaterial
+import com.salab.accounting.ui.parseBomExtras
+import com.salab.accounting.ui.parseBomMaterials
 import com.salab.accounting.ui.parseTransportDetails
 import com.salab.accounting.ui.parseTxnMeta
 import com.salab.accounting.ui.parseVariants
@@ -478,6 +482,22 @@ object NativeExportUtils {
         if (data.totalsRow.isNotEmpty()) {
             sb.appendLine(data.totalsRow.joinToString(",") { esc(it) })
         }
+        if (data.summaryHeaders.isNotEmpty() && data.summaryRows.isNotEmpty()) {
+            sb.appendLine()
+            if (data.summaryTitle.isNotBlank()) {
+                sb.appendLine(esc(data.summaryTitle))
+            }
+            sb.appendLine(data.summaryHeaders.joinToString(",") { esc(it) })
+            data.summaryRows.forEach { sr ->
+                sb.appendLine(sr.joinToString(",") { esc(it) })
+            }
+            if (data.summaryTotalsRow.isNotEmpty()) {
+                sb.appendLine(data.summaryTotalsRow.joinToString(",") { esc(it) })
+            }
+            if (data.summaryNote.isNotBlank()) {
+                sb.appendLine(esc(data.summaryNote))
+            }
+        }
         if (data.footnote.isNotBlank()) {
             sb.appendLine()
             sb.appendLine(esc("Note: ${data.footnote}"))
@@ -516,6 +536,19 @@ object NativeExportUtils {
             "totals" to data.totalsRow,
             "footnote" to data.footnote
         )
+        if (data.summaryHeaders.isNotEmpty() && data.summaryRows.isNotEmpty()) {
+            payload["summary"] = linkedMapOf<String, Any>(
+                "title" to data.summaryTitle,
+                "headers" to data.summaryHeaders,
+                "rows" to data.summaryRows.map { sr ->
+                    linkedMapOf<String, String>().apply {
+                        data.summaryHeaders.forEachIndexed { idx, h -> put(h, sr.getOrElse(idx) { "" }) }
+                    }
+                },
+                "totals" to data.summaryTotalsRow,
+                "note" to data.summaryNote
+            )
+        }
         val json = GsonBuilder().setPrettyPrinting().create().toJson(payload)
         val fileName = "${sanitizeFileSlug(data.title, data.dateRangeLabel)}.json"
         saveBytesToDownloadsOrShare(
@@ -1503,16 +1536,26 @@ object NativeExportUtils {
         shareFile(context, file, "application/json", "Save / Share JSON Backup")
     }
 
-    fun exportCsvReport(context: Context, fileName: String, header: List<String>, rows: List<List<String>>) {
+    fun exportCsvReport(
+        context: Context,
+        fileName: String,
+        header: List<String>,
+        rows: List<List<String>>,
+        saveToDownloads: Boolean = false
+    ) {
         val sb = StringBuilder("\uFEFF")
         sb.appendLine(header.joinToString(",") { "\"${it.replace("\"", "\"\"")}\"" })
         rows.forEach { r ->
             sb.appendLine(r.joinToString(",") { "\"${it.replace("\"", "\"\"")}\"" })
         }
-        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val file = File(context.cacheDir, safeName)
-        file.writeText(sb.toString(), Charsets.UTF_8)
-        shareFile(context, file, "text/csv", "Save / Share CSV")
+        saveBytesToDownloadsOrShare(
+            context = context,
+            fileName = fileName,
+            mimeType = "text/csv",
+            bytes = sb.toString().toByteArray(Charsets.UTF_8),
+            saveToDownloads = saveToDownloads,
+            shareTitle = "Save / Share CSV"
+        )
     }
 
     // ---------- INDIAN NUMBER / DATE / STATE FORMATTING HELPERS ----------
@@ -5098,7 +5141,6 @@ object NativeExportUtils {
             val tW = tRight - tLeft
             val cNo = tLeft
             val cDate = tLeft + tW * 0.28f
-            val cBillTot = tLeft + tW * 0.56f
             val cSettled = tLeft + tW * 0.78f
 
             if (allocs.isNotEmpty()) {
@@ -5222,6 +5264,451 @@ object NativeExportUtils {
             )
         } catch (e: Exception) {
             showToastSafe(context, "Receipt PDF error: ${e.message}", Toast.LENGTH_LONG)
+        }
+    }
+
+    private fun fmtProdQty(v: Double): String =
+        if (v % 1.0 == 0.0) "%.0f".format(Locale.US, v)
+        else "%.3f".format(Locale.US, v).trimEnd('0').trimEnd('.')
+
+    private fun resolveProductionSlipData(
+        prod: ProductionEntity,
+        bom: BomEntity?
+    ): Pair<List<BomMaterial>, List<BomExtraCost>> {
+        val scale = if (bom != null && bom.outQty > 0.0) prod.qtyProduced / bom.outQty else 1.0
+        val mats = AccountingEngine.parseProdMatsSnapshot(prod).ifEmpty {
+            if (bom != null && bom.outQty > 0.0) {
+                parseBomMaterials(bom.materialsJson).map { m -> m.copy(qty = m.qty * scale) }
+            } else emptyList()
+        }
+        val parsedExtras = AccountingEngine.parseProdExtrasSnapshot(prod).ifEmpty {
+            if (bom != null && bom.outQty > 0.0) {
+                parseBomExtras(bom.extraListJson).map { e -> e.copy(amount = e.amount * scale) }
+            } else emptyList()
+        }
+        val taggedOh = AccountingEngine.parseProdOverhead(prod)
+        val extras = if (parsedExtras.isNotEmpty()) parsedExtras
+        else if (taggedOh > 0.005) listOf(BomExtraCost("Overhead / Mfg Charges", taggedOh))
+        else emptyList()
+        return mats to extras
+    }
+
+    fun shareProductionSlipText(
+        context: Context,
+        firm: FirmEntity?,
+        prod: ProductionEntity,
+        fgItem: ItemEntity? = null,
+        bom: BomEntity? = null
+    ) {
+        val gs = AppPrefs.getGeneralSettings(context)
+        val ps = AppPrefs.getInvoicePrintSettings(context)
+        val cur = gs.businessCurrency.ifBlank { "₹" }
+        val dec = if (ps.amountWithDecimal) gs.decimalPlaces.coerceIn(0, 4) else 0
+        val grp = ps.amountGrouping
+        val unitLbl = fgItem?.unit?.ifBlank { "Unit" } ?: "Unit"
+        val variant = AccountingEngine.parseProdVariant(prod)
+        val payMode = AccountingEngine.parseProdPayMode(prod)
+        val bankName = AccountingEngine.parseProdBankName(prod)
+        val cleanNote = AccountingEngine.stripInternalTags(prod.note).trim()
+        val (mats, extras) = resolveProductionSlipData(prod, bom)
+        val rmTotal = AccountingEngine.round2(mats.sumOf { it.qty * it.rate })
+        val exTotal = AccountingEngine.round2(extras.sumOf { it.amount })
+
+        val sb = StringBuilder()
+        if (firm != null) sb.appendLine("*${firm.name.uppercase(Locale.US)}*")
+        sb.appendLine("*PRODUCTION SLIP #${prod.id.toString().takeLast(6)}*")
+        sb.appendLine("Date: ${formatDateDashDdMmYyyy(prod.date)}")
+        sb.appendLine("Product: ${prod.fgName}${if (variant.isNotBlank()) " ($variant)" else ""}")
+        sb.appendLine("Qty Produced: ${fmtProdQty(prod.qtyProduced)} $unitLbl")
+        sb.appendLine("Overhead Mode: $payMode${if (bankName.isNotBlank()) " ($bankName)" else ""}")
+        if (mats.isNotEmpty()) {
+            sb.appendLine("-------------------")
+            sb.appendLine("Raw Materials:")
+            mats.forEach { m ->
+                val lineAmt = AccountingEngine.round2(m.qty * m.rate)
+                sb.appendLine("- ${m.name}: ${fmtProdQty(m.qty)} ${m.unit} @ $cur ${formatIndianNumber(m.rate, 2, true, grp)} = $cur ${formatIndianNumber(lineAmt, dec, !ps.amountWithDecimal, grp)}")
+            }
+            sb.appendLine("RM Subtotal: $cur ${formatIndianNumber(rmTotal, dec, !ps.amountWithDecimal, grp)}")
+        }
+        if (extras.isNotEmpty()) {
+            sb.appendLine("-------------------")
+            sb.appendLine("Overheads / Add. Costs:")
+            extras.forEach { e ->
+                sb.appendLine("- ${e.name}: $cur ${formatIndianNumber(e.amount, dec, !ps.amountWithDecimal, grp)}")
+            }
+            sb.appendLine("Overhead Subtotal: $cur ${formatIndianNumber(exTotal, dec, !ps.amountWithDecimal, grp)}")
+        }
+        sb.appendLine("-------------------")
+        sb.appendLine("*Total Batch Cost: $cur ${formatIndianNumber(prod.totalCost, dec, !ps.amountWithDecimal, grp)}*")
+        sb.appendLine("*Unit Cost / $unitLbl: $cur ${formatIndianNumber(prod.unitCost, 2, false, grp)}*")
+        if (cleanNote.isNotBlank()) sb.appendLine("Note: $cleanNote")
+
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Production Slip — ${prod.fgName} (${prod.date})")
+            putExtra(Intent.EXTRA_TEXT, sb.toString().trim())
+        }
+        try {
+            context.startActivity(Intent.createChooser(intent, "Share Production Slip"))
+        } catch (e: Exception) {
+            showToastSafe(context, "Share error: ${e.message}", Toast.LENGTH_SHORT)
+        }
+    }
+
+    fun generateProductionSlipPdf(
+        context: Context,
+        firm: FirmEntity?,
+        prod: ProductionEntity,
+        fgItem: ItemEntity? = null,
+        bom: BomEntity? = null,
+        includeSign: Boolean = true,
+        saveToDownloads: Boolean = false
+    ) {
+        var logoBmp: Bitmap? = null
+        var signBmp: Bitmap? = null
+        try {
+            val gs = AppPrefs.getGeneralSettings(context)
+            val ps = AppPrefs.getInvoicePrintSettings(context)
+            val cur = gs.businessCurrency.ifBlank { "₹" }
+            val dec = if (ps.amountWithDecimal) gs.decimalPlaces.coerceIn(0, 4) else 0
+            val grp = ps.amountGrouping
+            val unitLbl = fgItem?.unit?.ifBlank { "Unit" } ?: "Unit"
+            val variant = AccountingEngine.parseProdVariant(prod)
+            val payMode = AccountingEngine.parseProdPayMode(prod)
+            val bankName = AccountingEngine.parseProdBankName(prod)
+            val cleanNote = AccountingEngine.stripInternalTags(prod.note).trim()
+            val (mats, extras) = resolveProductionSlipData(prod, bom)
+            val rmTotal = AccountingEngine.round2(mats.sumOf { it.qty * it.rate })
+            val exTotal = AccountingEngine.round2(extras.sumOf { it.amount })
+            val computedTotal = AccountingEngine.round2(rmTotal + exTotal)
+            val effSign = includeSign && ps.includeBankAndSign && firm != null
+
+            val pageW = 595
+            val pageH = 842
+            val leftX = 32f
+            val rightX = 563f
+            val contentW = rightX - leftX // 531f
+            val footerY = pageH - 26f
+            val maxContentY = pageH - 48f
+
+            val navyColor = Color.parseColor("#0F2942")
+            val tealColor = Color.parseColor("#0F766E")
+            val tealLight = Color.parseColor("#F0FDFA")
+            val boxBg = Color.parseColor("#F8FAFC")
+            val zebraColor = Color.parseColor("#F1F5F9")
+
+            val navyFill = Paint().apply { color = navyColor; isAntiAlias = true }
+            val tealFill = Paint().apply { color = tealColor; isAntiAlias = true }
+            val tealBgFill = Paint().apply { color = tealLight; isAntiAlias = true }
+            val boxBgFill = Paint().apply { color = boxBg; isAntiAlias = true }
+            val zebraFill = Paint().apply { color = zebraColor }
+            val borderStroke = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 0.8f; style = Paint.Style.STROKE }
+            val strongTealLine = Paint().apply { color = tealColor; strokeWidth = 1.2f }
+
+            val firmNameP = Paint().apply { color = Color.WHITE; textSize = 15.0f; isFakeBoldText = true; isAntiAlias = true }
+            val firmSubP = Paint().apply { color = Color.parseColor("#CCFBF1"); textSize = 8.4f; isAntiAlias = true }
+            val badgeP = Paint().apply { color = Color.WHITE; textSize = 11.5f; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+            val lblP = Paint().apply { color = Color.parseColor("#64748B"); textSize = 7.9f; isAntiAlias = true }
+            val valP = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 9.5f; isFakeBoldText = true; isAntiAlias = true }
+            val bodyP = Paint().apply { color = Color.parseColor("#1E293B"); textSize = 8.6f; isAntiAlias = true }
+            val secTitleP = Paint().apply { color = navyColor; textSize = 9.2f; isFakeBoldText = true; isAntiAlias = true }
+            val tblHdrP = Paint().apply { color = Color.WHITE; textSize = 8.1f; isFakeBoldText = true; isAntiAlias = true }
+            val tblHdrR = Paint(tblHdrP).apply { textAlign = Paint.Align.RIGHT }
+            val tblHdrC = Paint(tblHdrP).apply { textAlign = Paint.Align.CENTER }
+            val cellP = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 8.3f; isAntiAlias = true }
+            val cellR = Paint(cellP).apply { textAlign = Paint.Align.RIGHT }
+            val cellC = Paint(cellP).apply { textAlign = Paint.Align.CENTER }
+            val cellBold = Paint(cellP).apply { isFakeBoldText = true }
+            val cellBoldR = Paint(cellR).apply { isFakeBoldText = true }
+            val footP = Paint().apply { color = Color.parseColor("#64748B"); textSize = 7.6f; isAntiAlias = true }
+
+            logoBmp = if (firm != null && ps.printCompanyLogo) FirmMediaStore.loadBitmap(context, firm.id, "logo") else null
+            signBmp = if (effSign && firm != null) FirmMediaStore.loadBitmap(context, firm.id, "sign") else null
+
+            val batchCode = prod.id.toString().takeLast(6)
+            val generatedAt = SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.US).format(Date())
+
+            val tLeft = leftX + 12f
+            val tRight = rightX - 12f
+            val tW = tRight - tLeft
+            val cIdx = tLeft
+            val cName = tLeft + 28f
+            val cUnit = tLeft + tW * 0.50f
+            val cQty = tLeft + tW * 0.62f
+            val cRate = tLeft + tW * 0.78f
+            val cAmt = tRight
+
+            val pdf = PdfDocument()
+            var pageNo = 1
+            var page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNo).create())
+            var canvas = page.canvas
+            var y = 28f
+
+            fun drawFooter(curPageNum: Int) {
+                val footTxt = if (SHOW_INVOICE_APP_BRANDING) "Generated by Salab Accounting (Offline)" else "This is a Computer Generated Production Slip"
+                canvas.drawLine(leftX, footerY - 10f, rightX, footerY - 10f, borderStroke)
+                canvas.drawText(footTxt, leftX, footerY, footP)
+                canvas.drawText("Page $curPageNum  •  $generatedAt", rightX, footerY, Paint(footP).apply { textAlign = Paint.Align.RIGHT })
+            }
+
+            fun drawHeaderBanner(isCont: Boolean) {
+                val hdrH = if (isCont) 40f else 66f
+                canvas.drawRect(leftX, y, rightX, y + hdrH, tealFill)
+                val titleStr = (firm?.name?.takeIf { it.isNotBlank() } ?: "SALAB ACCOUNTING").uppercase(Locale.US)
+                if (isCont) {
+                    canvas.drawText(
+                        wrapTextToWidth("$titleStr — PRODUCTION SLIP (Cont.)", firmNameP, 360f, maxLines = 1).firstOrNull().orEmpty(),
+                        leftX + 14f, y + 25f, firmNameP
+                    )
+                    canvas.drawText("Batch #$batchCode", rightX - 14f, y + 25f, badgeP)
+                } else {
+                    val curLogo = logoBmp
+                    val tx = if (curLogo != null) {
+                        drawBitmapFit(canvas, curLogo, leftX + 10f, y + 11f, 44f, 44f, centerH = true, centerV = true)
+                        leftX + 62f
+                    } else leftX + 14f
+                    canvas.drawText(wrapTextToWidth(titleStr, firmNameP, 290f, maxLines = 1).firstOrNull().orEmpty(), tx, y + 24f, firmNameP)
+                    if (firm != null && ps.printAddress && firm.addr.isNotBlank()) {
+                        canvas.drawText(firm.addr.replace("\n", ", ").trim().take(62), tx, y + 38f, firmSubP)
+                    }
+                    val metaLine = buildList {
+                        if (firm != null && ps.printGstinOnSale && firm.gstin.isNotBlank()) add("GSTIN: ${firm.gstin}")
+                        if (firm != null && ps.printPhone && firm.phone.isNotBlank()) add("Ph: ${firm.phone}")
+                    }.joinToString("  |  ")
+                    if (metaLine.isNotBlank()) canvas.drawText(metaLine.take(66), tx, y + 52f, firmSubP)
+
+                    canvas.drawText("PRODUCTION SLIP", rightX - 14f, y + 28f, badgeP)
+                    canvas.drawText(
+                        "Batch #$batchCode",
+                        rightX - 14f, y + 44f,
+                        Paint(firmSubP).apply { textAlign = Paint.Align.RIGHT; isFakeBoldText = true }
+                    )
+                }
+                y += hdrH
+            }
+
+            fun drawRmTableHeader() {
+                val thH = 20f
+                canvas.drawRect(tLeft, y, tRight, y + thH, navyFill)
+                canvas.drawText("#", cIdx + 12f, y + 13.5f, tblHdrC)
+                canvas.drawText("Raw Material / Input", cName + 4f, y + 13.5f, tblHdrP)
+                canvas.drawText("Unit", (cUnit + cQty) / 2f, y + 13.5f, tblHdrC)
+                canvas.drawText("Qty Used", cRate - 6f, y + 13.5f, tblHdrR)
+                canvas.drawText("Rate ($cur)", cAmt - 82f, y + 13.5f, tblHdrR)
+                canvas.drawText("Amount ($cur)", cAmt - 6f, y + 13.5f, tblHdrR)
+                y += thH
+            }
+
+            fun startContPage(withRmHeader: Boolean) {
+                drawFooter(pageNo)
+                pdf.finishPage(page)
+                pageNo += 1
+                page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNo).create())
+                canvas = page.canvas
+                y = 28f
+                drawHeaderBanner(isCont = true)
+                y += 14f
+                if (withRmHeader) {
+                    canvas.drawText("RAW MATERIALS CONSUMED (Cont.)", tLeft, y, secTitleP)
+                    y += 7f
+                    drawRmTableHeader()
+                }
+            }
+
+            drawHeaderBanner(isCont = false)
+
+            val metaH = 38f
+            canvas.drawRect(leftX, y, rightX, y + metaH, boxBgFill)
+            canvas.drawLine(leftX, y + metaH, rightX, y + metaH, borderStroke)
+            val col3 = contentW / 3f
+            canvas.drawLine(leftX + col3, y, leftX + col3, y + metaH, borderStroke)
+            canvas.drawLine(leftX + col3 * 2f, y, leftX + col3 * 2f, y + metaH, borderStroke)
+
+            canvas.drawText("Production Date", leftX + 12f, y + 14f, lblP)
+            canvas.drawText(formatDateDashDdMmYyyy(prod.date), leftX + 12f, y + 29f, valP)
+
+            canvas.drawText("Overhead Accounting", leftX + col3 + 12f, y + 14f, lblP)
+            canvas.drawText(payMode, leftX + col3 + 12f, y + 29f, valP)
+
+            canvas.drawText("Bank / BOM Ref", leftX + col3 * 2f + 12f, y + 14f, lblP)
+            val refText = when {
+                bankName.isNotBlank() -> bankName.take(24)
+                bom != null -> "BOM #${bom.id.toString().takeLast(5)} (Out ${fmtProdQty(bom.outQty)})"
+                else -> "BOM #${prod.bomId.toString().takeLast(5)}"
+            }
+            canvas.drawText(refText, leftX + col3 * 2f + 12f, y + 29f, valP)
+            y += metaH + 14f
+
+            val fgBoxH = 62f
+            canvas.drawRoundRect(RectF(tLeft, y, tRight, y + fgBoxH), 6f, 6f, tealBgFill)
+            canvas.drawRoundRect(RectF(tLeft, y, tRight, y + fgBoxH), 6f, 6f, strongTealLine)
+            canvas.drawText("FINISHED GOOD PRODUCED", tLeft + 12f, y + 16f, Paint(lblP).apply { color = tealColor; isFakeBoldText = true })
+            val fgHeading = "${prod.fgName.uppercase(Locale.US)}${if (variant.isNotBlank()) " — $variant" else ""}"
+            canvas.drawText(
+                wrapTextToWidth(fgHeading, valP, tW - 180f, maxLines = 1).firstOrNull().orEmpty(),
+                tLeft + 12f, y + 34f, Paint(valP).apply { textSize = 12.2f }
+            )
+            val subFg = buildList {
+                add("Qty Produced: ${fmtProdQty(prod.qtyProduced)} $unitLbl")
+                if (fgItem != null && fgItem.hsn.isNotBlank()) add("HSN: ${fgItem.hsn}")
+                if (variant.isNotBlank()) add("Variant: $variant")
+            }.joinToString("   |   ")
+            canvas.drawText(subFg, tLeft + 12f, y + 49f, bodyP)
+
+            canvas.drawText("UNIT COST / $unitLbl", tRight - 12f, y + 16f, Paint(lblP).apply { textAlign = Paint.Align.RIGHT; color = tealColor; isFakeBoldText = true })
+            canvas.drawText(
+                "$cur ${formatIndianNumber(prod.unitCost, 2, false, grp)}",
+                tRight - 12f, y + 35f,
+                Paint(valP).apply { textSize = 14.5f; textAlign = Paint.Align.RIGHT; color = tealColor }
+            )
+            canvas.drawText(
+                "Batch Total: $cur ${formatIndianNumber(prod.totalCost, dec, !ps.amountWithDecimal, grp)}",
+                tRight - 12f, y + 50f,
+                Paint(bodyP).apply { textAlign = Paint.Align.RIGHT; isFakeBoldText = true }
+            )
+            y += fgBoxH + 16f
+
+            canvas.drawText("RAW MATERIALS CONSUMED (${mats.size})", tLeft, y, secTitleP)
+            y += 7f
+            if (mats.isEmpty()) {
+                canvas.drawRoundRect(RectF(tLeft, y, tRight, y + 26f), 5f, 5f, boxBgFill)
+                canvas.drawRoundRect(RectF(tLeft, y, tRight, y + 26f), 5f, 5f, borderStroke)
+                canvas.drawText("No raw material snapshot recorded for this batch.", tLeft + 10f, y + 16.5f, bodyP)
+                y += 38f
+            } else {
+                drawRmTableHeader()
+                val rowH = 19f
+                mats.forEachIndexed { idx, m ->
+                    if (y + rowH > maxContentY - 12f) startContPage(withRmHeader = true)
+                    if (idx % 2 == 1) canvas.drawRect(tLeft, y, tRight, y + rowH, zebraFill)
+                    val lineAmt = AccountingEngine.round2(m.qty * m.rate)
+                    canvas.drawText("${idx + 1}", cIdx + 12f, y + 12.6f, cellC)
+                    val nmFit = wrapTextToWidth(m.name, cellP, (cUnit - cName) - 10f, maxLines = 1).firstOrNull().orEmpty()
+                    canvas.drawText(nmFit, cName + 4f, y + 12.6f, cellP)
+                    canvas.drawText(m.unit.take(7), (cUnit + cQty) / 2f, y + 12.6f, cellC)
+                    canvas.drawText(fmtProdQty(m.qty), cRate - 6f, y + 12.6f, cellR)
+                    canvas.drawText(formatIndianNumber(m.rate, 2, true, grp), cAmt - 82f, y + 12.6f, cellR)
+                    canvas.drawText(formatIndianNumber(lineAmt, dec, !ps.amountWithDecimal, grp), cAmt - 6f, y + 12.6f, cellBoldR)
+                    y += rowH
+                    canvas.drawLine(tLeft, y, tRight, y, borderStroke)
+                }
+                val totH = 20f
+                if (y + totH > maxContentY) startContPage(withRmHeader = true)
+                canvas.drawRect(tLeft, y, tRight, y + totH, tealBgFill)
+                canvas.drawLine(tLeft, y, tRight, y, strongTealLine)
+                canvas.drawText("TOTAL RAW MATERIAL COST", cName + 4f, y + 13.5f, cellBold)
+                canvas.drawText("$cur ${formatIndianNumber(rmTotal, dec, !ps.amountWithDecimal, grp)}", cAmt - 6f, y + 13.5f, cellBoldR)
+                y += totH
+                canvas.drawLine(tLeft, y, tRight, y, strongTealLine)
+                y += 14f
+            }
+
+            if (extras.isNotEmpty()) {
+                val estExH = 28f + extras.size * 18f + 20f
+                if (y + estExH > maxContentY) startContPage(withRmHeader = false)
+                canvas.drawText("ADDITIONAL COSTS / OVERHEADS (${extras.size})", tLeft, y, secTitleP)
+                y += 7f
+                canvas.drawRect(tLeft, y, tRight, y + 19f, navyFill)
+                canvas.drawText("#", cIdx + 12f, y + 13f, tblHdrC)
+                canvas.drawText("Cost Head / Description", cName + 4f, y + 13f, tblHdrP)
+                canvas.drawText("Amount ($cur)", cAmt - 6f, y + 13f, tblHdrR)
+                y += 19f
+
+                extras.forEachIndexed { idx, ex ->
+                    if (y + 18f > maxContentY) startContPage(withRmHeader = false)
+                    if (idx % 2 == 1) canvas.drawRect(tLeft, y, tRight, y + 18f, zebraFill)
+                    canvas.drawText("${idx + 1}", cIdx + 12f, y + 12.2f, cellC)
+                    val exNameFit = wrapTextToWidth(ex.name, cellP, tW - 140f, maxLines = 1).firstOrNull().orEmpty()
+                    canvas.drawText(exNameFit, cName + 4f, y + 12.2f, cellP)
+                    canvas.drawText(formatIndianNumber(ex.amount, dec, !ps.amountWithDecimal, grp), cAmt - 6f, y + 12.2f, cellBoldR)
+                    y += 18f
+                    canvas.drawLine(tLeft, y, tRight, y, borderStroke)
+                }
+                canvas.drawRect(tLeft, y, tRight, y + 20f, tealBgFill)
+                canvas.drawLine(tLeft, y, tRight, y, strongTealLine)
+                canvas.drawText("TOTAL OVERHEAD / EXTRA COST", cName + 4f, y + 13.5f, cellBold)
+                canvas.drawText("$cur ${formatIndianNumber(exTotal, dec, !ps.amountWithDecimal, grp)}", cAmt - 6f, y + 13.5f, cellBoldR)
+                y += 20f
+                canvas.drawLine(tLeft, y, tRight, y, strongTealLine)
+                y += 14f
+            }
+
+            val hasMismatch = kotlin.math.abs(prod.totalCost - computedTotal) > 0.05 && (mats.isNotEmpty() || extras.isNotEmpty())
+            val noteLines = if (cleanNote.isNotBlank()) wrapTextToWidth("Batch Remarks: $cleanNote", bodyP, tW - 12f, maxLines = 3) else emptyList()
+            val summaryBlockH = (if (hasMismatch) 92f else 76f) + (if (noteLines.isNotEmpty()) noteLines.size * 11.5f + 12f else 0f) + 86f
+            if (y + summaryBlockH > maxContentY) startContPage(withRmHeader = false)
+
+            val sumLeft = tRight - 250f
+            val sumRows = mutableListOf(
+                "Raw Materials Cost" to "$cur ${formatIndianNumber(rmTotal, dec, !ps.amountWithDecimal, grp)}",
+                "Overheads / Extras" to "$cur ${formatIndianNumber(exTotal, dec, !ps.amountWithDecimal, grp)}"
+            )
+            if (hasMismatch) {
+                sumRows.add("Computed Subtotal" to "$cur ${formatIndianNumber(computedTotal, dec, !ps.amountWithDecimal, grp)}")
+            }
+            val sumBoxTop = y
+            var sy = y + 14f
+            val boxH = sumRows.size * 15f + 36f
+            canvas.drawRoundRect(RectF(sumLeft, sumBoxTop, tRight, sumBoxTop + boxH), 5f, 5f, boxBgFill)
+            canvas.drawRoundRect(RectF(sumLeft, sumBoxTop, tRight, sumBoxTop + boxH), 5f, 5f, borderStroke)
+            sumRows.forEach { (k, v) ->
+                canvas.drawText(k, sumLeft + 10f, sy, bodyP)
+                canvas.drawText(v, tRight - 10f, sy, cellR)
+                sy += 15f
+            }
+            canvas.drawLine(sumLeft, sy - 6f, tRight, sy - 6f, strongTealLine)
+            canvas.drawText("TOTAL BATCH COST", sumLeft + 10f, sy + 7f, cellBold)
+            canvas.drawText("$cur ${formatIndianNumber(prod.totalCost, dec, !ps.amountWithDecimal, grp)}", tRight - 10f, sy + 7f, cellBoldR)
+            canvas.drawText("Unit Cost / $unitLbl", sumLeft + 10f, sy + 21f, lblP)
+            canvas.drawText("$cur ${formatIndianNumber(prod.unitCost, 2, false, grp)}", tRight - 10f, sy + 21f, Paint(cellBoldR).apply { color = tealColor })
+
+            if (noteLines.isNotEmpty()) {
+                var ny = sumBoxTop + 14f
+                noteLines.forEach { ln ->
+                    val fitL = wrapTextToWidth(ln, bodyP, (sumLeft - tLeft) - 14f, maxLines = 1).firstOrNull().orEmpty()
+                    canvas.drawText(fitL, tLeft + 4f, ny, bodyP)
+                    ny += 11.5f
+                }
+            }
+            y = sumBoxTop + boxH + 22f
+
+            val sigTop = max(y, footerY - 92f)
+            canvas.drawLine(tLeft, sigTop + 50f, tLeft + 150f, sigTop + 50f, borderStroke)
+            canvas.drawText("Prepared By / Production Incharge", tLeft, sigTop + 62f, footP)
+
+            val rCenter = tRight - 82f
+            val forLabel = "For ${(firm?.name?.takeIf { it.isNotBlank() } ?: "Authorized Sign").uppercase(Locale.US)}"
+            canvas.drawText(wrapTextToWidth(forLabel, cellBold, 165f, maxLines = 1).firstOrNull().orEmpty(), rCenter, sigTop + 8f, Paint(cellBold).apply { textAlign = Paint.Align.CENTER })
+            val curSign = signBmp
+            if (effSign && curSign != null) {
+                drawBitmapFit(canvas, curSign, rCenter - 50f, sigTop + 12f, 100f, 34f, centerH = true, centerV = true)
+            }
+            canvas.drawLine(tRight - 165f, sigTop + 50f, tRight, sigTop + 50f, borderStroke)
+            if (ps.printSignatureText) {
+                canvas.drawText(ps.customSignatureText.ifBlank { "Authorized Signatory" }, rCenter, sigTop + 62f, Paint(footP).apply { textAlign = Paint.Align.CENTER })
+            }
+
+            drawFooter(pageNo)
+            pdf.finishPage(page)
+
+            val baos = ByteArrayOutputStream()
+            pdf.writeTo(baos)
+            pdf.close()
+
+            val fileName = "${sanitizeFileSlug("ProdSlip_${prod.fgName}_$batchCode", prod.date)}.pdf"
+            saveBytesToDownloadsOrShare(
+                context = context,
+                fileName = fileName,
+                mimeType = "application/pdf",
+                bytes = baos.toByteArray(),
+                saveToDownloads = saveToDownloads,
+                shareTitle = "Save / Share Production Slip PDF"
+            )
+        } catch (e: Exception) {
+            showToastSafe(context, "Production Slip PDF error: ${e.message}", Toast.LENGTH_LONG)
+        } finally {
+            logoBmp?.recycle()
+            signBmp?.recycle()
         }
     }
 }
