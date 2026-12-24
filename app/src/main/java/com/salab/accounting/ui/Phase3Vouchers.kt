@@ -383,7 +383,7 @@ internal fun PartySearchPickerDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            if (parties.isEmpty()) "Abhi koi party add nahi hai." else "No party matched "$query"",
+                            if (parties.isEmpty()) "Abhi koi party add nahi hai." else "No party matched \"$query\"",
                             fontSize = 12.5.sp,
                             color = TextMuted
                         )
