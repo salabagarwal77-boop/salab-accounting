@@ -347,7 +347,21 @@ fun PaymentEntryDialog(
     val context = LocalContext.current
     val txnSettings = remember { AppPrefs.getTransactionSettings(context) }
     val isNonPartyType = type == "Expense" || type == "Other Income"
-    val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+    val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+    val pendingBillsForParty = remember(selectedParty?.id, type, txns, today) {
+        val p = selectedParty
+        if (p != null && (type == "Payment-In" || type == "Payment-Out")) {
+            AccountingEngine.computePendingBills(p.id, type == "Payment-In", txns, today)
+        } else emptyList()
+    }
+    val billsListScroll = rememberScrollState()
+
+    fun togglePendingBill(pb: AccountingEngine.PendingBillRow, select: Boolean) {
+        if (select) selectedBillAllocs[pb.txn.id] = pb.remainingDue
+        else selectedBillAllocs.remove(pb.txn.id)
+        val sumSel = AccountingEngine.round2(selectedBillAllocs.values.sum())
+        amountText = if (sumSel > 0.0) fmtCleanNum(sumSel) else ""
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -422,13 +436,8 @@ fun PaymentEntryDialog(
                         }
                     }
                 }
-                val pendingBillsForParty = remember(selectedParty?.id, type, txns) {
-                    val p = selectedParty
-                    if (p != null && (type == "Payment-In" || type == "Payment-Out")) {
-                        AccountingEngine.computePendingBills(p.id, type == "Payment-In", txns, today)
-                    } else emptyList()
-                }
                 if (pendingBillsForParty.isNotEmpty()) {
+                    val allSelected = pendingBillsForParty.all { selectedBillAllocs.containsKey(it.txn.id) }
                     Surface(
                         color = BgLight,
                         shape = RoundedCornerShape(10.dp),
@@ -441,56 +450,95 @@ fun PaymentEntryDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Settle Pending Bills (${pendingBillsForParty.size})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
-                                if (selectedBillAllocs.isNotEmpty()) {
-                                    Text(
-                                        "Selected: ₹%.2f".format(Locale.US, selectedBillAllocs.values.sum()),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = SuccessGreen
-                                    )
-                                }
-                            }
-                            pendingBillsForParty.take(6).forEach { pb ->
-                                val isChecked = selectedBillAllocs.containsKey(pb.txn.id)
-                                Row(
+                                Text(
+                                    "Settle Pending Bills (${pendingBillsForParty.size})",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BrandBlue,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    if (allSelected) "Clear" else "Select All",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (allSelected) SaleRed else BrandBlue,
                                     modifier = Modifier
-                                        .fillMaxWidth()
                                         .clickable {
-                                            if (isChecked) {
-                                                selectedBillAllocs.remove(pb.txn.id)
+                                            if (allSelected) {
+                                                selectedBillAllocs.clear()
+                                                amountText = ""
                                             } else {
-                                                selectedBillAllocs[pb.txn.id] = pb.remainingDue
+                                                selectedBillAllocs.clear()
+                                                pendingBillsForParty.forEach { pb ->
+                                                    selectedBillAllocs[pb.txn.id] = pb.remainingDue
+                                                }
+                                                val sumAll = AccountingEngine.round2(selectedBillAllocs.values.sum())
+                                                amountText = if (sumAll > 0.0) fmtCleanNum(sumAll) else ""
                                             }
-                                            val sumSel = selectedBillAllocs.values.sum()
-                                            if (sumSel > 0.0) amountText = fmtCleanNum(sumSel)
                                         }
-                                        .padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                        Checkbox(
-                                            checked = isChecked,
-                                            onCheckedChange = { chk ->
-                                                if (chk) selectedBillAllocs[pb.txn.id] = pb.remainingDue
-                                                else selectedBillAllocs.remove(pb.txn.id)
-                                                val sumSel = selectedBillAllocs.values.sum()
-                                                if (sumSel > 0.0) amountText = fmtCleanNum(sumSel)
-                                            },
-                                            modifier = Modifier.size(22.dp)
-                                        )
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (selectedBillAllocs.isNotEmpty()) {
+                                val selSum = AccountingEngine.round2(selectedBillAllocs.values.sum())
+                                Text(
+                                    "Selected ${selectedBillAllocs.size}/${pendingBillsForParty.size} • ₹${fmtCleanNum(selSum)}",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SuccessGreen
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 200.dp)
+                                    .verticalScroll(billsListScroll),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                pendingBillsForParty.forEach { pb ->
+                                    val isChecked = selectedBillAllocs.containsKey(pb.txn.id)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { togglePendingBill(pb, !isChecked) }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            Checkbox(
+                                                checked = isChecked,
+                                                onCheckedChange = { chk -> togglePendingBill(pb, chk) },
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                "${pb.txn.no.ifBlank { "Bill" }} • ${pb.txn.date} (${pb.ageDays}d)",
+                                                fontSize = 11.sp,
+                                                color = TextDark,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            "${pb.txn.no.ifBlank { "Bill" }} • ${pb.txn.date} (${pb.ageDays}d)",
-                                            fontSize = 11.sp,
-                                            color = TextDark,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            "₹${fmtCleanNum(pb.remainingDue)}",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (pb.ageDays > 60) SaleRed else TextDark,
+                                            maxLines = 1
                                         )
                                     }
-                                    Text("₹${fmtCleanNum(pb.remainingDue)}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (pb.ageDays > 60) SaleRed else TextDark)
                                 }
+                            }
+                            if (pendingBillsForParty.size > 5) {
+                                Text(
+                                    "Scroll inside list to view all ${pendingBillsForParty.size} pending bills",
+                                    fontSize = 9.5.sp,
+                                    color = TextMuted
+                                )
                             }
                         }
                     }
@@ -528,10 +576,11 @@ fun PaymentEntryDialog(
                         val allocTag = if (!isNonPartyType && selectedBillAllocs.isNotEmpty()) {
                             var budget = amt + pDisc
                             val finalAlloc = linkedMapOf<Long, Double>()
-                            selectedBillAllocs.forEach { (tid, due) ->
+                            pendingBillsForParty.forEach { pb ->
+                                val due = selectedBillAllocs[pb.txn.id] ?: return@forEach
                                 if (budget > 0.005) {
                                     val take = minOf(due, budget)
-                                    finalAlloc[tid] = take
+                                    finalAlloc[pb.txn.id] = take
                                     budget = AccountingEngine.round2(budget - take)
                                 }
                             }
