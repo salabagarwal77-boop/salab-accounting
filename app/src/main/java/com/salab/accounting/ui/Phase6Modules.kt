@@ -304,15 +304,16 @@ fun TransactionDetailEditSheet(
             refTxns = withContext(Dispatchers.IO) { dao.getTxnsForFirm(firm.id) }
         }
     }
+    val origMeta = remember(txn.id) { parseTxnMeta(txn.note, "") }
+    val origUserNoteClean = remember(txn.id) { AccountingEngine.stripInternalTags(origMeta.userNote) }
     var no by remember { mutableStateOf(txn.no) }
     var date by remember { mutableStateOf(txn.date) }
-    var totalText by remember { mutableStateOf(txn.total.toString()) }
-    var paidText by remember { mutableStateOf(txn.paidAmt.toString()) }
+    var totalText by remember { mutableStateOf(if (txn.total > 0.0) fmtRcPrice(txn.total) else "") }
+    var paidText by remember { mutableStateOf(if (txn.paidAmt > 0.0) fmtRcPrice(txn.paidAmt) else "") }
+    var payDiscText by remember(txn.id) { mutableStateOf(if (origMeta.paymentDiscount > 0.0) fmtRcPrice(origMeta.paymentDiscount) else "") }
     var payMode by remember { mutableStateOf(txn.payMode) }
     var selectedBank by remember { mutableStateOf(banks.find { it.name.equals(txn.bankName, ignoreCase = true) } ?: banks.firstOrNull()) }
     var bankExpanded by remember { mutableStateOf(false) }
-    val origMeta = remember(txn.id) { parseTxnMeta(txn.note, "") }
-    val origUserNoteClean = remember(txn.id) { AccountingEngine.stripInternalTags(origMeta.userNote) }
     var note by remember { mutableStateOf(origUserNoteClean) }
     var confirmDelete by remember { mutableStateOf(false) }
     var showPinGuard by remember { mutableStateOf<String?>(null) }
