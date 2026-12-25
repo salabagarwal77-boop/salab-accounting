@@ -536,4 +536,67 @@ class AccountingEngineMathTest {
         assertTrue(AccountingEngine.buildMfgOverheadPostings(unpaid, "Cash", "").isEmpty())
         assertEquals("Cost Only" to "", AccountingEngine.summarizeExtraPayMode(unpaid, "Cash", ""))
     }
+
+    @Test
+    fun applyVariantStockDeltaHelper_alwaysKeepsStockSyncedWithVariantSum() {
+        // Case 1: Single variant with blank variantName updates that variant directly
+        val single = ItemEntity(
+            id = 1L, firmId = 1L, name = "Elastic Roll", stock = 100.0,
+            variantsJson = """[{"name":"1 Inch","stock":100.0,"rate":50.0}]"""
+        )
+        val (u1, applied1) = AccountingEngine.applyVariantStockDeltaHelper(single, "", -15.5)
+        assertEquals("1 Inch", applied1)
+        assertEquals(84.5, u1.stock, 0.001)
+        assertEquals(84.5, com.salab.accounting.ui.parseVariants(u1.variantsJson).sumOf { it.stock }, 0.001)
+
+        // Case 2: Multi-variant item with blank variantName routes to Unassigned without touching real garment sizes
+        val multi = ItemEntity(
+            id = 2L, firmId = 1L, name = "Bloomer Box", stock = 100.0, saleRate = 200.0,
+            variantsJson = """[{"name":"70","stock":40.0,"rate":180.0},{"name":"80","stock":60.0,"rate":200.0}]"""
+        )
+        val (u2, applied2) = AccountingEngine.applyVariantStockDeltaHelper(multi, "", -10.0)
+        assertEquals("Unassigned", applied2)
+        val v2 = com.salab.accounting.ui.parseVariants(u2.variantsJson)
+        assertEquals(90.0, u2.stock, 0.001)
+        assertEquals(90.0, v2.sumOf { it.stock }, 0.001)
+        assertEquals(40.0, v2.find { it.name == "70" }!!.stock, 0.001)
+        assertEquals(60.0, v2.find { it.name == "80" }!!.stock, 0.001)
+
+        // Rollback exact same applied variant removes drift cleanly
+        val (u2Back, _) = AccountingEngine.applyVariantStockDeltaHelper(u2, applied2, 10.0)
+        assertEquals(100.0, u2Back.stock, 0.001)
+        assertEquals(100.0, com.salab.accounting.ui.parseVariants(u2Back.variantsJson).sumOf { it.stock }, 0.001)
+
+        // Case 3: Exact case-insensitive variant match
+        val (u3, applied3) = AccountingEngine.applyVariantStockDeltaHelper(multi, " 80 ", 5.0)
+        assertEquals("80", applied3)
+        assertEquals(105.0, u3.stock, 0.001)
+        assertEquals(65.0, com.salab.accounting.ui.parseVariants(u3.variantsJson).find { it.name == "80" }!!.stock, 0.001)
+    }
+
+    @Test
+    fun auditFirm_reportsExactNegativeAndVariantMismatchItems() {
+        val ok = ItemEntity(id = 1L, firmId = 1L, name = "Sticker", stock = 50.0, variantsJson = "[]")
+        val neg = ItemEntity(id = 2L, firmId = 1L, name = "Cloth Roll", stock = -12.5, unit = "Kg", variantsJson = "[]")
+        val mis = ItemEntity(
+            id = 3L, firmId = 1L, name = "Natkhat Box", stock = 410.0,
+            variantsJson = """[{"name":"70","stock":200.0,"rate":0.0},{"name":"80","stock":200.0,"rate":0.0}]"""
+        )
+        val rep = AccountingEngine.auditFirm(
+            parties = emptyList(),
+            items = listOf(ok, neg, mis),
+            txns = emptyList(),
+            banks = emptyList(),
+            loans = emptyList(),
+            assets = emptyList(),
+            prods = emptyList()
+        )
+        assertEquals(1, rep.negativeStockCount)
+        assertEquals(2L, rep.negativeStockItems.single().id)
+        assertEquals(1, rep.variantMismatchCount)
+        val (mItem, mTotal, mSum) = rep.variantMismatchItems.single()
+        assertEquals(3L, mItem.id)
+        assertEquals(410.0, mTotal, 0.001)
+        assertEquals(400.0, mSum, 0.001)
+    }
 }
