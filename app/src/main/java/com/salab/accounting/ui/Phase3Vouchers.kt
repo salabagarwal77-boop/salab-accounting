@@ -322,6 +322,25 @@ private fun fmtRateUpTo4(v: Double): String {
     else "%.4f".format(Locale.US, sv).trimEnd('0').trimEnd('.')
 }
 
+fun cleanNumericTyping(oldValue: String, newValue: String): String {
+    val oldTrim = oldValue.trim()
+    val newTrim = newValue.trim()
+    if (oldTrim == "0" || oldTrim == "0.0" || oldTrim == "0.00") {
+        if (newTrim.startsWith(oldTrim) && newTrim.length > oldTrim.length) {
+            val appended = newTrim.removePrefix(oldTrim)
+            if (appended.isNotEmpty() && appended != ".") return appended
+        }
+        if (newTrim.endsWith(oldTrim) && newTrim.length > oldTrim.length) {
+            val prepended = newTrim.removeSuffix(oldTrim)
+            if (prepended.isNotEmpty() && prepended != ".") return prepended
+        }
+    }
+    if (newTrim.length >= 2 && newTrim[0] == '0' && newTrim[1].isDigit()) {
+        return newTrim.trimStart('0').ifEmpty { "0" }
+    }
+    return newValue
+}
+
 // ---------- REUSABLE SEARCHABLE PARTY PICKER DIALOG ----------
 
 @Composable
@@ -602,12 +621,34 @@ fun PaymentEntryDialog(
 
                 OutlinedTextField(
                     value = amountText,
-                    onValueChange = { amountText = it },
+                    onValueChange = { amountText = cleanNumericTyping(amountText, it) },
                     label = { Text("Amount (₹) *") },
+                    placeholder = { Text("0") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (isPartyPayment) {
+                    OutlinedTextField(
+                        value = payDiscText,
+                        onValueChange = { payDiscText = cleanNumericTyping(payDiscText, it) },
+                        label = { Text("Discount (₹ Optional)") },
+                        placeholder = { Text("0") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val curAmtPrev = (amountText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                    val curDiscPrev = (payDiscText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                    if (curDiscPrev > 0.0) {
+                        Text(
+                            "Total Settled: ₹${fmtCleanNum(curAmtPrev + curDiscPrev)} (Paid ₹${fmtCleanNum(curAmtPrev)} + Disc ₹${fmtCleanNum(curDiscPrev)})",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SuccessGreen
+                        )
+                    }
+                }
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Cash", "Bank / UPI", "Cheque").forEach { m ->
                         FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m, fontSize = 11.sp) })
@@ -811,16 +852,6 @@ fun PaymentEntryDialog(
                         }
                     }
                 }
-                if (!isNonPartyType && txnSettings.discountDuringPayment) {
-                    OutlinedTextField(
-                        value = payDiscText,
-                        onValueChange = { payDiscText = it },
-                        label = { Text("Payment Discount (₹ Optional)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
@@ -833,7 +864,7 @@ fun PaymentEntryDialog(
             Button(
                 onClick = {
                     val amt = amountText.toDoubleOrNull() ?: 0.0
-                    val pDisc = if (!isNonPartyType && txnSettings.discountDuringPayment) (payDiscText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0
+                    val pDisc = if (isPartyPayment) (payDiscText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0
                     if (!isNonPartyType && selectedParty == null) {
                         Toast.makeText(context, "Party select karein", Toast.LENGTH_SHORT).show()
                         return@Button
@@ -1384,7 +1415,7 @@ fun AddItemToBillScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = if (totalVariantQty > 0.0) fmtCleanNum(totalVariantQty) else qtyText,
-                            onValueChange = { if (!hasVariantQtyMode) qtyText = it },
+                            onValueChange = { if (!hasVariantQtyMode) qtyText = cleanNumericTyping(qtyText, it) },
                             readOnly = hasVariantQtyMode && itemVariants.isNotEmpty(),
                             label = { Text(if (hasVariantQtyMode && itemVariants.isNotEmpty()) "Total Qty (Variants)" else "Quantity") },
                             placeholder = { Text("0") },
@@ -1445,7 +1476,7 @@ fun AddItemToBillScreen(
                                 val cleaned = raw.filter { it.isDigit() || it == '.' }
                                 val dotCount = cleaned.count { it == '.' }
                                 if (dotCount <= 1) {
-                                    rateText = cleaned
+                                    rateText = cleanNumericTyping(rateText, cleaned)
                                     totalAdjustMsg = ""
                                 }
                             },
@@ -2039,7 +2070,7 @@ fun InvoiceEntrySheet(
         mutableStateOf(if (initialMeta.billDiscPct > 0.0) fmtCleanNum(initialMeta.billDiscPct) else "")
     }
     var billDiscAmtText by remember(editingTxn?.id) {
-        mutableStateOf(if (initialMeta.billDiscAmt > 0.0) fmtCleanNum(initialMeta.billDiscAmt) else "0.0")
+        mutableStateOf(if (initialMeta.billDiscAmt > 0.0) fmtCleanNum(initialMeta.billDiscAmt) else "")
     }
     var extraChargeText by remember(editingTxn?.id) {
         mutableStateOf(if ((editingTxn?.extraCharge ?: 0.0) != 0.0) editingTxn?.extraCharge?.let { fmtCleanNum(it) } ?: "" else "")
@@ -2051,7 +2082,7 @@ fun InvoiceEntrySheet(
         mutableStateOf(if (editingTxn != null) editingTxn.paidAmt > 0.0 else (txnSettings.cashSaleByDefault && type == "Sale"))
     }
     var paidText by remember(editingTxn?.id) {
-        mutableStateOf(if ((editingTxn?.paidAmt ?: 0.0) > 0.0) editingTxn?.paidAmt?.let { fmtCleanNum(it) } ?: "0.0" else "0.0")
+        mutableStateOf(if ((editingTxn?.paidAmt ?: 0.0) > 0.0) editingTxn?.paidAmt?.let { fmtCleanNum(it) } ?: "" else "")
     }
     var showUnsavedDialog by remember { mutableStateOf(false) }
     var showPinGuardFor by remember { mutableStateOf<String?>(null) }
@@ -2807,9 +2838,10 @@ fun InvoiceEntrySheet(
                                                 value = billDiscPctText,
                                                 onValueChange = { txt ->
                                                     if (!isViewMode) {
-                                                        billDiscPctText = txt
-                                                        val pct = (txt.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0)
-                                                        billDiscAmtText = fmtCleanNum(itemsTotal * pct / 100.0)
+                                                        val clean = cleanNumericTyping(billDiscPctText, txt)
+                                                        billDiscPctText = clean
+                                                        val pct = (clean.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0)
+                                                        billDiscAmtText = if (pct > 0.0) fmtCleanNum(itemsTotal * pct / 100.0) else ""
                                                     }
                                                 },
                                                 readOnly = isViewMode,
@@ -2850,9 +2882,10 @@ fun InvoiceEntrySheet(
                                                 value = billDiscAmtText,
                                                 onValueChange = { txt ->
                                                     if (!isViewMode) {
-                                                        billDiscAmtText = txt
-                                                        val amt = (txt.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
-                                                        billDiscPctText = if (itemsTotal > 0) "%.1f".format(Locale.US, (amt / itemsTotal * 100.0).coerceAtMost(100.0)) else "0"
+                                                        val clean = cleanNumericTyping(billDiscAmtText, txt)
+                                                        billDiscAmtText = clean
+                                                        val amt = (clean.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                                                        billDiscPctText = if (amt > 0.0 && itemsTotal > 0) "%.1f".format(Locale.US, (amt / itemsTotal * 100.0).coerceAtMost(100.0)) else ""
                                                     }
                                                 },
                                                 readOnly = isViewMode,
@@ -2893,7 +2926,7 @@ fun InvoiceEntrySheet(
                                     Text(txnSettings.additionalChargeLabel.ifBlank { "Packing / Freight" }, fontSize = 13.sp, color = TextDark)
                                     OutlinedTextField(
                                         value = extraChargeText,
-                                        onValueChange = { if (!isViewMode) extraChargeText = it },
+                                        onValueChange = { if (!isViewMode) extraChargeText = cleanNumericTyping(extraChargeText, it) },
                                         readOnly = isViewMode,
                                         singleLine = true,
                                         placeholder = { Text("0.0", fontSize = 12.sp) },
@@ -2951,7 +2984,7 @@ fun InvoiceEntrySheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.clickable(enabled = !isViewMode) {
                                         receivedChecked = !receivedChecked
-                                        paidText = if (receivedChecked) fmtCleanNum(roundedTotal) else "0.0"
+                                        paidText = if (receivedChecked) fmtCleanNum(roundedTotal) else ""
                                     }
                                 ) {
                                     Checkbox(
@@ -2959,7 +2992,7 @@ fun InvoiceEntrySheet(
                                         onCheckedChange = { checked ->
                                             if (!isViewMode) {
                                                 receivedChecked = checked
-                                                paidText = if (checked) fmtCleanNum(roundedTotal) else "0.0"
+                                                paidText = if (checked) fmtCleanNum(roundedTotal) else ""
                                             }
                                         },
                                         enabled = !isViewMode
@@ -2970,12 +3003,14 @@ fun InvoiceEntrySheet(
                                     value = paidText,
                                     onValueChange = { txt ->
                                         if (!isViewMode) {
-                                            paidText = txt
-                                            receivedChecked = (txt.toDoubleOrNull() ?: 0.0) > 0.0
+                                            val clean = cleanNumericTyping(paidText, txt)
+                                            paidText = clean
+                                            receivedChecked = (clean.toDoubleOrNull() ?: 0.0) > 0.0
                                         }
                                     },
                                     readOnly = isViewMode,
                                     singleLine = true,
+                                    placeholder = { Text("0.0", color = TextMuted, fontSize = 13.sp) },
                                     leadingIcon = { Text("₹", color = TextMuted, fontSize = 13.sp) },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     modifier = Modifier.width(140.dp)

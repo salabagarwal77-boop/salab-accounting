@@ -105,12 +105,12 @@ fun AddEditPartyDialog(
     var showExtra3OnInv by remember(existing?.id) { mutableStateOf(if (existing == null) ptyCfg.field3ShowInPrint else existingMeta.showExtra3OnInv) }
     var extraDate by remember(existing?.id) { mutableStateOf(existingMeta.extraDate.orEmpty()) }
     var showExtraDateOnInv by remember(existing?.id) { mutableStateOf(if (existing == null) ptyCfg.dateFieldShowInPrint else existingMeta.showExtraDateOnInv) }
-    var openingLoyaltyText by remember(existing?.id) { mutableStateOf(if (existingMeta.openingLoyaltyPoints > 0.0) fmtItemNum(existingMeta.openingLoyaltyPoints) else "0") }
+    var openingLoyaltyText by remember(existing?.id) { mutableStateOf(if (existingMeta.openingLoyaltyPoints > 0.0) fmtItemNum(existingMeta.openingLoyaltyPoints) else "") }
     var addr by remember(existing?.id) { mutableStateOf(existing?.addr ?: "") }
     var shipAddr by remember(existing?.id) { mutableStateOf(existing?.shipAddr ?: "") }
     var groupName by remember(existing?.id) { mutableStateOf(existing?.groupName ?: "General") }
-    var balText by remember(existing?.id) { mutableStateOf(existing?.bal?.toString() ?: "0") }
-    var creditLimitText by remember(existing?.id) { mutableStateOf(existing?.creditLimit?.toString() ?: "0") }
+    var balText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.bal) else "") }
+    var creditLimitText by remember(existing?.id) { mutableStateOf(if ((existing?.creditLimit ?: 0.0) > 0.0) fmtItemNum(existing!!.creditLimit) else "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -296,13 +296,14 @@ fun AddEditPartyDialog(
                     OutlinedTextField(value = groupName, onValueChange = { groupName = it }, label = { Text("Group (General / Wholesale / Retail)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
                 if (ptyCfg.loyaltyPointsEnabled) {
-                    OutlinedTextField(value = openingLoyaltyText, onValueChange = { openingLoyaltyText = it }, label = { Text("Opening / Manual Loyalty Points") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = openingLoyaltyText, onValueChange = { openingLoyaltyText = cleanNumericTyping(openingLoyaltyText, it) }, label = { Text("Opening / Manual Loyalty Points") }, placeholder = { Text("0") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 }
                 OutlinedTextField(
                     value = balText,
-                    onValueChange = { if (existing == null) balText = it },
+                    onValueChange = { if (existing == null) balText = cleanNumericTyping(balText, it) },
                     readOnly = existing != null,
                     enabled = existing == null,
+                    placeholder = { Text("0") },
                     label = { Text(if (existing == null) "Opening Balance (+ Get / - Give)" else "Live Balance (Read-Only — Use Voucher)") },
                     supportingText = if (existing != null) {
                         { Text("Balance badalne ke liye Payment-In / Payment-Out voucher use karein.", fontSize = 10.5.sp, color = TextMuted) }
@@ -313,7 +314,8 @@ fun AddEditPartyDialog(
                 )
                 OutlinedTextField(
                     value = creditLimitText,
-                    onValueChange = { creditLimitText = it },
+                    onValueChange = { creditLimitText = cleanNumericTyping(creditLimitText, it) },
+                    placeholder = { Text("0") },
                     label = { Text("Credit Limit (₹)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -1936,23 +1938,23 @@ fun ItemEditorScreen(
     var convText by remember(existing?.id) { mutableStateOf(if ((existing?.conv ?: 0.0) > 0) fmtItemNum(existing!!.conv) else "") }
     var showUnitDialog by remember { mutableStateOf(false) }
 
-    var saleRateText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.saleRate) else "0") }
+    var saleRateText by remember(existing?.id) { mutableStateOf(if ((existing?.saleRate ?: 0.0) > 0.0) fmtItemNum(existing!!.saleRate) else "") }
     var saleTaxIncl by remember(existing?.id) { mutableStateOf(existingMeta.saleTaxIncl) }
     var saleTaxExp by remember { mutableStateOf(false) }
-    var discOnSaleText by remember(existing?.id) { mutableStateOf(if (existingMeta.discOnSalePct > 0.0) fmtItemNum(existingMeta.discOnSalePct) else "0") }
+    var discOnSaleText by remember(existing?.id) { mutableStateOf(if (existingMeta.discOnSalePct > 0.0) fmtItemNum(existingMeta.discOnSalePct) else "") }
 
     var showWholesale by remember(existing?.id) { mutableStateOf(itemCfg.wholesalePriceEnabled || (existing?.wholeRate ?: 0.0) > 0.0) }
-    var wholeRateText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.wholeRate) else "0") }
+    var wholeRateText by remember(existing?.id) { mutableStateOf(if ((existing?.wholeRate ?: 0.0) > 0.0) fmtItemNum(existing!!.wholeRate) else "") }
 
-    var purchRateText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.purchRate) else "0") }
+    var purchRateText by remember(existing?.id) { mutableStateOf(if ((existing?.purchRate ?: 0.0) > 0.0) fmtItemNum(existing!!.purchRate) else "") }
     var purchTaxIncl by remember(existing?.id) { mutableStateOf(existingMeta.purchTaxIncl) }
     var purchTaxExp by remember { mutableStateOf(false) }
 
     var gstText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.gst) else "5") }
     var gstExp by remember { mutableStateOf(false) }
 
-    var stockText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.stock) else "0") }
-    var minStockText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.minStock) else "0") }
+    var stockText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.stock) else "") }
+    var minStockText by remember(existing?.id) { mutableStateOf(if ((existing?.minStock ?: 0.0) > 0.0) fmtItemNum(existing!!.minStock) else "") }
 
     var bulkVariantInput by remember { mutableStateOf("") }
     var activeTab by remember { mutableStateOf("general") } // general, pricing, stock, variants
@@ -2318,7 +2320,7 @@ fun ItemEditorScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 OutlinedTextField(
                                     value = saleRateText,
-                                    onValueChange = { saleRateText = it },
+                                    onValueChange = { saleRateText = cleanNumericTyping(saleRateText, it) }, placeholder = { Text("0") },
                                     label = { Text("Sale Price (₹)") },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -2355,7 +2357,7 @@ fun ItemEditorScreen(
                             }
                             if (itemCfg.itemWiseDiscount) OutlinedTextField(
                                 value = discOnSaleText,
-                                onValueChange = { discOnSaleText = it },
+                                onValueChange = { discOnSaleText = cleanNumericTyping(discOnSaleText, it) }, placeholder = { Text("0") },
                                 label = { Text("Disc. On Sale Price (%)") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -2369,7 +2371,7 @@ fun ItemEditorScreen(
                             } else {
                                 OutlinedTextField(
                                     value = wholeRateText,
-                                    onValueChange = { wholeRateText = it },
+                                    onValueChange = { wholeRateText = cleanNumericTyping(wholeRateText, it) }, placeholder = { Text("0") },
                                     label = { Text("Wholesale Price (₹)") },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -2382,7 +2384,7 @@ fun ItemEditorScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 OutlinedTextField(
                                     value = purchRateText,
-                                    onValueChange = { purchRateText = it },
+                                    onValueChange = { purchRateText = cleanNumericTyping(purchRateText, it) }, placeholder = { Text("0") },
                                     label = { Text("Purchase Price (₹)") },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -2482,7 +2484,7 @@ fun ItemEditorScreen(
                             } else {
                                 OutlinedTextField(
                                     value = stockText,
-                                    onValueChange = { if (existing == null) stockText = it },
+                                    onValueChange = { if (existing == null) stockText = cleanNumericTyping(stockText, it) }, placeholder = { Text("0") },
                                     readOnly = existing != null,
                                     enabled = existing == null,
                                     label = { Text(if (existing == null) "Opening Stock ($unit)" else "Current Stock (Read-Only)") },
@@ -2496,7 +2498,7 @@ fun ItemEditorScreen(
                             }
                             OutlinedTextField(
                                 value = minStockText,
-                                onValueChange = { minStockText = it },
+                                onValueChange = { minStockText = cleanNumericTyping(minStockText, it) }, placeholder = { Text("0") },
                                 label = { Text("Low Stock Alert Level ($unit)") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -2542,7 +2544,7 @@ fun ItemEditorScreen(
                                                         id = nextRowId,
                                                         origName = "",
                                                         name = sz,
-                                                        stockText = "0",
+                                                        stockText = "",
                                                         rateText = saleRateText
                                                     )
                                                 )
@@ -2603,7 +2605,7 @@ fun ItemEditorScreen(
                                                 val isLockedVar = existing != null && vr.origName.isNotBlank()
                                                 OutlinedTextField(
                                                     value = vr.stockText,
-                                                    onValueChange = { if (!isLockedVar) variantRows[idx] = vr.copy(stockText = it) },
+                                                    onValueChange = { if (!isLockedVar) variantRows[idx] = vr.copy(stockText = cleanNumericTyping(vr.stockText, it)) }, placeholder = { Text("0") },
                                                     readOnly = isLockedVar,
                                                     enabled = !isLockedVar,
                                                     label = { Text(if (isLockedVar) "Locked" else "Opening") },
@@ -2742,11 +2744,11 @@ fun AddEditItemDialog(
     var secUnit by remember { mutableStateOf(existing?.secUnit ?: "") }
     var convText by remember { mutableStateOf(if ((existing?.conv ?: 0.0) > 0) existing!!.conv.toString() else "") }
     var gstText by remember { mutableStateOf(existing?.gst?.toString() ?: "5") }
-    var saleRateText by remember { mutableStateOf(existing?.saleRate?.toString() ?: "0") }
-    var wholeRateText by remember { mutableStateOf(existing?.wholeRate?.toString() ?: "0") }
-    var purchRateText by remember { mutableStateOf(existing?.purchRate?.toString() ?: "0") }
-    var stockText by remember { mutableStateOf(existing?.stock?.toString() ?: "0") }
-    var minStockText by remember { mutableStateOf(existing?.minStock?.toString() ?: "0") }
+    var saleRateText by remember { mutableStateOf(if ((existing?.saleRate ?: 0.0) > 0.0) fmtItemNum(existing!!.saleRate) else "") }
+    var wholeRateText by remember { mutableStateOf(if ((existing?.wholeRate ?: 0.0) > 0.0) fmtItemNum(existing!!.wholeRate) else "") }
+    var purchRateText by remember { mutableStateOf(if ((existing?.purchRate ?: 0.0) > 0.0) fmtItemNum(existing!!.purchRate) else "") }
+    var stockText by remember { mutableStateOf(if ((existing?.stock ?: 0.0) != 0.0) fmtItemNum(existing!!.stock) else "") }
+    var minStockText by remember { mutableStateOf(if ((existing?.minStock ?: 0.0) > 0.0) fmtItemNum(existing!!.minStock) else "") }
     var variantsText by remember {
         mutableStateOf(
             existing?.let { parseVariants(it.variantsJson).joinToString(", ") { v -> v.name } } ?: ""
@@ -2776,12 +2778,12 @@ fun AddEditItemDialog(
                     OutlinedTextField(value = convText, onValueChange = { convText = it }, label = { Text("1 Primary = ? Sec") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = saleRateText, onValueChange = { saleRateText = it }, label = { Text("Sale Rate") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = wholeRateText, onValueChange = { wholeRateText = it }, label = { Text("Wholesale") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = saleRateText, onValueChange = { saleRateText = cleanNumericTyping(saleRateText, it) }, placeholder = { Text("0") }, label = { Text("Sale Rate") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = wholeRateText, onValueChange = { wholeRateText = cleanNumericTyping(wholeRateText, it) }, placeholder = { Text("0") }, label = { Text("Wholesale") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = purchRateText, onValueChange = { purchRateText = it }, label = { Text("Purch Cost") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = minStockText, onValueChange = { minStockText = it }, label = { Text("Min Alert") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = purchRateText, onValueChange = { purchRateText = cleanNumericTyping(purchRateText, it) }, placeholder = { Text("0") }, label = { Text("Purch Cost") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = minStockText, onValueChange = { minStockText = cleanNumericTyping(minStockText, it) }, placeholder = { Text("0") }, label = { Text("Min Alert") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 OutlinedTextField(
                     value = variantsText,

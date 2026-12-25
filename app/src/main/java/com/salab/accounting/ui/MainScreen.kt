@@ -63,15 +63,18 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         return
     }
 
-    val firms by dao.observeFirms().collectAsState(initial = emptyList())
+    val firmsOrNull by dao.observeFirms().collectAsState(initial = null)
+    val isFirmsLoading = firmsOrNull == null
+    val firms = firmsOrNull ?: emptyList()
     var activeFirmId by remember { mutableStateOf<Long?>(AppPrefs.getActiveFirmId(context).takeIf { it != 0L }) }
 
-    LaunchedEffect(firms) {
-        if (firms.isEmpty()) {
+    LaunchedEffect(firmsOrNull) {
+        val loaded = firmsOrNull ?: return@LaunchedEffect
+        if (loaded.isEmpty()) {
             activeFirmId = null
-        } else if (activeFirmId == null || firms.none { it.id == activeFirmId }) {
+        } else if (activeFirmId == null || loaded.none { it.id == activeFirmId }) {
             val savedId = AppPrefs.getActiveFirmId(context)
-            val chosen = firms.find { it.id == savedId }?.id ?: firms.first().id
+            val chosen = loaded.find { it.id == savedId }?.id ?: loaded.first().id
             activeFirmId = chosen
             AppPrefs.setActiveFirmId(context, chosen)
         }
@@ -90,7 +93,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         }
     }
 
-    val activeFirm = firms.find { it.id == activeFirmId }
+    val activeFirm = firms.find { it.id == activeFirmId } ?: firms.firstOrNull()
     val itemCfgMain = AppPrefs.getItemSettings(context)
     val parties by (activeFirmId?.let { dao.observeParties(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
         .collectAsState(initial = emptyList())
@@ -1239,7 +1242,11 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         title = {
                             Column(modifier = Modifier.clickable { if (firms.isNotEmpty()) showCompanySwitcher = true else showAddFirmDialog = true }) {
                                 Text(
-                                    text = activeFirm?.name ?: "ADD YOUR FIRM",
+                                    text = when {
+                                        activeFirm != null -> activeFirm.name
+                                        isFirmsLoading -> "Salab Accounting"
+                                        else -> "ADD YOUR FIRM"
+                                    },
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1,
@@ -1371,7 +1378,11 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     }
 
                     // Main scrollable screen (Summary Cards + Banner + Analytics + Filters + List all slide smoothly up/down)
-                    if (activeFirm == null) {
+                    if (isFirmsLoading) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = BrandBlue, strokeWidth = 2.5.dp)
+                        }
+                    } else if (activeFirm == null) {
                         Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("Abhi koi firm add nahi hai", fontWeight = FontWeight.Bold, fontSize = 16.sp)

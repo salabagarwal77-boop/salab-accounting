@@ -373,7 +373,7 @@ fun SalabSideDrawerContent(
 
             Spacer(Modifier.height(14.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Version : 1.0.0-phase75", fontSize = 12.sp, color = TextMuted)
+                Text("Version : 1.0.0-phase76", fontSize = 12.sp, color = TextMuted)
                 Text("Offline SQLite • Multi-Firm Edition", fontSize = 11.sp, color = TextMuted.copy(alpha = 0.75f))
             }
         }
@@ -2126,7 +2126,7 @@ fun AddEditBankDialog(
     var bName by remember { mutableStateOf(existing?.name ?: "") }
     var ac by remember { mutableStateOf(existing?.ac ?: "") }
     var ifsc by remember { mutableStateOf(existing?.ifsc ?: "") }
-    var opening by remember { mutableStateOf(if (existing != null) existing.opening.toString() else "0") }
+    var opening by remember { mutableStateOf(if ((existing?.opening ?: 0.0) != 0.0) existing!!.opening.toString() else "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2136,7 +2136,7 @@ fun AddEditBankDialog(
                 OutlinedTextField(value = bName, onValueChange = { bName = it }, label = { Text("Bank Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = ac, onValueChange = { ac = it }, label = { Text("Account Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = ifsc, onValueChange = { ifsc = it.uppercase() }, label = { Text("IFSC Code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = opening, onValueChange = { opening = it }, label = { Text("Opening Balance (₹)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = opening, onValueChange = { opening = cleanNumericTyping(opening, it) }, label = { Text("Opening Balance (₹)") }, placeholder = { Text("0") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 if (existing != null && onDelete != null) {
                     Spacer(Modifier.height(4.dp))
                     OutlinedButton(onClick = onDelete, border = BorderStroke(1.dp, SaleRed), modifier = Modifier.fillMaxWidth()) {

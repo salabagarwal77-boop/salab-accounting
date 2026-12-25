@@ -326,13 +326,14 @@ fun TransactionDetailEditSheet(
     val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
 
     // Preserve hidden internal tags (including BILL_ALLOC and manufacturing tags) when editing a voucher
-    fun rebuildNoteWithPreservedTags(newUserNote: String, newAbsTotal: Double): String {
-        val encoded = encodeTxnNote(origMeta.copy(userNote = newUserNote.trim()))
+    fun rebuildNoteWithPreservedTags(newUserNote: String, newAbsTotal: Double, newPayDisc: Double): String {
+        val effPayDisc = if (isPartyPayment) newPayDisc.coerceAtLeast(0.0) else origMeta.paymentDiscount
+        val encoded = encodeTxnNote(origMeta.copy(userNote = newUserNote.trim(), paymentDiscount = effPayDisc))
         val hiddenTags = Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|GDN_XFER|STK_ADJ|OP_ADJ|XFER|PROD_ID|USED|MFG_OH|VAR|PAY|BANK|MATS|EX):[^\\]]*]").findAll(txn.note).map { it.value }.toList()
         val allocTag = if (txn.type == "Payment-In" || txn.type == "Payment-Out") {
             val origAllocs = AccountingEngine.parseBillAllocTag(txn.note)
             if (origAllocs.isNotEmpty()) {
-                var budget = AccountingEngine.round2((newAbsTotal + origMeta.paymentDiscount).coerceAtLeast(0.0))
+                var budget = AccountingEngine.round2((newAbsTotal + effPayDisc).coerceAtLeast(0.0))
                 val clamped = linkedMapOf<Long, Double>()
                 origAllocs.forEach { a ->
                     if (budget > 0.005 && a.amount > 0.005) {
@@ -353,7 +354,8 @@ fun TransactionDetailEditSheet(
     fun performSaveEdit() {
         val cleanDate = date.trim().ifBlank { today }
         val newTotal = (totalText.toDoubleOrNull() ?: txn.total).coerceAtLeast(0.0)
-        val newPaid = if (isSinglePaymentType) newTotal else (paidText.toDoubleOrNull() ?: txn.paidAmt).coerceAtLeast(0.0)
+        val newPaid = if (isSinglePaymentType) newTotal else (paidText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        val newPayDisc = if (isPartyPayment) (payDiscText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else origMeta.paymentDiscount
         val updated = txn.copy(
             no = no.trim(),
             date = cleanDate,
@@ -361,7 +363,7 @@ fun TransactionDetailEditSheet(
             paidAmt = newPaid,
             balDue = if (isSinglePaymentType) 0.0 else (newTotal - newPaid).coerceAtLeast(0.0),
             payMode = payMode,
-            note = rebuildNoteWithPreservedTags(note, newTotal),
+            note = rebuildNoteWithPreservedTags(note, newTotal, newPayDisc),
             bankName = if (payMode == "Bank / UPI") (selectedBank?.name ?: txn.bankName) else ""
         )
         val diffSummary = buildString {
@@ -479,22 +481,48 @@ fun TransactionDetailEditSheet(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = totalText,
-                                onValueChange = {
-                                    totalText = it
-                                    if (isSinglePaymentType) paidText = it
+                                onValueChange = { raw ->
+                                    val clean = cleanNumericTyping(totalText, raw)
+                                    totalText = clean
+                                    if (isSinglePaymentType) paidText = clean
                                 },
-                                label = { Text("Total (₹)") },
+                                label = { Text(if (isPartyPayment) "Amount (₹)" else "Total (₹)") },
+                                placeholder = { Text("0") },
                                 readOnly = txn.type == "Loan EMI",
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
                             if (!isSinglePaymentType) {
                                 OutlinedTextField(
                                     value = paidText,
-                                    onValueChange = { paidText = it },
+                                    onValueChange = { paidText = cleanNumericTyping(paidText, it) },
                                     label = { Text(if (txn.type.contains("Return")) "Refund (₹)" else "Paid (₹)") },
+                                    placeholder = { Text("0") },
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        if (isPartyPayment) {
+                            OutlinedTextField(
+                                value = payDiscText,
+                                onValueChange = { payDiscText = cleanNumericTyping(payDiscText, it) },
+                                label = { Text("Discount (₹ Optional)") },
+                                placeholder = { Text("0") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            val eAmt = (totalText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                            val eDisc = (payDiscText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                            if (eDisc > 0.0) {
+                                Text(
+                                    "Total Settled: ₹${fmtRcPrice(eAmt + eDisc)} (Amount ₹${fmtRcPrice(eAmt)} + Disc ₹${fmtRcPrice(eDisc)})",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SuccessGreen
                                 )
                             }
                         }
