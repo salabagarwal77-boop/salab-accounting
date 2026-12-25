@@ -1787,44 +1787,40 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
                                                     verticalArrangement = Arrangement.spacedBy(7.dp)
                                                 ) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Column(modifier = Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                            Text(
-                                                                itm.name.uppercase(),
-                                                                fontSize = 14.5.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = TextDark,
-                                                                maxLines = 2,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                            if (catBadge.isNotEmpty() && catTitle.isEmpty()) {
-                                                                Text(catBadge, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                            }
-                                                        }
-                                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                            if (vars.isNotEmpty()) {
-                                                                Surface(color = BrandBlueLight, shape = RoundedCornerShape(6.dp)) {
+                                                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                if (vars.isNotEmpty()) {
+                                                                    Surface(color = BrandBlueLight, shape = RoundedCornerShape(6.dp)) {
+                                                                        Text(
+                                                                            "${vars.size} Sizes",
+                                                                            fontSize = 10.sp,
+                                                                            fontWeight = FontWeight.Bold,
+                                                                            color = BrandBlue,
+                                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                        )
+                                                                    }
+                                                                }
+                                                                Surface(color = Color(0xFFF1F5F9), shape = RoundedCornerShape(6.dp)) {
                                                                     Text(
-                                                                        "${vars.size} Sizes",
+                                                                        itm.type.uppercase(),
                                                                         fontSize = 10.sp,
                                                                         fontWeight = FontWeight.Bold,
-                                                                        color = BrandBlue,
-                                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                                        color = Color(0xFF475569),
+                                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                                                     )
                                                                 }
-                                                            }
-                                                            Surface(color = Color(0xFFF1F5F9), shape = RoundedCornerShape(6.dp)) {
-                                                                Text(
-                                                                    itm.type.uppercase(),
-                                                                    fontSize = 10.sp,
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    color = Color(0xFF475569),
-                                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                                                )
+                                                                if (catBadge.isNotEmpty() && catTitle.isEmpty()) {
+                                                                    Text(catBadge, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                }
                                                             }
                                                             IconButton(
                                                                 modifier = Modifier.size(28.dp),
@@ -1837,6 +1833,14 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                                                 Icon(Icons.Default.Edit, contentDescription = "Edit Item", tint = BrandBlue, modifier = Modifier.size(18.dp))
                                                             }
                                                         }
+                                                        Text(
+                                                            itm.name.uppercase(),
+                                                            fontSize = 14.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = TextDark,
+                                                            lineHeight = 19.sp,
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        )
                                                     }
                                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                                         Column(modifier = Modifier.weight(1f)) {
@@ -2376,6 +2380,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             loans = loans,
             assets = assets,
             productions = productions,
+            onOpenItem = { target ->
+                showVerifyData = false
+                viewingItem = target
+            },
             onAutoFix = { defBank ->
                 if (activeFirmId != null) {
                     scope.launch {

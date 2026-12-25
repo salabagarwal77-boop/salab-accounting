@@ -41,7 +41,14 @@ import com.salab.accounting.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.*
 
-data class BomMaterial(val itemId: Long, val name: String, val unit: String, val qty: Double, val rate: Double)
+data class BomMaterial(
+    val itemId: Long,
+    val name: String,
+    val unit: String,
+    val qty: Double,
+    val rate: Double,
+    val variantName: String? = null
+)
 data class BomExtraCost(
     val name: String,
     val amount: Double,
@@ -227,9 +234,11 @@ fun ManufacturingSheet(
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
                 },
-                title = { Text("Manufacturing & BOM", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text("Manufacturing & BOM", fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
-                    TextButton(onClick = {
+                    TextButton(
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        onClick = {
                         if (items.isEmpty()) {
                             Toast.makeText(context, "Pehle Items tab me Finished Good aur Raw Materials add karein", Toast.LENGTH_SHORT).show()
                         } else {
@@ -279,7 +288,7 @@ fun ManufacturingSheet(
                         Text("Koi BOM formula nahi hai. Upar '+ Formula' dabayein.", color = TextMuted, fontSize = 13.sp)
                     }
                 } else {
-                    LazyColumn(contentPadding = PaddingValues(bottom = 84.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (duplicateBoms.isNotEmpty() && onDeduplicateBoms != null) {
                             item(key = "dup_bom_banner") {
                                 Surface(
@@ -322,79 +331,117 @@ fun ManufacturingSheet(
                             val liveUnitCost = if (b.outQty > 0) liveBatchCost / b.outQty else liveBatchCost
                             val fgItm = items.find { it.id == b.fgId }
                             val unitLbl = fgItm?.unit ?: "Unit"
+                            val saleR = fgItm?.saleRate ?: 0.0
+                            val marginStr = if (saleR > 0.0) " • Est. Margin: ${fmtMfgAmt(saleR - liveUnitCost)}" else ""
                             Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text(
+                                        b.fgName,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.5.sp,
+                                        color = TextDark,
+                                        lineHeight = 19.sp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Surface(
+                                            color = if (b.variantName.isNotBlank()) BrandBlueLight else BgLight,
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                if (b.variantName.isNotBlank()) b.variantName else "Common",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (b.variantName.isNotBlank()) BrandBlue else TextMuted,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Text(
+                                            "Out: ${fmtMfgNum(b.outQty)} $unitLbl • ${mats.size} RM • ${extras.size} Add. Cost",
+                                            fontSize = 11.sp,
+                                            color = TextMuted,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text(b.fgName, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                                Surface(
-                                                    color = if (b.variantName.isNotBlank()) BrandBlueLight else BgLight,
-                                                    shape = RoundedCornerShape(6.dp)
-                                                ) {
-                                                    Text(
-                                                        if (b.variantName.isNotBlank()) b.variantName else "Common",
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (b.variantName.isNotBlank()) BrandBlue else TextMuted,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                            }
-                                            Text(
-                                                "Out: ${fmtMfgNum(b.outQty)} $unitLbl • ${mats.size} RM • ${extras.size} Add. Cost",
-                                                fontSize = 11.sp,
-                                                color = TextMuted
-                                            )
-                                            val saleR = fgItm?.saleRate ?: 0.0
-                                            val marginStr = if (saleR > 0.0) " • Est. Margin: ${fmtMfgAmt(saleR - liveUnitCost)}" else ""
-                                            Text(
-                                                "Batch (Avg): ${fmtMfgAmt(liveBatchCost)}  •  Unit: ${fmtMfgAmt(liveUnitCost)} / $unitLbl",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = SuccessGreen
-                                            )
-                                            if (kotlin.math.abs(liveUnitCost - unitCost) > 0.01) {
-                                                Text(
-                                                    "Saved rate: ${fmtMfgAmt(unitCost)}$marginStr",
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = BrandBlue
-                                                )
-                                            } else if (marginStr.isNotBlank()) {
-                                                Text(
-                                                    marginStr.removePrefix(" • "),
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = BrandBlue
-                                                )
-                                            }
-                                        }
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            IconButton(modifier = Modifier.size(34.dp), onClick = {
+                                        Text(
+                                            "Batch (Avg): ${fmtMfgAmt(liveBatchCost)}",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SuccessGreen,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                        )
+                                        Text(
+                                            "Unit: ${fmtMfgAmt(liveUnitCost)} / $unitLbl",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SuccessGreen,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                    if (kotlin.math.abs(liveUnitCost - unitCost) > 0.01) {
+                                        Text(
+                                            "Saved rate: ${fmtMfgAmt(unitCost)}$marginStr",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = BrandBlue
+                                        )
+                                    } else if (marginStr.isNotBlank()) {
+                                        Text(
+                                            marginStr.removePrefix(" • "),
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = BrandBlue
+                                        )
+                                    }
+                                    HorizontalDivider(color = Color(0xFFF1F5F9), modifier = Modifier.padding(top = 2.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        TextButton(
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(30.dp),
+                                            onClick = {
                                                 producingBom = b
                                                 producePreselectFgId = b.fgId
                                                 producePreselectVariant = b.variantName
                                                 editingProd = null
                                                 showProduceScreen = true
-                                            }) {
-                                                Icon(Icons.Default.PlayArrow, contentDescription = "Manufacture", tint = SuccessGreen)
                                             }
-                                            IconButton(modifier = Modifier.size(34.dp), onClick = {
+                                        ) {
+                                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(2.dp))
+                                            Text("Make", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
+                                        }
+                                        TextButton(
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(30.dp),
+                                            onClick = {
                                                 editingBom = b
                                                 bomEditorPreselectFgId = b.fgId
                                                 bomEditorPreselectVariant = b.variantName
                                                 showBomEditor = true
-                                            }) {
-                                                Icon(Icons.Default.Edit, contentDescription = "Edit Formula", tint = BrandBlue, modifier = Modifier.size(19.dp))
                                             }
-                                            IconButton(modifier = Modifier.size(34.dp), onClick = { deletingBom = b }) {
-                                                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SaleRed, modifier = Modifier.size(19.dp))
-                                            }
+                                        ) {
+                                            Icon(Icons.Default.Edit, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(2.dp))
+                                            Text("Edit", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                                        }
+                                        IconButton(modifier = Modifier.size(30.dp), onClick = { deletingBom = b }) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SaleRed, modifier = Modifier.size(17.dp))
                                         }
                                     }
                                 }
@@ -408,7 +455,7 @@ fun ManufacturingSheet(
                         Text("Abhi koi production entry nahi hui.", color = TextMuted, fontSize = 13.sp)
                     }
                 } else {
-                    LazyColumn(contentPadding = PaddingValues(bottom = 84.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(productions, key = { it.id }) { p ->
                             val oh = AccountingEngine.parseProdOverhead(p)
                             val pv = AccountingEngine.parseProdVariant(p)
@@ -420,54 +467,59 @@ fun ManufacturingSheet(
                                 else -> " ($payM)"
                             }
                             Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(
-                                                "${p.fgName} (+${fmtMfgNum(p.qtyProduced)})",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 14.sp,
-                                                color = TextDark,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            if (pv.isNotBlank()) {
-                                                Surface(color = BrandBlueLight, shape = RoundedCornerShape(6.dp)) {
-                                                    Text(pv, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = BrandBlue, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                                }
+                                Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text(
+                                        "${p.fgName} (+${fmtMfgNum(p.qtyProduced)})",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = TextDark,
+                                        lineHeight = 18.sp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (pv.isNotBlank()) {
+                                            Surface(color = BrandBlueLight, shape = RoundedCornerShape(6.dp)) {
+                                                Text(pv, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = BrandBlue, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                                             }
                                         }
                                         Text(
                                             "${formatDisplayDateSlash(p.date)} • Unit: ${fmtMfgAmt(p.unitCost)}${if (oh > 0.01) " • OH: ${fmtMfgAmt(oh)}" else ""}$payTag",
                                             fontSize = 11.sp,
-                                            color = TextMuted
+                                            color = TextMuted,
+                                            modifier = Modifier.weight(1f)
                                         )
-                                        Text("Total: ${fmtMfgAmt(p.totalCost)}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
                                     }
-                                    Row {
-                                        IconButton(modifier = Modifier.size(34.dp), onClick = {
-                                            val fgMatch = items.find { it.id == p.fgId }
-                                            val bomMatch = boms.find { it.id == p.bomId }
-                                            NativeExportUtils.generateProductionSlipPdf(context, firm, p, fgMatch, bomMatch)
-                                        }) {
-                                            Icon(Icons.Default.PictureAsPdf, contentDescription = "Production Slip PDF", tint = SuccessGreen, modifier = Modifier.size(19.dp))
-                                        }
-                                        IconButton(modifier = Modifier.size(34.dp), onClick = {
-                                            editingProd = p
-                                            producingBom = boms.find { it.id == p.bomId }
-                                            producePreselectFgId = p.fgId
-                                            producePreselectVariant = pv
-                                            showProduceScreen = true
-                                        }) {
-                                            Icon(Icons.Default.Edit, contentDescription = "Edit Batch", tint = BrandBlue, modifier = Modifier.size(19.dp))
-                                        }
-                                        IconButton(modifier = Modifier.size(34.dp), onClick = { deletingProd = p }) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Rollback Production", tint = SaleRed, modifier = Modifier.size(19.dp))
+                                    HorizontalDivider(color = Color(0xFFF1F5F9), modifier = Modifier.padding(top = 2.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Total: ${fmtMfgAmt(p.totalCost)}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(modifier = Modifier.size(32.dp), onClick = {
+                                                val fgMatch = items.find { it.id == p.fgId }
+                                                val bomMatch = boms.find { it.id == p.bomId }
+                                                NativeExportUtils.generateProductionSlipPdf(context, firm, p, fgMatch, bomMatch)
+                                            }) {
+                                                Icon(Icons.Default.PictureAsPdf, contentDescription = "Production Slip PDF", tint = SuccessGreen, modifier = Modifier.size(18.dp))
+                                            }
+                                            IconButton(modifier = Modifier.size(32.dp), onClick = {
+                                                editingProd = p
+                                                producingBom = boms.find { it.id == p.bomId }
+                                                producePreselectFgId = p.fgId
+                                                producePreselectVariant = pv
+                                                showProduceScreen = true
+                                            }) {
+                                                Icon(Icons.Default.Edit, contentDescription = "Edit Batch", tint = BrandBlue, modifier = Modifier.size(18.dp))
+                                            }
+                                            IconButton(modifier = Modifier.size(32.dp), onClick = { deletingProd = p }) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Rollback Production", tint = SaleRed, modifier = Modifier.size(18.dp))
+                                            }
                                         }
                                     }
                                 }
@@ -916,7 +968,7 @@ fun BomFormulaEditorScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Raw Material (${mats.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextDark)
-                    Text("For ${fmtMfgNum(outQtyVal)} ${selectedFg?.unit ?: "Unit"} ${selectedFg?.name ?: ""}${if (selectedVariant.isNotBlank()) " ($selectedVariant)" else ""}", fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("For ${fmtMfgNum(outQtyVal)} ${selectedFg?.unit ?: "Unit"} ${selectedFg?.name ?: ""}${if (selectedVariant.isNotBlank()) " ($selectedVariant)" else ""}", fontSize = 11.sp, color = TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Surface(
                     color = BrandBlueLight,
@@ -946,7 +998,7 @@ fun BomFormulaEditorScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Additional Cost (${extras.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextDark)
-                    Text("For ${fmtMfgNum(outQtyVal)} ${selectedFg?.unit ?: "Unit"} ${selectedFg?.name ?: ""}${if (selectedVariant.isNotBlank()) " ($selectedVariant)" else ""}", fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("For ${fmtMfgNum(outQtyVal)} ${selectedFg?.unit ?: "Unit"} ${selectedFg?.name ?: ""}${if (selectedVariant.isNotBlank()) " ($selectedVariant)" else ""}", fontSize = 11.sp, color = TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Surface(
                     color = BrandBlueLight,
@@ -1287,17 +1339,25 @@ fun ManufacturingProduceScreen(
                         val oldUsedMap = editingProduction?.let { ep ->
                             AccountingEngine.parseProdUsedList(ep.note)
                                 .filter { !it.isFg && it.itemId != 0L }
-                                .groupBy { it.itemId }
+                                .groupBy { it.itemId to it.variantName.trim().lowercase(Locale.US) }
                                 .mapValues { (_, list) -> list.sumOf { it.qty } }
                         } ?: emptyMap()
                         val warnings = scaledMats.mapNotNull { sm ->
                             if (sm.itemId == 0L || sm.qty <= 0.0) null
                             else {
                                 val rmItem = items.find { it.id == sm.itemId }
-                                val avail = (rmItem?.stock ?: 0.0) + (oldUsedMap[sm.itemId] ?: 0.0)
+                                val vKey = sm.variantName?.trim().orEmpty()
+                                val rmVars = rmItem?.let { parseVariants(it.variantsJson) } ?: emptyList()
+                                val baseAvail = if (vKey.isNotBlank() && rmVars.isNotEmpty()) {
+                                    rmVars.find { it.name.trim().equals(vKey, true) }?.stock ?: 0.0
+                                } else {
+                                    rmItem?.stock ?: 0.0
+                                }
+                                val avail = baseAvail + (oldUsedMap[sm.itemId to vKey.lowercase(Locale.US)] ?: 0.0)
                                 val after = avail - sm.qty
                                 if (avail <= 0.0 || after < -0.0001) {
-                                    "${rmItem?.name ?: sm.name}: Avail ${fmtMfgNum(avail)} → After ${fmtMfgNum(after)} ${rmItem?.unit ?: sm.unit}"
+                                    val lbl = if (vKey.isNotBlank()) "${rmItem?.name ?: sm.name} ($vKey)" else (rmItem?.name ?: sm.name)
+                                    "$lbl: Avail ${fmtMfgNum(avail)} → After ${fmtMfgNum(after)} ${rmItem?.unit ?: sm.unit}"
                                 } else null
                             }
                         }
@@ -1493,7 +1553,7 @@ fun ManufacturingProduceScreen(
                             "For ${fmtMfgNum(qtyProducedVal.coerceAtLeast(1.0))} $unit ${selectedFg?.name?.uppercase() ?: ""}${if (selectedVariant.isNotBlank()) " ($selectedVariant)" else ""}",
                             fontSize = 11.5.sp,
                             color = TextMuted,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -1528,10 +1588,10 @@ fun ManufacturingProduceScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Additional Cost (${scaledExtras.size})", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextDark)
                         Text(
-                            "For ${fmtMfgNum(qtyProducedVal.coerceAtLeast(1.0))} $unit ${selectedFg?.name?.uppercase() ?: ""}",
+                            "For ${fmtMfgNum(qtyProducedVal.coerceAtLeast(1.0))} $unit ${selectedFg?.name?.uppercase() ?: ""}${if (selectedVariant.isNotBlank()) " ($selectedVariant)" else ""}",
                             fontSize = 11.5.sp,
                             color = TextMuted,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -1811,7 +1871,7 @@ private fun MfgRawMaterialCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(mat.name.uppercase(), fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 6.dp))
+                Text(mat.name.uppercase() + (mat.variantName?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = TextDark, lineHeight = 18.sp, modifier = Modifier.weight(1f).padding(end = 6.dp))
                 IconButton(modifier = Modifier.size(26.dp), onClick = onDelete) {
                     Icon(Icons.Default.DeleteOutline, contentDescription = "Remove RM", tint = TextMuted, modifier = Modifier.size(20.dp))
                 }
@@ -1888,7 +1948,7 @@ private fun MfgExtraCostCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(extra.name, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 6.dp))
+                Text(extra.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = TextDark, lineHeight = 18.sp, modifier = Modifier.weight(1f).padding(end = 6.dp))
                 IconButton(modifier = Modifier.size(26.dp), onClick = onDelete) {
                     Icon(Icons.Default.DeleteOutline, contentDescription = "Remove Cost", tint = TextMuted, modifier = Modifier.size(20.dp))
                 }
@@ -1937,6 +1997,18 @@ private fun AddEditRawMaterialDialog(
         )
     }
     var exp by remember { mutableStateOf(false) }
+    val selItemVariants = remember(selItem?.id) {
+        selItem?.let { parseVariants(it.variantsJson) } ?: emptyList()
+    }
+    var selVariantName by remember(existing, selItem?.id) {
+        mutableStateOf(
+            when {
+                !existing?.variantName.isNullOrBlank() && selItem?.id == existing?.itemId -> existing!!.variantName!!
+                selItemVariants.size == 1 -> selItemVariants.first().name
+                else -> ""
+            }
+        )
+    }
     var qtyText by remember(existing) { mutableStateOf(existing?.let { fmtMfgNum(it.qty) } ?: "1") }
     var rateText by remember(existing) {
         mutableStateOf(existing?.let { fmtMfgNum(it.rate) } ?: selItem?.let { fmtMfgNum(bestRateFor(it)) } ?: "0")
@@ -1966,6 +2038,28 @@ private fun AddEditRawMaterialDialog(
                                     rateText = fmtMfgNum(dispRate)
                                     exp = false
                                 }
+                            )
+                        }
+                    }
+                }
+                if (selItemVariants.isNotEmpty()) {
+                    Text("RM Variant / Size (stock sync ke liye)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (selItemVariants.size > 1) {
+                            FilterChip(
+                                selected = selVariantName.isBlank(),
+                                onClick = { selVariantName = "" },
+                                label = { Text("Common / Unassigned", fontSize = 10.5.sp) }
+                            )
+                        }
+                        selItemVariants.forEach { v ->
+                            FilterChip(
+                                selected = selVariantName.equals(v.name, true),
+                                onClick = { selVariantName = v.name },
+                                label = { Text("${v.name} (${fmtMfgNum(v.stock)})", fontSize = 10.5.sp) }
                             )
                         }
                     }
@@ -2013,7 +2107,7 @@ private fun AddEditRawMaterialDialog(
                 val q = qtyText.toDoubleOrNull() ?: 0.0
                 val r = rateText.toDoubleOrNull() ?: 0.0
                 if (itm != null && q > 0.0) {
-                    onSave(BomMaterial(itm.id, itm.name, itm.unit, q, r))
+                    onSave(BomMaterial(itm.id, itm.name, itm.unit, q, r, variantName = selVariantName.trim().takeIf { it.isNotBlank() }))
                 }
             }) { Text("Save") }
         },

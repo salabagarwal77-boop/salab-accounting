@@ -1345,7 +1345,7 @@ fun AddItemToBillScreen(
                                 DropdownMenuItem(
                                     text = {
                                         Column {
-                                            Text(itm.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(itm.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 2, lineHeight = 17.sp, overflow = TextOverflow.Ellipsis)
                                             val stkTag = if (itm.stock < 0.0) " (Negative)" else if (itm.stock == 0.0) " (Nil)" else ""
                                             Text(
                                                 "Stk: ${fmtCleanNum(itm.stock)} ${itm.unit}$stkTag  •  ₹${fmtCleanNum(showRate)}${if (vc > 0) "  •  $vc Sizes" else ""}",

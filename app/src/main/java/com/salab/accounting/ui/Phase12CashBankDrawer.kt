@@ -373,7 +373,7 @@ fun SalabSideDrawerContent(
 
             Spacer(Modifier.height(14.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Version : 1.0.0-phase72", fontSize = 12.sp, color = TextMuted)
+                Text("Version : 1.0.0-phase73", fontSize = 12.sp, color = TextMuted)
                 Text("Offline SQLite • Multi-Firm Edition", fontSize = 11.sp, color = TextMuted.copy(alpha = 0.75f))
             }
         }
@@ -3983,6 +3983,7 @@ fun VerifyDataDialog(
     loans: List<LoanEntity> = emptyList(),
     assets: List<AssetEntity> = emptyList(),
     productions: List<ProductionEntity> = emptyList(),
+    onOpenItem: ((ItemEntity) -> Unit)? = null,
     onAutoFix: (defaultBankName: String?) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -4014,7 +4015,62 @@ fun VerifyDataDialog(
                 }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 ReportRow("Negative Stock Items", "${audit.negativeStockCount}", if (audit.negativeStockCount > 0) SaleRed else SuccessGreen)
+                if (audit.negativeStockItems.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)) {
+                        audit.negativeStockItems.forEach { itm ->
+                            Surface(
+                                color = SaleRed.copy(alpha = 0.08f),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.fillMaxWidth().let { m -> if (onOpenItem != null) m.clickable { onOpenItem(itm) } else m }
+                            ) {
+                                Text(
+                                    "• ${itm.name}: ${"%.2f".format(Locale.US, itm.stock)} ${itm.unit}${if (onOpenItem != null) "  (tap to open)" else ""}",
+                                    fontSize = 10.5.sp,
+                                    color = SaleRed,
+                                    fontWeight = FontWeight.Medium,
+                                    lineHeight = 14.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 ReportRow("Size Total Mismatches", "${audit.variantMismatchCount}", if (audit.variantMismatchCount > 0) WarningOrange else SuccessGreen)
+                if (audit.variantMismatchItems.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)) {
+                        audit.variantMismatchItems.forEach { (itm, totalStk, varSum) ->
+                            val diff = AccountingEngine.round2(totalStk - varSum)
+                            val diffStr = if (diff >= 0) "+$diff" else "$diff"
+                            Surface(
+                                color = WarningOrange.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.fillMaxWidth().let { m -> if (onOpenItem != null) m.clickable { onOpenItem(itm) } else m }
+                            ) {
+                                Text(
+                                    "• ${itm.name}\n  Total: ${"%.2f".format(Locale.US, totalStk)} | Sizes Sum: ${"%.2f".format(Locale.US, varSum)} (Diff: $diffStr)",
+                                    fontSize = 10.5.sp,
+                                    color = TextDark,
+                                    lineHeight = 14.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (audit.negativeVariantItems.isNotEmpty() && audit.negativeStockItems.isEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)) {
+                        Text("Negative Size Variants (info):", fontSize = 10.5.sp, color = WarningOrange, fontWeight = FontWeight.Bold)
+                        audit.negativeVariantItems.forEach { (itm, negList) ->
+                            Text(
+                                "• ${itm.name} (${negList.joinToString(", ")})",
+                                fontSize = 10.sp,
+                                color = TextMuted,
+                                lineHeight = 13.sp,
+                                modifier = Modifier.let { m -> if (onOpenItem != null) m.clickable { onOpenItem(itm) } else m }
+                            )
+                        }
+                    }
+                }
                 ReportRow("Unassigned Bank/UPI", "${audit.unassignedBankCount}", if (audit.unassignedBankCount > 0) WarningOrange else SuccessGreen)
                 ReportRow("Deleted-Bank Refs", "${audit.orphanedBankCount}", if (audit.orphanedBankCount > 0) WarningOrange else SuccessGreen)
                 ReportRow("Payment Row Drift", "${audit.badPaymentRowCount}", if (audit.badPaymentRowCount > 0) WarningOrange else SuccessGreen)
@@ -4035,6 +4091,15 @@ fun VerifyDataDialog(
                     }
                 }
                 if (fixableCount > 0) {
+                    if (audit.variantMismatchCount > 0) {
+                        Text(
+                            "Note: Auto-Fix dabane se pehle mismatch items tap karke check karein — Auto-Fix 'In Stock' ko 'Sizes Sum' ke barabar kar dega.",
+                            fontSize = 10.sp,
+                            color = WarningOrange,
+                            fontWeight = FontWeight.Medium,
+                            lineHeight = 13.5.sp
+                        )
+                    }
                     Spacer(Modifier.height(6.dp))
                     Button(
                         onClick = { onAutoFix(assignBankName.ifBlank { null }) },

@@ -1103,7 +1103,7 @@ private fun VariantRateCardEditDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
-                Text(item.name, fontWeight = FontWeight.Bold, fontSize = 15.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 19.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Text(
                     if (isWholesaleMode) "Editing Wholesale Variant Rates" else "Editing Retail Variant Rates",
                     fontSize = 11.sp,
