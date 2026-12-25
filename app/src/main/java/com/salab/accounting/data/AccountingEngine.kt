@@ -45,6 +45,64 @@ object AccountingEngine {
         return if (clean % 1.0 == 0.0) "${clean.toInt()}%"
         else "${"%.2f".format(java.util.Locale.US, clean).trimEnd('0').trimEnd('.')}%"
     }
+
+    val GST_STATES_LIST: List<String> = listOf(
+        "01-Jammu & Kashmir", "02-Himachal Pradesh", "03-Punjab", "04-Chandigarh",
+        "05-Uttarakhand", "06-Haryana", "07-Delhi", "08-Rajasthan",
+        "09-Uttar Pradesh", "10-Bihar", "11-Sikkim", "12-Arunachal Pradesh",
+        "13-Nagaland", "14-Manipur", "15-Mizoram", "16-Tripura",
+        "17-Meghalaya", "18-Assam", "19-West Bengal", "20-Jharkhand",
+        "21-Odisha", "22-Chhattisgarh", "23-Madhya Pradesh", "24-Gujarat",
+        "26-Dadra & Nagar Haveli", "27-Maharashtra", "29-Karnataka", "30-Goa",
+        "31-Lakshadweep", "32-Kerala", "33-Tamil Nadu", "34-Puducherry",
+        "35-Andaman & Nicobar", "36-Telangana", "37-Andhra Pradesh", "38-Ladakh"
+    )
+
+    fun gstStateCodeOf(raw: String): String {
+        val s = raw.trim()
+        if (s.length < 2) return ""
+        val first2 = s.take(2)
+        if (first2.all { it.isDigit() }) return first2
+        val byName = GST_STATES_LIST.firstOrNull {
+            it.substringAfter("-", it).equals(s, ignoreCase = true)
+        }
+        return byName?.take(2).orEmpty()
+    }
+
+    fun resolveGstStateFromGstin(gstin: String): String? {
+        val code = gstin.trim().take(2)
+        if (code.length != 2 || !code.all { it.isDigit() }) return null
+        return GST_STATES_LIST.firstOrNull { it.startsWith("$code-") }
+    }
+
+    fun normalizeGstState(rawState: String, fallback: String = "09-Uttar Pradesh"): String {
+        val clean = rawState.trim()
+        val fb = fallback.trim().ifBlank { "09-Uttar Pradesh" }
+        val normalizedFb = GST_STATES_LIST.firstOrNull {
+            it.equals(fb, true) || it.substringAfter("-", it).equals(fb, true)
+        } ?: GST_STATES_LIST.firstOrNull { fb.length >= 2 && fb.take(2).all { c -> c.isDigit() } && it.startsWith("${fb.take(2)}-") } ?: fb
+        if (clean.isBlank()) return normalizedFb
+        GST_STATES_LIST.firstOrNull { it.equals(clean, true) }?.let { return it }
+        GST_STATES_LIST.firstOrNull { it.substringAfter("-", it).equals(clean, true) }?.let { return it }
+        val code = gstStateCodeOf(clean)
+        if (code.length == 2) {
+            GST_STATES_LIST.firstOrNull { it.startsWith("$code-") }?.let { return it }
+        }
+        return clean
+    }
+
+    fun isInterStateGst(
+        firmState: String,
+        firmGstin: String,
+        supplyState: String,
+        partyGstin: String = ""
+    ): Boolean {
+        val firmCode = gstStateCodeOf(firmState).ifBlank { gstStateCodeOf(firmGstin) }
+        val supplyCode = gstStateCodeOf(supplyState)
+            .ifBlank { gstStateCodeOf(partyGstin) }
+            .ifBlank { firmCode }
+        return firmCode.length == 2 && supplyCode.length == 2 && firmCode != supplyCode
+    }
     private val billLineListType = object : TypeToken<List<BillLine>>() {}.type
     private val godownMapType = object : TypeToken<MutableMap<String, Double>>() {}.type
     private val prodUsedListType = object : TypeToken<List<ProdUsedItem>>() {}.type
