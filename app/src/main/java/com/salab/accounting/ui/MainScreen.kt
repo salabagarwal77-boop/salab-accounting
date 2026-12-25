@@ -115,8 +115,19 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     val openingPurchRates = remember(items) {
         AppPrefs.getOpeningPurchRatesMap(context, items)
     }
-    val liveRmRates = remember(items, txns, productions, openingPurchRates) {
-        AccountingEngine.computeRawMaterialCostRates(items, txns, productions, openingPurchRates)
+    val liveRmRates = remember(items, txns, productions, openingPurchRates, boms) {
+        AccountingEngine.computeRawMaterialCostRates(items, txns, productions, openingPurchRates, boms)
+    }
+
+    // Automatic Ind AS 2 Moving Weighted Average catch-up for existing items & saved BOM formulas
+    LaunchedEffect(activeFirmId, items.isNotEmpty(), txns.size, productions.size) {
+        val fid = activeFirmId ?: return@LaunchedEffect
+        if (items.isEmpty() || (txns.isEmpty() && productions.isEmpty())) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            val allIds = items.map { it.id }.toSet()
+            val opRates = AppPrefs.captureMissingOpeningPurchRates(context, items, allIds)
+            AccountingEngine.syncAllItemsAndBomsMovingAvg(db, fid, opRates)
+        }
     }
 
     var selectedTab by remember { mutableStateOf("parties") }
@@ -869,11 +880,12 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     )
                     val oldVar = AccountingEngine.parseProdVariant(oldProd)
                     val oldPay = AccountingEngine.parseProdPayMode(oldProd)
+                    val newPaySummary = AccountingEngine.summarizeExtraPayMode(extrasBatch, payMode, bankName).first
                     val diff = buildString {
                         if (oldProd.date != dt) append("Date ${oldProd.date}→$dt ")
                         if (kotlin.math.abs(oldProd.qtyProduced - qty) > 0.0001) append("Qty ${oldProd.qtyProduced}→$qty ")
                         if (oldVar != vName) append("Var ${oldVar.ifBlank { "Common" }}→${vName.ifBlank { "Common" }} ")
-                        if (oldPay != payMode) append("Pay $oldPay→$payMode ")
+                        if (oldPay != newPaySummary) append("Pay $oldPay→$newPaySummary ")
                         if (isEmpty()) append("Date: $dt • Qty: $qty")
                     }.trim()
                     AppPrefs.recordAuditLog(

@@ -42,7 +42,12 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 data class BomMaterial(val itemId: Long, val name: String, val unit: String, val qty: Double, val rate: Double)
-data class BomExtraCost(val name: String, val amount: Double)
+data class BomExtraCost(
+    val name: String,
+    val amount: Double,
+    val payMode: String? = null,
+    val bankName: String? = null
+)
 
 fun parseBomMaterials(json: String): List<BomMaterial> = try {
     val type = object : TypeToken<List<BomMaterial>>() {}.type
@@ -117,8 +122,8 @@ fun ManufacturingSheet(
     val openingRates = remember(items) {
         AppPrefs.getOpeningPurchRatesMap(context, items)
     }
-    val liveRmRates = remember(items, txns, productions, openingRates) {
-        AccountingEngine.computeRawMaterialCostRates(items, txns, productions, openingRates)
+    val liveRmRates = remember(items, txns, productions, openingRates, boms) {
+        AccountingEngine.computeRawMaterialCostRates(items, txns, productions, openingRates, boms)
     }
     var selectedSubTab by remember { mutableStateOf("boms") }
 
@@ -142,6 +147,7 @@ fun ManufacturingSheet(
             firmId = firmId,
             items = items,
             allBoms = boms,
+            banks = banks,
             liveRmRates = liveRmRates,
             existingBom = editingBom,
             preselectFgId = bomEditorPreselectFgId,
@@ -151,17 +157,16 @@ fun ManufacturingSheet(
                 editingBom = null
                 if (startInBomEditor) onBack()
             },
-            onDelete = editingBom?.let { target ->
-                {
-                    onDeleteBom(target)
-                    showBomEditor = false
-                    editingBom = null
-                    if (startInBomEditor) onBack()
-                }
+            onDelete = { target ->
+                onDeleteBom(target)
+                showBomEditor = false
+                editingBom = null
+                if (startInBomEditor) onBack()
             },
             onSave = { savedBom ->
+                val wasUpdate = boms.any { it.id == savedBom.id }
                 onSaveBom(savedBom)
-                Toast.makeText(context, if (editingBom == null) "BOM Formula Saved!" else "BOM Formula Updated!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, if (wasUpdate) "BOM Formula Updated!" else "New BOM Formula Saved!", Toast.LENGTH_SHORT).show()
                 showBomEditor = false
                 editingBom = null
                 if (startInBomEditor) onBack()
@@ -345,17 +350,24 @@ fun ManufacturingSheet(
                                                 fontSize = 11.sp,
                                                 color = TextMuted
                                             )
+                                            val saleR = fgItm?.saleRate ?: 0.0
+                                            val marginStr = if (saleR > 0.0) " • Est. Margin: ${fmtMfgAmt(saleR - liveUnitCost)}" else ""
                                             Text(
-                                                "Batch: ${fmtMfgAmt(batchCost)}  •  Unit Cost: ${fmtMfgAmt(unitCost)}",
+                                                "Batch (Avg): ${fmtMfgAmt(liveBatchCost)}  •  Unit: ${fmtMfgAmt(liveUnitCost)} / $unitLbl",
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = SuccessGreen
                                             )
                                             if (kotlin.math.abs(liveUnitCost - unitCost) > 0.01) {
-                                                val saleR = fgItm?.saleRate ?: 0.0
-                                                val marginStr = if (saleR > 0.0) " • Est. Margin: ${fmtMfgAmt(saleR - liveUnitCost)}" else ""
                                                 Text(
-                                                    "Avg RM Cost: ${fmtMfgAmt(liveUnitCost)} / $unitLbl$marginStr",
+                                                    "Saved rate: ${fmtMfgAmt(unitCost)}$marginStr",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = BrandBlue
+                                                )
+                                            } else if (marginStr.isNotBlank()) {
+                                                Text(
+                                                    marginStr.removePrefix(" • "),
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.Medium,
                                                     color = BrandBlue
@@ -401,6 +413,12 @@ fun ManufacturingSheet(
                             val oh = AccountingEngine.parseProdOverhead(p)
                             val pv = AccountingEngine.parseProdVariant(p)
                             val payM = AccountingEngine.parseProdPayMode(p)
+                            val payBank = AccountingEngine.parseProdBankName(p)
+                            val payTag = when {
+                                payM == "Cost Only" -> ""
+                                payM == "Bank / UPI" && payBank.isNotBlank() -> " (Bank: $payBank)"
+                                else -> " ($payM)"
+                            }
                             Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -425,7 +443,7 @@ fun ManufacturingSheet(
                                             }
                                         }
                                         Text(
-                                            "${formatDisplayDateSlash(p.date)} • Unit: ${fmtMfgAmt(p.unitCost)}${if (oh > 0.01) " • OH: ${fmtMfgAmt(oh)}" else ""}${if (payM != "Cost Only") " ($payM)" else ""}",
+                                            "${formatDisplayDateSlash(p.date)} • Unit: ${fmtMfgAmt(p.unitCost)}${if (oh > 0.01) " • OH: ${fmtMfgAmt(oh)}" else ""}$payTag",
                                             fontSize = 11.sp,
                                             color = TextMuted
                                         )
@@ -504,12 +522,13 @@ fun BomFormulaEditorScreen(
     firmId: Long,
     items: List<ItemEntity>,
     allBoms: List<BomEntity>,
+    banks: List<BankEntity> = emptyList(),
     liveRmRates: Map<Long, AccountingEngine.LiveRmRate> = emptyMap(),
     existingBom: BomEntity? = null,
     preselectFgId: Long? = null,
     preselectVariant: String = "",
     onBack: () -> Unit,
-    onDelete: (() -> Unit)? = null,
+    onDelete: ((BomEntity) -> Unit)? = null,
     onSave: (BomEntity) -> Unit
 ) {
     val context = LocalContext.current
@@ -535,18 +554,38 @@ fun BomFormulaEditorScreen(
         )
     }
 
+    fun withAutoMovingAvg(rawMats: List<BomMaterial>): Pair<List<BomMaterial>, Int> {
+        var updatedCnt = 0
+        val out = rawMats.map { m ->
+            val r = liveRmRates[m.itemId]
+            if (r != null && r.hasCostHistory && r.weightedAvgRate > 0.0 && kotlin.math.abs(m.rate - r.weightedAvgRate) > 0.005) {
+                updatedCnt++
+                m.copy(rate = r.weightedAvgRate)
+            } else m
+        }
+        return out to updatedCnt
+    }
+
     val matchedExistingBom = remember(allBoms, selectedFg?.id, selectedVariant) {
         val fgId = selectedFg?.id ?: return@remember null
         val cleanV = selectedVariant.trim()
         allBoms.find { it.fgId == fgId && it.variantName.trim().equals(cleanV, ignoreCase = true) }
     }
-    val effectiveTargetBom = existingBom ?: matchedExistingBom
+    val isEditingMatchedBom = matchedExistingBom != null
+    val isCloningToNewVariant = existingBom != null && matchedExistingBom == null &&
+        !existingBom.variantName.trim().equals(selectedVariant.trim(), ignoreCase = true)
 
     var outQtyText by remember(existingBom?.id) { mutableStateOf(existingBom?.let { fmtMfgNum(it.outQty) } ?: "1") }
+    var autoUpdatedRmCount by remember(existingBom?.id) { mutableStateOf(0) }
+    var activeRateMode by remember(existingBom?.id) { mutableStateOf("WEIGHTED_AVG") }
 
     val mats = remember(existingBom?.id) {
         mutableStateListOf<BomMaterial>().apply {
-            existingBom?.let { addAll(parseBomMaterials(it.materialsJson)) }
+            existingBom?.let {
+                val (synced, cnt) = withAutoMovingAvg(parseBomMaterials(it.materialsJson))
+                autoUpdatedRmCount = cnt
+                addAll(synced)
+            }
         }
     }
     val extras = remember(existingBom?.id) {
@@ -558,10 +597,15 @@ fun BomFormulaEditorScreen(
     fun applyBomIntoEditor(b: BomEntity?) {
         if (b != null) {
             outQtyText = fmtMfgNum(b.outQty)
-            mats.clear(); mats.addAll(parseBomMaterials(b.materialsJson))
+            val (synced, cnt) = withAutoMovingAvg(parseBomMaterials(b.materialsJson))
+            autoUpdatedRmCount = cnt
+            activeRateMode = "WEIGHTED_AVG"
+            mats.clear(); mats.addAll(synced)
             extras.clear(); extras.addAll(parseBomExtras(b.extraListJson))
         } else {
             outQtyText = "1"
+            autoUpdatedRmCount = 0
+            activeRateMode = "WEIGHTED_AVG"
             mats.clear()
             extras.clear()
         }
@@ -573,6 +617,18 @@ fun BomFormulaEditorScreen(
             if (fgId != null) {
                 val hit = allBoms.find { it.fgId == fgId && it.variantName.trim().equals(selectedVariant.trim(), true) }
                 if (hit != null) applyBomIntoEditor(hit)
+            }
+        }
+    }
+
+    // Re-sync live Moving Avg whenever purchase/production history updates while editor is open in Auto Avg mode
+    LaunchedEffect(liveRmRates, activeRateMode) {
+        if (activeRateMode == "WEIGHTED_AVG" && mats.isNotEmpty() && liveRmRates.isNotEmpty()) {
+            val (synced, cnt) = withAutoMovingAvg(mats.toList())
+            if (cnt > 0) {
+                mats.clear()
+                mats.addAll(synced)
+                autoUpdatedRmCount = cnt
             }
         }
     }
@@ -599,7 +655,7 @@ fun BomFormulaEditorScreen(
                 },
                 title = {
                     Text(
-                        if (effectiveTargetBom == null) "New BOM Formula" else "Edit BOM Formula",
+                        when { isEditingMatchedBom -> "Edit BOM Formula"; isCloningToNewVariant -> "New BOM (${selectedVariant.ifBlank { "Common" }})"; else -> "New BOM Formula" },
                         fontWeight = FontWeight.Bold,
                         fontSize = 17.sp
                     )
@@ -632,19 +688,22 @@ fun BomFormulaEditorScreen(
         bottomBar = {
             Surface(color = Color.White, shadowElevation = 10.dp) {
                 Row(modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                    val targetToDelete = matchedExistingBom
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                             .background(Color.White)
-                            .clickable { if (onDelete != null) onDelete() else onBack() },
+                            .clickable {
+                                if (targetToDelete != null && onDelete != null) onDelete(targetToDelete) else onBack()
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            if (onDelete != null) "Delete" else "Cancel",
+                            if (targetToDelete != null && onDelete != null) "Delete" else "Cancel",
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
-                            color = if (onDelete != null) SaleRed else TextDark
+                            color = if (targetToDelete != null && onDelete != null) SaleRed else TextDark
                         )
                     }
                     Box(
@@ -657,11 +716,8 @@ fun BomFormulaEditorScreen(
                                 if (fg == null) {
                                     Toast.makeText(context, "Finished Good select karein", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    val targetId = if (existingBom != null && existingBom.fgId == fg.id && existingBom.variantName.trim().equals(selectedVariant.trim(), true)) {
-                                        existingBom.id
-                                    } else {
-                                        matchedExistingBom?.id ?: existingBom?.id ?: AccountingEngine.nextId()
-                                    }
+                                    // Strictly use matchedExistingBom.id OR fresh ID — NEVER overwrite another variant's BOM!
+                                    val targetId = matchedExistingBom?.id ?: AccountingEngine.nextId()
                                     onSave(
                                         BomEntity(
                                             id = targetId,
@@ -678,7 +734,18 @@ fun BomFormulaEditorScreen(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(if (effectiveTargetBom == null) "Save Formula" else "Update Formula", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
+                        Text(
+                            when {
+                                isEditingMatchedBom -> "Update Formula"
+                                isCloningToNewVariant -> "Save New (${selectedVariant.ifBlank { "Common" }})"
+                                else -> "Save Formula"
+                            },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.5.sp,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -730,8 +797,8 @@ fun BomFormulaEditorScreen(
                                 selected = selectedVariant.isBlank(),
                                 onClick = {
                                     selectedVariant = ""
-                                    if (existingBom == null) {
-                                        val exact = allBoms.find { it.fgId == selectedFg?.id && it.variantName.isBlank() }
+                                    val exact = allBoms.find { it.fgId == selectedFg?.id && it.variantName.isBlank() }
+                                    if (existingBom == null || exact != null) {
                                         applyBomIntoEditor(exact)
                                     }
                                 },
@@ -753,7 +820,17 @@ fun BomFormulaEditorScreen(
                             }
                         }
                     }
-                    if (matchedExistingBom != null && (existingBom == null || existingBom.id != matchedExistingBom.id)) {
+                    if (isCloningToNewVariant) {
+                        Surface(color = WarningOrange.copy(alpha = 0.14f), shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.45f)), modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                "${selectedVariant.ifBlank { "Common" }} ka abhi alag BOM nahi hai — '${existingBom?.variantName?.ifBlank { "Common" }}' ki values copy hui hain. Save karne par ${selectedVariant.ifBlank { "Common" }} ka naya BOM banega (purana safe rahega).",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextDark,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    } else if (matchedExistingBom != null && (existingBom == null || existingBom.id != matchedExistingBom.id)) {
                         Surface(color = BrandBlueLight, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                             Text(
                                 "Is item + variant ka BOM pehle se bana hai — Save karne par wahi formula update hoga (duplicate nahi banega).",
@@ -797,26 +874,36 @@ fun BomFormulaEditorScreen(
                     }
                     Text("Unit Cost: ${fmtMfgAmt(unitCost)} / ${selectedFg?.unit ?: "Unit"}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = SuccessGreen)
                     if (mats.isNotEmpty() && liveRmRates.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                            AssistChip(
+                        val statusText = when {
+                            activeRateMode == "LATEST" -> "Viewing Latest Purchase Rate (tap Auto Avg to restore)"
+                            activeRateMode == "MANUAL" -> "Custom manual rate active"
+                            autoUpdatedRmCount > 0 -> "Auto Moving Avg applied ($autoUpdatedRmCount RM auto-updated)"
+                            else -> "Rates synced with Moving Weighted Avg"
+                        }
+                        Text(statusText, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = if (activeRateMode == "WEIGHTED_AVG") BrandBlue else WarningOrange)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                            FilterChip(
+                                selected = activeRateMode == "WEIGHTED_AVG",
                                 onClick = {
-                                    val updated = mats.map { m ->
-                                        m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "WEIGHTED_AVG", liveRmRates))
-                                    }
+                                    activeRateMode = "WEIGHTED_AVG"
+                                    val (updated, cnt) = withAutoMovingAvg(mats.toList())
                                     mats.clear()
                                     mats.addAll(updated)
-                                    Toast.makeText(context, "BOM rates synced to Moving Avg Rate", Toast.LENGTH_SHORT).show()
+                                    autoUpdatedRmCount = cnt
+                                    Toast.makeText(context, "Auto Moving Avg applied!", Toast.LENGTH_SHORT).show()
                                 },
-                                label = { Text("Sync Avg Rate", fontSize = 10.5.sp) }
+                                label = { Text("Auto Avg", fontSize = 10.5.sp) }
                             )
-                            AssistChip(
+                            FilterChip(
+                                selected = activeRateMode == "LATEST",
                                 onClick = {
+                                    activeRateMode = "LATEST"
                                     val updated = mats.map { m ->
                                         m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "LATEST", liveRmRates))
                                     }
                                     mats.clear()
                                     mats.addAll(updated)
-                                    Toast.makeText(context, "BOM rates synced to Latest Purchase Rate", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Switched to Latest Purchase Rate", Toast.LENGTH_SHORT).show()
                                 },
                                 label = { Text("Latest Rate", fontSize = 10.5.sp) }
                             )
@@ -848,6 +935,7 @@ fun BomFormulaEditorScreen(
                 mats.forEachIndexed { idx, m ->
                     MfgRawMaterialCard(
                         mat = m,
+                        liveRateInfo = liveRmRates[m.itemId],
                         onEdit = { editingRmIdx = idx; showAddRmDialog = true },
                         onDelete = { mats.removeAt(idx) }
                     )
@@ -858,7 +946,7 @@ fun BomFormulaEditorScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Additional Cost (${extras.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextDark)
-                    Text("For ${fmtMfgNum(outQtyVal)} ${selectedFg?.unit ?: "Unit"} ${selectedFg?.name ?: ""}", fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("For ${fmtMfgNum(outQtyVal)} ${selectedFg?.unit ?: "Unit"} ${selectedFg?.name ?: ""}${if (selectedVariant.isNotBlank()) " ($selectedVariant)" else ""}", fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Surface(
                     color = BrandBlueLight,
@@ -877,6 +965,8 @@ fun BomFormulaEditorScreen(
                 extras.forEachIndexed { idx, ex ->
                     MfgExtraCostCard(
                         extra = ex,
+                        fallbackPayMode = "",
+                        fallbackBankName = "",
                         onEdit = { editingExtraIdx = idx; showAddExtraDialog = true },
                         onDelete = { extras.removeAt(idx) }
                     )
@@ -893,6 +983,10 @@ fun BomFormulaEditorScreen(
             existing = editingRmIdx?.let { mats.getOrNull(it) },
             onDismiss = { showAddRmDialog = false; editingRmIdx = null },
             onSave = { updated ->
+                val rInfo = liveRmRates[updated.itemId]
+                if (rInfo != null && rInfo.hasCostHistory && kotlin.math.abs(updated.rate - rInfo.weightedAvgRate) > 0.01) {
+                    activeRateMode = if (kotlin.math.abs(updated.rate - rInfo.latestRate) <= 0.01) "LATEST" else "MANUAL"
+                }
                 val idx = editingRmIdx
                 if (idx != null && idx in mats.indices) mats[idx] = updated else mats.add(updated)
                 showAddRmDialog = false
@@ -904,6 +998,10 @@ fun BomFormulaEditorScreen(
     if (showAddExtraDialog) {
         AddEditExtraCostDialog(
             existing = editingExtraIdx?.let { extras.getOrNull(it) },
+            banks = banks,
+            defaultPayMode = "Cash",
+            defaultBankName = banks.firstOrNull()?.name ?: "",
+            helperNote = "Ye default payment mode formula me save hoga — batch banate waqt bhi badal sakte hain.",
             onDismiss = { showAddExtraDialog = false; editingExtraIdx = null },
             onSave = { updated ->
                 val idx = editingExtraIdx
@@ -1005,7 +1103,8 @@ fun ManufacturingProduceScreen(
     }
     var unit by remember(selectedFg?.id) { mutableStateOf(selectedFg?.unit?.ifBlank { "Box" } ?: "Box") }
     var payMode by remember(editingProduction?.id) {
-        mutableStateOf(editingProduction?.let { AccountingEngine.parseProdPayMode(it) } ?: "Cost Only")
+        val saved = editingProduction?.let { AccountingEngine.parseProdPayMode(it) } ?: "Cost Only"
+        mutableStateOf(if (saved == "Split") "Cash" else saved)
     }
     var payModeTouched by remember(editingProduction?.id) { mutableStateOf(editingProduction != null) }
     var selectedBank by remember(editingProduction?.id, banks.size) {
@@ -1034,12 +1133,22 @@ fun ManufacturingProduceScreen(
                 } else m
             }
             baseMats.addAll(parsedMats)
-            baseExtras.addAll(parseBomExtras(bom.extraListJson))
+            val loadedExtras = parseBomExtras(bom.extraListJson)
+            baseExtras.addAll(loadedExtras)
+            if (loadedExtras.any { !it.payMode.isNullOrBlank() }) {
+                val (sumMode, sumBank) = AccountingEngine.summarizeExtraPayMode(loadedExtras, "Cash", selectedBank?.name ?: "")
+                if (!payModeTouched) {
+                    payMode = if (sumMode == "Split") "Cash" else sumMode
+                }
+                if (sumBank.isNotBlank()) {
+                    banks.find { it.name.equals(sumBank, true) }?.let { selectedBank = it }
+                }
+            } else if (!payModeTouched) {
+                payMode = if (baseExtras.any { it.amount > 0.005 }) "Cash" else "Cost Only"
+            }
         } else {
             baseOutQty = 1.0
-        }
-        if (!payModeTouched) {
-            payMode = if (baseExtras.any { it.amount > 0.005 }) "Cash" else "Cost Only"
+            if (!payModeTouched) payMode = "Cost Only"
         }
     }
 
@@ -1133,8 +1242,18 @@ fun ManufacturingProduceScreen(
                             Toast.makeText(context, "Variant / Size select karein", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
-                        if (exTotalCost > 0.009 && payMode == "Bank / UPI" && selectedBank == null) {
-                            Toast.makeText(context, "Pehle Bank Account select/add karein ya Cash chunein", Toast.LENGTH_LONG).show()
+                        val fallbackBankName = selectedBank?.name ?: ""
+                        val missingBankItem = scaledExtras.firstOrNull { ex ->
+                            ex.amount > 0.009 &&
+                                AccountingEngine.resolveExtraPayMode(ex, payMode) == "Bank / UPI" &&
+                                AccountingEngine.resolveExtraBankName(ex, fallbackBankName, payMode).isBlank()
+                        }
+                        if (missingBankItem != null) {
+                            Toast.makeText(
+                                context,
+                                "\"${missingBankItem.name}\" ke liye Bank Account select/add karein ya Cash chunein",
+                                Toast.LENGTH_LONG
+                            ).show()
                             return@Button
                         }
                         val bomToUse = activeBom?.copy(
@@ -1395,6 +1514,7 @@ fun ManufacturingProduceScreen(
                     scaledMats.forEachIndexed { idx, sm ->
                         MfgRawMaterialCard(
                             mat = sm,
+                            liveRateInfo = liveRmRates[sm.itemId],
                             onEdit = { editingRmIdx = idx; showRmDialog = true },
                             onDelete = { baseMats.removeAt(idx) }
                         )
@@ -1424,7 +1544,14 @@ fun ManufacturingProduceScreen(
                     }
                 }
 
-                // Prominent Labour / Additional Cost Payment Mode Card (Cash / Bank / Cost Only)
+                // Prominent Labour / Additional Cost Payment Mode Card (Split-aware + Apply to All!)
+                val fbBank = selectedBank?.name ?: ""
+                val (summaryExtraMode, summaryExtraBank) = AccountingEngine.summarizeExtraPayMode(scaledExtras, payMode, fbBank)
+                val isSplitMode = summaryExtraMode == "Split"
+                val hasAnyBankExtra = scaledExtras.any { it.amount > 0.009 && AccountingEngine.resolveExtraPayMode(it, payMode) == "Bank / UPI" }
+                val overheadPostings = AccountingEngine.buildMfgOverheadPostings(scaledExtras, payMode, fbBank)
+                val costOnlySum = scaledExtras.filter { it.amount > 0.009 && AccountingEngine.resolveExtraPayMode(it, payMode) == "Cost Only" }.sumOf { it.amount }
+
                 Surface(
                     color = Color.White,
                     shape = RoundedCornerShape(12.dp),
@@ -1435,12 +1562,30 @@ fun ManufacturingProduceScreen(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            "Labour / Additional Cost Payment From",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextDark
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Labour / Additional Cost Payment From",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextDark,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isSplitMode) {
+                                Surface(color = BrandBlueLight, shape = RoundedCornerShape(6.dp)) {
+                                    Text(
+                                        "SPLIT",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = BrandBlue,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1450,36 +1595,50 @@ fun ManufacturingProduceScreen(
                                 "Bank / UPI" to "Bank / UPI",
                                 "Cost Only" to "Cost Only (Unpaid)"
                             ).forEach { (pmKey, pmLabel) ->
+                                val chipSelected = !isSplitMode && summaryExtraMode == pmKey
                                 FilterChip(
-                                    selected = payMode == pmKey,
+                                    selected = chipSelected,
                                     onClick = {
                                         payModeTouched = true
                                         payMode = pmKey
+                                        val bTarget = if (pmKey == "Bank / UPI") selectedBank?.name?.takeIf { it.isNotBlank() } else null
+                                        for (i in baseExtras.indices) {
+                                            baseExtras[i] = baseExtras[i].copy(payMode = pmKey, bankName = bTarget)
+                                        }
                                     },
                                     label = {
                                         Text(
                                             pmLabel,
                                             fontSize = 12.sp,
-                                            fontWeight = if (payMode == pmKey) FontWeight.Bold else FontWeight.Normal
+                                            fontWeight = if (chipSelected) FontWeight.Bold else FontWeight.Normal
                                         )
                                     }
                                 )
                             }
                         }
-                        if (payMode == "Bank / UPI") {
+                        if (hasAnyBankExtra || (!isSplitMode && summaryExtraMode == "Bank / UPI")) {
                             if (banks.isNotEmpty()) {
+                                val shownBank = if (summaryExtraBank.isNotBlank()) summaryExtraBank else (selectedBank?.name ?: "Select Bank")
                                 ExposedDropdownMenuBox(expanded = bankExp, onExpandedChange = { bankExp = !bankExp }) {
                                     OutlinedTextField(
-                                        value = selectedBank?.name ?: "Select Bank",
+                                        value = shownBank,
                                         onValueChange = {},
                                         readOnly = true,
-                                        label = { Text("Paid From Bank Account *") },
+                                        label = { Text(if (isSplitMode) "Default Bank (Apply to Bank items)" else "Paid From Bank Account *") },
                                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = bankExp) },
                                         modifier = Modifier.menuAnchor().fillMaxWidth()
                                     )
                                     ExposedDropdownMenu(expanded = bankExp, onDismissRequest = { bankExp = false }) {
                                         banks.forEach { b ->
-                                            DropdownMenuItem(text = { Text(b.name) }, onClick = { selectedBank = b; bankExp = false })
+                                            DropdownMenuItem(text = { Text(b.name) }, onClick = {
+                                                selectedBank = b
+                                                bankExp = false
+                                                for (i in baseExtras.indices) {
+                                                    if (AccountingEngine.resolveExtraPayMode(baseExtras[i], payMode) == "Bank / UPI") {
+                                                        baseExtras[i] = baseExtras[i].copy(payMode = "Bank / UPI", bankName = b.name)
+                                                    }
+                                                }
+                                            })
                                         }
                                     }
                                 }
@@ -1492,18 +1651,39 @@ fun ManufacturingProduceScreen(
                                 )
                             }
                         }
-                        val impactHint = when {
-                            exTotalCost <= 0.009 -> "Upar '+ Add More' se Labour ya Additional Cost amount dalein."
-                            payMode == "Cash" -> "Cash In-Hand se ${fmtMfgAmt(exTotalCost)} minus hoga (Mfg Overhead entry)."
-                            payMode == "Bank / UPI" -> "${selectedBank?.name ?: "Selected Bank"} se ${fmtMfgAmt(exTotalCost)} minus hoga."
-                            else -> "Sirf Unit MFG Cost me judega — Cash ya Bank balance kam nahi hoga."
+                        if (exTotalCost <= 0.009) {
+                            Text(
+                                "Upar '+ Add More' se Labour ya Additional Cost amount dalein.",
+                                fontSize = 11.sp,
+                                color = TextMuted
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                overheadPostings.forEach { post ->
+                                    val acctLabel = if (post.payMode == "Cash") "Cash In-Hand" else post.bankName.ifBlank { "Bank (Select!)" }
+                                    Text(
+                                        "• $acctLabel se ${fmtMfgAmt(post.amount)} minus hoga (${post.items.joinToString(", ") { it.name }})",
+                                        fontSize = 11.sp,
+                                        color = if (post.payMode == "Bank / UPI" && post.bankName.isBlank()) SaleRed else SuccessGreen,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                if (costOnlySum > 0.009) {
+                                    Text(
+                                        "• Cost Only (Unpaid): ${fmtMfgAmt(costOnlySum)} — sirf Unit MFG Cost me judega",
+                                        fontSize = 11.sp,
+                                        color = TextMuted
+                                    )
+                                }
+                                if (scaledExtras.size > 1) {
+                                    Text(
+                                        "Tip: Alag-alag mode ke liye neeche kisi bhi cost card par tap karein.",
+                                        fontSize = 10.sp,
+                                        color = BrandBlue
+                                    )
+                                }
+                            }
                         }
-                        Text(
-                            impactHint,
-                            fontSize = 11.sp,
-                            color = if (exTotalCost > 0.009 && payMode != "Cost Only") SuccessGreen else TextMuted,
-                            fontWeight = if (exTotalCost > 0.009 && payMode != "Cost Only") FontWeight.SemiBold else FontWeight.Normal
-                        )
                     }
                 }
 
@@ -1511,6 +1691,8 @@ fun ManufacturingProduceScreen(
                     scaledExtras.forEachIndexed { idx, ex ->
                         MfgExtraCostCard(
                             extra = ex,
+                            fallbackPayMode = payMode,
+                            fallbackBankName = fbBank,
                             onEdit = { editingExtraIdx = idx; showExtraDialog = true },
                             onDelete = { baseExtras.removeAt(idx) }
                         )
@@ -1582,14 +1764,24 @@ fun ManufacturingProduceScreen(
         val currentEditScaled = editingExtraIdx?.let { scaledExtras.getOrNull(it) }
         AddEditExtraCostDialog(
             existing = currentEditScaled,
+            banks = banks,
+            defaultPayMode = currentEditScaled?.let { AccountingEngine.resolveExtraPayMode(it, payMode) } ?: payMode.ifBlank { "Cash" },
+            defaultBankName = selectedBank?.name ?: banks.firstOrNull()?.name.orEmpty(),
+            helperNote = "Is batch me isi account se amount adjust hoga (baaki cost heads alag rakh sakte hain).",
             onDismiss = { showExtraDialog = false; editingExtraIdx = null },
             onSave = { updatedBatchEx ->
                 val f = displayFactor.coerceAtLeast(0.001)
                 val normalizedEx = updatedBatchEx.copy(amount = updatedBatchEx.amount / f)
                 val idx = editingExtraIdx
                 if (idx != null && idx in baseExtras.indices) baseExtras[idx] = normalizedEx else baseExtras.add(normalizedEx)
-                if (!payModeTouched && baseExtras.any { it.amount > 0.005 }) {
-                    payMode = "Cash"
+                if (!updatedBatchEx.payMode.isNullOrBlank()) {
+                    payModeTouched = true
+                    if (baseExtras.size == 1) {
+                        payMode = updatedBatchEx.payMode
+                        if (updatedBatchEx.payMode == "Bank / UPI" && !updatedBatchEx.bankName.isNullOrBlank()) {
+                            banks.find { it.name.equals(updatedBatchEx.bankName, true) }?.let { selectedBank = it }
+                        }
+                    }
                 }
                 showExtraDialog = false
                 editingExtraIdx = null
@@ -1603,6 +1795,7 @@ fun ManufacturingProduceScreen(
 @Composable
 private fun MfgRawMaterialCard(
     mat: BomMaterial,
+    liveRateInfo: AccountingEngine.LiveRmRate? = null,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -1637,6 +1830,23 @@ private fun MfgRawMaterialCard(
                     Text(fmtMfgAmt(mat.qty * mat.rate), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
                 }
             }
+            if (liveRateInfo != null && liveRateInfo.hasCostHistory && liveRateInfo.weightedAvgRate > 0.0) {
+                val isAvg = kotlin.math.abs(mat.rate - liveRateInfo.weightedAvgRate) <= 0.01
+                val isLatest = !isAvg && kotlin.math.abs(mat.rate - liveRateInfo.latestRate) <= 0.01
+                val badgeText = when {
+                    isAvg && kotlin.math.abs(liveRateInfo.latestRate - liveRateInfo.weightedAvgRate) > 0.01 ->
+                        "Moving Avg (Auto)  •  Latest: ${fmtMfgAmt(liveRateInfo.latestRate)}"
+                    isAvg -> "Moving Avg (Auto)"
+                    isLatest -> "Latest Purchase  •  Avg: ${fmtMfgAmt(liveRateInfo.weightedAvgRate)}"
+                    else -> "Manual  •  Avg: ${fmtMfgAmt(liveRateInfo.weightedAvgRate)}  •  Latest: ${fmtMfgAmt(liveRateInfo.latestRate)}"
+                }
+                Text(
+                    badgeText,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isAvg) SuccessGreen else BrandBlue
+                )
+            }
         }
     }
 }
@@ -1644,9 +1854,28 @@ private fun MfgRawMaterialCard(
 @Composable
 private fun MfgExtraCostCard(
     extra: BomExtraCost,
+    fallbackPayMode: String = "",
+    fallbackBankName: String = "",
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val hasExplicit = !extra.payMode.isNullOrBlank()
+    val effMode = if (hasExplicit || fallbackPayMode.isNotBlank()) {
+        AccountingEngine.resolveExtraPayMode(extra, fallbackPayMode.ifBlank { "Cost Only" })
+    } else ""
+    val effBank = if (effMode == "Bank / UPI") {
+        AccountingEngine.resolveExtraBankName(extra, fallbackBankName, fallbackPayMode.ifBlank { "Bank / UPI" })
+    } else ""
+    val (pillBg, pillFg, pillText) = when (effMode) {
+        "Cash" -> Triple(SuccessGreen.copy(alpha = 0.12f), SuccessGreen, "Cash")
+        "Bank / UPI" -> Triple(
+            BrandBlueLight,
+            BrandBlue,
+            if (effBank.isNotBlank()) "Bank: $effBank" else "Bank / UPI"
+        )
+        "Cost Only" -> Triple(Color(0xFFF1F5F9), Color(0xFF475569), "Cost Only")
+        else -> Triple(Color(0xFFF1F5F9), TextMuted, "Default on batch")
+    }
     Surface(
         color = Color.White,
         shape = RoundedCornerShape(12.dp),
@@ -1664,9 +1893,26 @@ private fun MfgExtraCostCard(
                     Icon(Icons.Default.DeleteOutline, contentDescription = "Remove Cost", tint = TextMuted, modifier = Modifier.size(20.dp))
                 }
             }
-            Column {
-                Text("Estimated Cost", fontSize = 11.5.sp, color = TextMuted)
-                Text(fmtMfgAmt(extra.amount), fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Column {
+                    Text("Estimated Cost", fontSize = 11.5.sp, color = TextMuted)
+                    Text(fmtMfgAmt(extra.amount), fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                }
+                Surface(color = pillBg, shape = RoundedCornerShape(8.dp)) {
+                    Text(
+                        pillText,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = pillFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
     }
@@ -1742,12 +1988,19 @@ private fun AddEditRawMaterialDialog(
                 )
                 val liveInfo = selItem?.let { liveRmRates[it.id] }
                 if (liveInfo != null && (liveInfo.latestRate > 0.0 || liveInfo.weightedAvgRate > 0.0)) {
-                    Text(
-                        "Moving Avg: ${fmtMfgAmt(liveInfo.weightedAvgRate)}  •  Latest Purchase: ${fmtMfgAmt(liveInfo.latestRate)}",
-                        fontSize = 11.sp,
-                        color = SuccessGreen,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AssistChip(
+                            onClick = { rateText = fmtMfgNum(liveInfo.weightedAvgRate) },
+                            label = { Text("Avg: ${fmtMfgAmt(liveInfo.weightedAvgRate)}", fontSize = 10.5.sp, color = SuccessGreen) }
+                        )
+                        AssistChip(
+                            onClick = { rateText = fmtMfgNum(liveInfo.latestRate) },
+                            label = { Text("Latest: ${fmtMfgAmt(liveInfo.latestRate)}", fontSize = 10.5.sp, color = BrandBlue) }
+                        )
+                    }
                 }
                 val q = qtyText.toDoubleOrNull() ?: 0.0
                 val r = rateText.toDoubleOrNull() ?: 0.0
@@ -1768,29 +2021,133 @@ private fun AddEditRawMaterialDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddEditExtraCostDialog(
     existing: BomExtraCost?,
+    banks: List<BankEntity> = emptyList(),
+    defaultPayMode: String = "Cash",
+    defaultBankName: String = "",
+    helperNote: String = "",
     onDismiss: () -> Unit,
     onSave: (BomExtraCost) -> Unit
 ) {
+    val context = LocalContext.current
     var name by remember(existing) { mutableStateOf(existing?.name ?: "Labour Charge") }
     var amtText by remember(existing) { mutableStateOf(existing?.let { fmtMfgNum(it.amount) } ?: "") }
+    var selMode by remember(existing, defaultPayMode) {
+        val init = existing?.payMode?.takeIf { it in listOf("Cash", "Bank / UPI", "Cost Only") }
+            ?: defaultPayMode.takeIf { it in listOf("Cash", "Bank / UPI", "Cost Only") }
+            ?: "Cash"
+        mutableStateOf(init)
+    }
+    var selBank by remember(existing, banks.size, defaultBankName) {
+        val savedB = existing?.bankName?.trim().orEmpty().ifBlank { defaultBankName.trim() }
+        mutableStateOf(banks.find { it.name.equals(savedB, true) } ?: banks.firstOrNull())
+    }
+    var bankMenuExp by remember { mutableStateOf(false) }
+
+    val parsedAmt = amtText.toDoubleOrNull() ?: 0.0
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "Add Additional Cost" else "Edit Additional Cost", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Cost Name (e.g. Labour Charge)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = amtText, onValueChange = { amtText = it }, label = { Text("Estimated Cost (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Cost Name (e.g. Labour Charge)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = amtText,
+                    onValueChange = { amtText = it },
+                    label = { Text("Estimated Cost (₹)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                HorizontalDivider(color = Color(0xFFF1F5F9))
+                Text("Payment From", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "Cash" to "Cash",
+                        "Bank / UPI" to "Bank / UPI",
+                        "Cost Only" to "Cost Only"
+                    ).forEach { (k, lbl) ->
+                        FilterChip(
+                            selected = selMode == k,
+                            onClick = { selMode = k },
+                            label = { Text(lbl, fontSize = 11.5.sp, fontWeight = if (selMode == k) FontWeight.Bold else FontWeight.Normal) }
+                        )
+                    }
+                }
+                if (selMode == "Bank / UPI") {
+                    if (banks.isNotEmpty()) {
+                        ExposedDropdownMenuBox(expanded = bankMenuExp, onExpandedChange = { bankMenuExp = !bankMenuExp }) {
+                            OutlinedTextField(
+                                value = selBank?.name ?: "Select Bank",
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Paid From Bank Account *") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = bankMenuExp) },
+                                modifier = Modifier.menuAnchor().fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(expanded = bankMenuExp, onDismissRequest = { bankMenuExp = false }) {
+                                banks.forEach { b ->
+                                    DropdownMenuItem(text = { Text(b.name) }, onClick = { selBank = b; bankMenuExp = false })
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            "Abhi koi Bank Account add nahi hai — Drawer → Bank Accounts me Bank add karein ya Cash chunein.",
+                            fontSize = 11.sp,
+                            color = SaleRed,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                val impactLine = when (selMode) {
+                    "Cash" -> if (parsedAmt > 0.009) "Cash In-Hand se ${fmtMfgAmt(parsedAmt)} minus hoga." else "Manufacturing par Cash In-Hand se minus hoga."
+                    "Bank / UPI" -> if (parsedAmt > 0.009) "${selBank?.name ?: "Selected Bank"} se ${fmtMfgAmt(parsedAmt)} minus hoga." else "Manufacturing par selected Bank se minus hoga."
+                    else -> "Sirf Unit MFG Cost me judega — Cash/Bank kam nahi hoga."
+                }
+                Text(
+                    impactLine,
+                    fontSize = 11.sp,
+                    color = if (selMode == "Bank / UPI" && banks.isEmpty()) SaleRed else if (selMode != "Cost Only") SuccessGreen else TextMuted,
+                    fontWeight = if (selMode != "Cost Only") FontWeight.SemiBold else FontWeight.Normal
+                )
+                if (helperNote.isNotBlank()) {
+                    Text(helperNote, fontSize = 10.sp, color = TextMuted)
+                }
             }
         },
         confirmButton = {
             Button(onClick = {
                 val a = amtText.toDoubleOrNull() ?: 0.0
-                if (name.isNotBlank() && a >= 0.0) {
-                    onSave(BomExtraCost(name.trim(), a))
+                if (name.isBlank() || a < 0.0) {
+                    Toast.makeText(context, "Cost Name aur valid amount dalein", Toast.LENGTH_SHORT).show()
+                } else if (selMode == "Bank / UPI" && selBank == null) {
+                    Toast.makeText(context, "Pehle Bank Account add/select karein ya Cash chunein", Toast.LENGTH_SHORT).show()
+                } else {
+                    onSave(
+                        BomExtraCost(
+                            name = name.trim(),
+                            amount = a,
+                            payMode = selMode,
+                            bankName = if (selMode == "Bank / UPI") selBank?.name else null
+                        )
+                    )
                 }
             }) { Text("Save") }
         },
