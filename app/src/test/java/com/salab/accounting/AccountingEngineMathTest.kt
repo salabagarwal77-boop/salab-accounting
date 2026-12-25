@@ -472,5 +472,68 @@ class AccountingEngineMathTest {
         )[2L]!!
         assertEquals(400.0, r4.weightedAvgRate, 0.01)
         assertEquals(500.0, r4.latestRate, 0.01)
+        assertTrue(r1.hasCostHistory)
+        assertTrue(r4.hasCostHistory)
+
+        // Case 5: Item with NO purchase/production history keeps manual BOM rate intact (hasCostHistory == false)
+        val sticker = ItemEntity(id = 3L, firmId = 1L, name = "Sticker", stock = 500.0, purchRate = 0.0)
+        val rSticker = AccountingEngine.computeRawMaterialCostRates(listOf(sticker), listOf(buy1))[3L]!!
+        assertTrue(!rSticker.hasCostHistory)
+        assertEquals(0.0, rSticker.weightedAvgRate, 0.01)
+
+        // Case 6: Legacy production without [USED] note still deducts RM using BOM fallback for exact Moving Avg
+        val legacyBom = BomEntity(
+            id = 55L, firmId = 1L, fgId = 99L, fgName = "Bloomer", outQty = 10.0,
+            materialsJson = """[{"itemId":1,"name":"Cloth","unit":"Kg","qty":18.0,"rate":355.0}]"""
+        )
+        val legacyProd = com.salab.accounting.data.ProductionEntity(
+            id = 501L, firmId = 1L, bomId = 55L, fgId = 99L, fgName = "Bloomer",
+            qtyProduced = 500.0, totalCost = 319500.0, unitCost = 639.0,
+            date = "2026-12-05", note = ""
+        )
+        val rLegacy = AccountingEngine.computeRawMaterialCostRates(
+            listOf(clothAfterUse), listOf(buy1, buy2), listOf(legacyProd), emptyMap(), listOf(legacyBom)
+        )[1L]!!
+        assertEquals(395.0, rLegacy.weightedAvgRate, 0.01)
+        assertEquals(355500.0, rLegacy.onHandValue, 0.01)
+    }
+
+    @Test
+    fun mfgOverheadPostings_splitsPerCostModeAggregatesSameBankAndHandlesLegacy() {
+        val mixed = listOf(
+            com.salab.accounting.ui.BomExtraCost("Labour Charge", 41.0, payMode = "Cash"),
+            com.salab.accounting.ui.BomExtraCost("Packing", 25.0, payMode = "Bank / UPI", bankName = "HDFC"),
+            com.salab.accounting.ui.BomExtraCost("Transport", 15.0, payMode = "Bank / UPI", bankName = "HDFC"),
+            com.salab.accounting.ui.BomExtraCost("Stitching", 10.0, payMode = "Bank / UPI", bankName = "ICICI"),
+            com.salab.accounting.ui.BomExtraCost("Factory Rent", 20.0, payMode = "Cost Only")
+        )
+        val postings = AccountingEngine.buildMfgOverheadPostings(mixed, "Cash", "")
+        assertEquals(3, postings.size)
+        assertEquals("Cash", postings[0].payMode)
+        assertEquals(41.0, postings[0].amount, 0.001)
+        assertEquals("Bank / UPI", postings[1].payMode)
+        assertEquals("HDFC", postings[1].bankName)
+        assertEquals(40.0, postings[1].amount, 0.001)
+        assertEquals("Bank / UPI", postings[2].payMode)
+        assertEquals("ICICI", postings[2].bankName)
+        assertEquals(10.0, postings[2].amount, 0.001)
+        assertEquals("Split" to "", AccountingEngine.summarizeExtraPayMode(mixed, "Cash", ""))
+
+        // Legacy entries without payMode inherit fallback mode/bank cleanly
+        val legacy = listOf(
+            com.salab.accounting.ui.BomExtraCost("Labour Charge", 30.0),
+            com.salab.accounting.ui.BomExtraCost("Packing", 11.0)
+        )
+        val legacyPost = AccountingEngine.buildMfgOverheadPostings(legacy, "Bank / UPI", "SBI")
+        assertEquals(1, legacyPost.size)
+        assertEquals("Bank / UPI", legacyPost[0].payMode)
+        assertEquals("SBI", legacyPost[0].bankName)
+        assertEquals(41.0, legacyPost[0].amount, 0.001)
+        assertEquals("Bank / UPI" to "SBI", AccountingEngine.summarizeExtraPayMode(legacy, "Bank / UPI", "SBI"))
+
+        // Cost Only produces zero cash/bank postings
+        val unpaid = listOf(com.salab.accounting.ui.BomExtraCost("Labour", 50.0, payMode = "Cost Only"))
+        assertTrue(AccountingEngine.buildMfgOverheadPostings(unpaid, "Cash", "").isEmpty())
+        assertEquals("Cost Only" to "", AccountingEngine.summarizeExtraPayMode(unpaid, "Cash", ""))
     }
 }
