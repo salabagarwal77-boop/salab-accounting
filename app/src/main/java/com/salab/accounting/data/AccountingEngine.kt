@@ -179,7 +179,10 @@ object AccountingEngine {
         val tdsPayable: Double = 0.0,
         val tdsReceivable: Double = 0.0,
         val paymentDiscountNet: Double = 0.0,
-        val gstRoundOffMismatchCount: Int = 0
+        val gstRoundOffMismatchCount: Int = 0,
+        val negativeStockItems: List<ItemEntity> = emptyList(),
+        val variantMismatchItems: List<Triple<ItemEntity, Double, Double>> = emptyList(),
+        val negativeVariantItems: List<Pair<ItemEntity, List<String>>> = emptyList()
     )
 
     // ---------- SAFE BASE64 TAG HELPERS ----------
@@ -1569,23 +1572,54 @@ object AccountingEngine {
 
     // ---------- ATOMIC DB MUTATIONS (EVERY ENTRY / EDIT / DELETE ADJUSTS ALL TABLES!) ----------
 
-    private suspend fun applyStockDelta(dao: AppDao, itemId: Long, variantName: String, delta: Double) {
-        if (itemId == 0L || delta == 0.0) return
-        val fresh = dao.getItemById(itemId) ?: return
+    /**
+     * Pure helper preserving the invariant: whenever an item has variants,
+     * item.stock always equals variants.sumOf { it.stock }.
+     * Returns Pair(updatedItem, appliedVariantName).
+     */
+    fun applyVariantStockDeltaHelper(fresh: ItemEntity, variantName: String, delta: Double): Pair<ItemEntity, String> {
+        if (delta == 0.0) return fresh to variantName.trim()
         val cleanV = variantName.trim()
-        if (cleanV.isNotBlank()) {
-            val vars = parseVariants(fresh.variantsJson)
-            if (vars.any { it.name.trim().equals(cleanV, true) }) {
-                val updatedVars = vars.map { v ->
-                    if (v.name.trim().equals(cleanV, true)) v.copy(stock = v.stock + delta) else v
-                }
-                dao.insertItem(fresh.copy(stock = updatedVars.sumOf { it.stock }, variantsJson = variantsToJson(updatedVars)))
-            } else {
-                dao.insertItem(fresh.copy(stock = fresh.stock + delta))
-            }
-        } else {
-            dao.insertItem(fresh.copy(stock = fresh.stock + delta))
+        val vars = parseVariants(fresh.variantsJson)
+        if (vars.isEmpty()) {
+            return fresh.copy(stock = fresh.stock + delta) to ""
         }
+        if (cleanV.isNotBlank()) {
+            val matchedIdx = vars.indexOfFirst { it.name.trim().equals(cleanV, true) }
+            val updatedVars = if (matchedIdx >= 0) {
+                vars.mapIndexed { idx, v -> if (idx == matchedIdx) v.copy(stock = v.stock + delta) else v }
+            } else {
+                vars + SizeVariant(name = cleanV, stock = delta, rate = fresh.saleRate)
+            }
+            val exactName = if (matchedIdx >= 0) vars[matchedIdx].name else cleanV
+            return fresh.copy(stock = updatedVars.sumOf { it.stock }, variantsJson = variantsToJson(updatedVars)) to exactName
+        }
+        // Blank variantName on a variant-enabled item:
+        // 1) If only 1 variant exists, update it directly.
+        if (vars.size == 1) {
+            val only = vars[0].copy(stock = vars[0].stock + delta)
+            return fresh.copy(stock = only.stock, variantsJson = variantsToJson(listOf(only))) to only.name
+        }
+        // 2) If multiple variants exist, route to Common / Standard / Default / Unassigned bucket
+        //    so real garment sizes are never silently altered AND sum == stock stays intact.
+        val bucketIdx = vars.indexOfFirst {
+            it.name.trim().lowercase(Locale.US) in setOf("common", "standard", "default", "unassigned")
+        }
+        val updatedVars = if (bucketIdx >= 0) {
+            vars.mapIndexed { idx, v -> if (idx == bucketIdx) v.copy(stock = v.stock + delta) else v }
+        } else {
+            vars + SizeVariant(name = "Unassigned", stock = delta, rate = fresh.saleRate)
+        }
+        val appliedName = if (bucketIdx >= 0) vars[bucketIdx].name else "Unassigned"
+        return fresh.copy(stock = updatedVars.sumOf { it.stock }, variantsJson = variantsToJson(updatedVars)) to appliedName
+    }
+
+    private suspend fun applyStockDelta(dao: AppDao, itemId: Long, variantName: String, delta: Double): String {
+        if (itemId == 0L || delta == 0.0) return variantName.trim()
+        val fresh = dao.getItemById(itemId) ?: return variantName.trim()
+        val (updated, appliedVar) = applyVariantStockDeltaHelper(fresh, variantName, delta)
+        dao.insertItem(updated)
+        return appliedVar
     }
 
     private suspend fun applyGodownTransferMap(dao: AppDao, link: GodownXferLink, reverse: Boolean) {
@@ -2203,25 +2237,16 @@ object AccountingEngine {
             val usedSnapshot = mutableListOf<ProdUsedItem>()
             batchMats.forEach { m ->
                 if (m.qty > 0.0 && m.itemId != 0L) {
-                    applyStockDelta(dao, m.itemId, "", -m.qty)
-                    usedSnapshot.add(ProdUsedItem(itemId = m.itemId, qty = m.qty, isFg = false, appliedRate = m.rate))
+                    val appliedRmVar = applyStockDelta(dao, m.itemId, m.variantName.orEmpty(), -m.qty)
+                    usedSnapshot.add(ProdUsedItem(itemId = m.itemId, qty = m.qty, isFg = false, variantName = appliedRmVar, appliedRate = m.rate))
                 }
             }
             val fgFresh = dao.getItemById(bom.fgId)
             val prevRate = fgFresh?.purchRate ?: 0.0
             if (fgFresh != null) {
-                if (chosenVariant.isNotBlank()) {
-                    val curVars = parseVariants(fgFresh.variantsJson)
-                    val updVars = if (curVars.any { it.name.equals(chosenVariant, true) }) {
-                        curVars.map { v -> if (v.name.equals(chosenVariant, true)) v.copy(stock = v.stock + qtyToProduce) else v }
-                    } else {
-                        curVars + SizeVariant(name = chosenVariant, stock = qtyToProduce, rate = fgFresh.saleRate)
-                    }
-                    dao.insertItem(fgFresh.copy(stock = updVars.sumOf { it.stock }, purchRate = unitCost, variantsJson = variantsToJson(updVars)))
-                } else {
-                    dao.insertItem(fgFresh.copy(stock = fgFresh.stock + qtyToProduce, purchRate = unitCost))
-                }
-                usedSnapshot.add(ProdUsedItem(itemId = bom.fgId, qty = qtyToProduce, isFg = true, variantName = chosenVariant, prevPurchRate = prevRate))
+                val (updFg, appliedFgVar) = applyVariantStockDeltaHelper(fgFresh, chosenVariant, qtyToProduce)
+                dao.insertItem(updFg.copy(purchRate = unitCost))
+                usedSnapshot.add(ProdUsedItem(itemId = bom.fgId, qty = qtyToProduce, isFg = true, variantName = appliedFgVar, prevPurchRate = prevRate))
             }
             val prodNote = encodeProdFullNote(
                 baseNote = userNote,
@@ -2310,7 +2335,7 @@ object AccountingEngine {
                 }
             }
             used.filter { !it.isFg }.forEach { rm ->
-                applyStockDelta(dao, rm.itemId, "", rm.qty)
+                applyStockDelta(dao, rm.itemId, rm.variantName, rm.qty)
             }
         } else {
             val bom = dao.getBomById(latest.bomId)
@@ -2319,7 +2344,7 @@ object AccountingEngine {
             if (bom != null && bom.outQty > 0.0) {
                 val factor = latest.qtyProduced / bom.outQty
                 com.salab.accounting.ui.parseBomMaterials(bom.materialsJson).forEach { m ->
-                    applyStockDelta(dao, m.itemId, "", m.qty * factor)
+                    applyStockDelta(dao, m.itemId, m.variantName.orEmpty(), m.qty * factor)
                 }
             }
         }
@@ -2811,10 +2836,20 @@ object AccountingEngine {
         prods: List<ProductionEntity>
     ): FirmAuditReport {
         val bankNamesLower = banks.map { it.name.trim().lowercase() }.toSet()
-        val negStock = items.count { it.stock < -0.001 }
-        val varMis = items.count { itm ->
+        val negStockList = items.filter { it.stock < -0.001 }
+        val negStock = negStockList.size
+        val varMisList = items.mapNotNull { itm ->
             val vs = parseVariants(itm.variantsJson)
-            vs.isNotEmpty() && abs(vs.sumOf { it.stock } - itm.stock) > 0.01
+            if (vs.isEmpty()) null
+            else {
+                val sum = vs.sumOf { it.stock }
+                if (abs(sum - itm.stock) > 0.01) Triple(itm, itm.stock, sum) else null
+            }
+        }
+        val varMis = varMisList.size
+        val negVarList = items.mapNotNull { itm ->
+            val negVs = parseVariants(itm.variantsJson).filter { it.stock < -0.001 }.map { "${it.name}: ${round2(it.stock)}" }
+            if (negVs.isNotEmpty()) itm to negVs else null
         }
         val unassignedOnlyTxns = txns.filter { isUnassignedBankTxn(it) }
         val unassignedNet = txns.sumOf { unassignedBankImpactOf(it, bankNamesLower) }
@@ -2881,7 +2916,10 @@ object AccountingEngine {
             tdsPayable = tdsPay.coerceAtLeast(0.0),
             tdsReceivable = tdsRecv.coerceAtLeast(0.0),
             paymentDiscountNet = pnl.paymentDiscountReceived - pnl.paymentDiscountAllowed,
-            gstRoundOffMismatchCount = gstRoundOffDrift
+            gstRoundOffMismatchCount = gstRoundOffDrift,
+            negativeStockItems = negStockList,
+            variantMismatchItems = varMisList,
+            negativeVariantItems = negVarList
         )
     }
 

@@ -4410,6 +4410,7 @@ object NativeExportUtils {
             }
 
             val rawVariants = parseVariants(itm.variantsJson)
+                .filterNot { it.name.trim().equals("Unassigned", ignoreCase = true) }
                 .sortedWith { a, b -> compareSizeNames(a.name, b.name) }
 
             val rows: List<RateCardVariantRow> = if (rawVariants.isEmpty()) {
