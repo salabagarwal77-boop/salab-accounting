@@ -599,4 +599,24 @@ class AccountingEngineMathTest {
         assertEquals(410.0, mTotal, 0.001)
         assertEquals(400.0, mSum, 0.001)
     }
+
+    @Test
+    fun gstStateHelpers_resolveFromGstinNormalizeNamesAndDetectInterState() {
+        assertEquals("07-Delhi", AccountingEngine.resolveGstStateFromGstin("07ABCDE1234F1Z5"))
+        assertEquals("09-Uttar Pradesh", AccountingEngine.resolveGstStateFromGstin("09BRZPA7477E1Z5"))
+        assertEquals("27-Maharashtra", AccountingEngine.resolveGstStateFromGstin("27"))
+        assertEquals(null, AccountingEngine.resolveGstStateFromGstin("XXABCDE1234F1Z5"))
+        assertEquals(null, AccountingEngine.resolveGstStateFromGstin("0"))
+
+        assertEquals("07-Delhi", AccountingEngine.normalizeGstState("Delhi", "09-Uttar Pradesh"))
+        assertEquals("09-Uttar Pradesh", AccountingEngine.normalizeGstState("", "09-Uttar Pradesh"))
+        assertEquals("08-Rajasthan", AccountingEngine.normalizeGstState("08-Rajasthan", "09-Uttar Pradesh"))
+
+        assertTrue(!AccountingEngine.isInterStateGst("09-Uttar Pradesh", "09BRZPA7477E1Z5", "09-Uttar Pradesh"))
+        assertTrue(AccountingEngine.isInterStateGst("09-Uttar Pradesh", "09BRZPA7477E1Z5", "07-Delhi"))
+        assertTrue(AccountingEngine.isInterStateGst("", "09BRZPA7477E1Z5", "07-Delhi"))
+        assertTrue(AccountingEngine.isInterStateGst("09-Uttar Pradesh", "", "", "27ABCDE1234F1Z5"))
+        assertTrue(!AccountingEngine.isInterStateGst("09-Uttar Pradesh", "", "", ""))
+        assertEquals(36, AccountingEngine.GST_STATES_LIST.size)
+    }
 }
