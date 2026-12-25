@@ -5334,7 +5334,10 @@ object NativeExportUtils {
             sb.appendLine("-------------------")
             sb.appendLine("Overheads / Add. Costs:")
             extras.forEach { e ->
-                sb.appendLine("- ${e.name}: $cur ${formatIndianNumber(e.amount, dec, !ps.amountWithDecimal, grp)}")
+                val eMode = AccountingEngine.resolveExtraPayMode(e, payMode)
+                val eBank = AccountingEngine.resolveExtraBankName(e, bankName, payMode)
+                val eTag = if (eMode == "Bank / UPI" && eBank.isNotBlank()) "Bank: $eBank" else eMode
+                sb.appendLine("- ${e.name} [$eTag]: $cur ${formatIndianNumber(e.amount, dec, !ps.amountWithDecimal, grp)}")
             }
             sb.appendLine("Overhead Subtotal: $cur ${formatIndianNumber(exTotal, dec, !ps.amountWithDecimal, grp)}")
         }
@@ -5618,7 +5621,11 @@ object NativeExportUtils {
                     if (y + 18f > maxContentY) startContPage(withRmHeader = false)
                     if (idx % 2 == 1) canvas.drawRect(tLeft, y, tRight, y + 18f, zebraFill)
                     canvas.drawText("${idx + 1}", cIdx + 12f, y + 12.2f, cellC)
-                    val exNameFit = wrapTextToWidth(ex.name, cellP, tW - 140f, maxLines = 1).firstOrNull().orEmpty()
+                    val exMode = AccountingEngine.resolveExtraPayMode(ex, payMode)
+                    val exBank = AccountingEngine.resolveExtraBankName(ex, bankName, payMode)
+                    val exModeLbl = if (exMode == "Bank / UPI" && exBank.isNotBlank()) "Bank: $exBank" else exMode
+                    val exDisplayName = "${ex.name}  ($exModeLbl)"
+                    val exNameFit = wrapTextToWidth(exDisplayName, cellP, tW - 140f, maxLines = 1).firstOrNull().orEmpty()
                     canvas.drawText(exNameFit, cName + 4f, y + 12.2f, cellP)
                     canvas.drawText(formatIndianNumber(ex.amount, dec, !ps.amountWithDecimal, grp), cAmt - 6f, y + 12.2f, cellBoldR)
                     y += 18f
