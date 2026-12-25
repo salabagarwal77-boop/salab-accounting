@@ -1,7 +1,10 @@
 package com.salab.accounting
 
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +18,16 @@ import com.salab.accounting.ui.theme.SalabAccountingTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                Color.TRANSPARENT,
+                Color.argb(0x80, 0x1B, 0x1B, 0x1B)
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                Color.TRANSPARENT,
+                Color.argb(0x80, 0x1B, 0x1B, 0x1B)
+            )
+        )
         val db = AppDatabase.get(this)
         AppPrefs.getGeneralSettings(this)
         AppPrefs.getTransactionSettings(this)
