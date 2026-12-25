@@ -373,7 +373,7 @@ fun SalabSideDrawerContent(
 
             Spacer(Modifier.height(14.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Version : 1.0.0-phase73", fontSize = 12.sp, color = TextMuted)
+                Text("Version : 1.0.0-phase75", fontSize = 12.sp, color = TextMuted)
                 Text("Offline SQLite • Multi-Firm Edition", fontSize = 11.sp, color = TextMuted.copy(alpha = 0.75f))
             }
         }
@@ -1026,7 +1026,7 @@ fun CashInHandSheet(
         bottomBar = {
             Surface(color = Color.White.copy(alpha = 0.96f), shadowElevation = 10.dp) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     OutlinedButton(
@@ -1411,7 +1411,7 @@ fun BankAccountsSheet(
             bottomBar = {
                 Surface(color = Color.White.copy(alpha = 0.96f), shadowElevation = 10.dp) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         OutlinedButton(
@@ -2717,7 +2717,7 @@ fun SettingsHubScreen(
             }
         } else {
             Column(
-                modifier = Modifier.padding(padding).fillMaxSize().background(Color.White).verticalScroll(rememberScrollState()).padding(bottom = 28.dp)
+                modifier = Modifier.padding(padding).imePadding().fillMaxSize().background(Color.White).verticalScroll(rememberScrollState()).padding(bottom = 28.dp)
             ) {
                 when (selectedEntry.key) {
                     "general" -> {

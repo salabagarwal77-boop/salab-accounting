@@ -67,10 +67,13 @@ private fun fmtItemStock1(v: Double): String =
 
 // ---------- ADD / EDIT PARTY DIALOG (WITH PHONE / PAN / AADHAAR & INVOICE PRINT TOGGLES!) ----------
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddEditPartyDialog(
     firmId: Long,
     existing: PartyEntity?,
+    defaultState: String = "09-Uttar Pradesh",
+    firmGstin: String = "",
     onDismiss: () -> Unit,
     onSave: (PartyEntity) -> Unit
 ) {
@@ -80,10 +83,20 @@ fun AddEditPartyDialog(
         existing?.let { AppPrefs.getPartyMeta(context, it.id) } ?: PartyExtraMeta()
     }
 
+    val normalizedFirmState = remember(defaultState, firmGstin) {
+        val fromGstin = AccountingEngine.resolveGstStateFromGstin(firmGstin)
+        AccountingEngine.normalizeGstState(defaultState.ifBlank { fromGstin.orEmpty() }, "09-Uttar Pradesh")
+    }
     var name by remember(existing?.id) { mutableStateOf(existing?.name ?: "") }
     var phone by remember(existing?.id) { mutableStateOf(existing?.phone ?: "") }
     var showPhoneOnInv by remember(existing?.id) { mutableStateOf(existingMeta.showPhoneOnInv) }
     var gstin by remember(existing?.id) { mutableStateOf(existing?.gstin ?: "") }
+    var selectedState by remember(existing?.id, normalizedFirmState) {
+        val initRaw = existing?.state?.takeIf { it.isNotBlank() }
+            ?: existing?.gstin?.let { AccountingEngine.resolveGstStateFromGstin(it) }.orEmpty()
+        mutableStateOf(AccountingEngine.normalizeGstState(initRaw, normalizedFirmState))
+    }
+    var stateExpanded by remember { mutableStateOf(false) }
     var pan by remember(existing?.id) { mutableStateOf(existingMeta.pan) }
     var showPanOnInv by remember(existing?.id) { mutableStateOf(if (existing == null) ptyCfg.field2ShowInPrint else existingMeta.showPanOnInv) }
     var aadhar by remember(existing?.id) { mutableStateOf(existingMeta.aadhar) }
@@ -138,7 +151,92 @@ fun AddEditPartyDialog(
                 }
 
                 if (ptyCfg.gstinEnabled) {
-                    OutlinedTextField(value = gstin, onValueChange = { gstin = it.uppercase().take(15) }, label = { Text("GSTIN (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = gstin,
+                        onValueChange = { raw ->
+                            val prevPrefix = gstin.take(2)
+                            val up = raw.uppercase(Locale.US).filter { ch -> ch.isLetterOrDigit() }.take(15)
+                            gstin = up
+                            val newPrefix = up.take(2)
+                            if (newPrefix.length == 2 && newPrefix != prevPrefix) {
+                                AccountingEngine.resolveGstStateFromGstin(up)?.let { matched ->
+                                    selectedState = matched
+                                }
+                            }
+                        },
+                        label = { Text("GSTIN (Optional)") },
+                        placeholder = { Text("e.g. 07ABCDE1234F1Z5") },
+                        supportingText = if (gstin.length >= 2) {
+                            val matchedSt = AccountingEngine.resolveGstStateFromGstin(gstin)
+                            if (matchedSt != null) {
+                                { Text("GSTIN state code: $matchedSt", fontSize = 10.5.sp, color = BrandBlue) }
+                            } else null
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // Party State Selector (always visible — drives CGST+SGST vs IGST automatically on invoices!)
+                val gstinMatchedState = remember(gstin) { AccountingEngine.resolveGstStateFromGstin(gstin) }
+                val hasStateMismatch = gstinMatchedState != null &&
+                    AccountingEngine.gstStateCodeOf(gstinMatchedState) != AccountingEngine.gstStateCodeOf(selectedState)
+                val willBeInterState = remember(normalizedFirmState, firmGstin, selectedState, gstin) {
+                    AccountingEngine.isInterStateGst(normalizedFirmState, firmGstin, selectedState, gstin)
+                }
+                val firmCodeHint = AccountingEngine.gstStateCodeOf(normalizedFirmState).ifBlank { AccountingEngine.gstStateCodeOf(firmGstin) }
+                val partyCodeHint = AccountingEngine.gstStateCodeOf(selectedState)
+
+                ExposedDropdownMenuBox(
+                    expanded = stateExpanded,
+                    onExpandedChange = { stateExpanded = !stateExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = selectedState,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("State (for GST) *") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = stateExpanded) },
+                        supportingText = {
+                            if (hasStateMismatch) {
+                                Text(
+                                    "Dhyan dein: GSTIN code (${gstin.take(2)}) aur State (${partyCodeHint.ifBlank { "?" }}) alag hain.",
+                                    fontSize = 10.5.sp,
+                                    color = WarningOrange,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            } else {
+                                Text(
+                                    if (willBeInterState) "Inter-State ($firmCodeHint → $partyCodeHint) • IGST lagega"
+                                    else "Same State (${partyCodeHint.ifBlank { firmCodeHint }}) • CGST + SGST lagega",
+                                    fontSize = 10.5.sp,
+                                    color = if (willBeInterState) BrandBlue else SuccessGreen,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        },
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = stateExpanded,
+                        onDismissRequest = { stateExpanded = false }
+                    ) {
+                        INDIAN_GST_STATES.forEach { st ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        st,
+                                        fontWeight = if (st.equals(selectedState, true)) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (st.equals(selectedState, true)) BrandBlue else TextDark
+                                    )
+                                },
+                                onClick = {
+                                    selectedState = st
+                                    stateExpanded = false
+                                }
+                            )
+                        }
+                    }
                 }
 
                 if (ptyCfg.field1Enabled || ptyCfg.field2Enabled || ptyCfg.field3Enabled || ptyCfg.dateFieldEnabled) {
@@ -254,7 +352,7 @@ fun AddEditPartyDialog(
                                 gstin = gstin.trim().uppercase(),
                                 addr = addr.trim(),
                                 shipAddr = shipAddr.trim(),
-                                state = existing?.state ?: "09-Uttar Pradesh",
+                                state = AccountingEngine.normalizeGstState(selectedState, normalizedFirmState),
                                 groupName = groupName.trim().ifBlank { "General" },
                                 bal = existing?.bal ?: (balText.toDoubleOrNull() ?: 0.0),
                                 creditLimit = creditLimitText.toDoubleOrNull() ?: 0.0,
@@ -757,6 +855,7 @@ fun PartyDetailsSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .navigationBarsPadding()
                             .padding(horizontal = 10.dp, vertical = 9.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -864,6 +963,18 @@ fun PartyDetailsSheet(
                                 }
                                 if (ptyCfg.gstinEnabled && party.gstin.isNotBlank()) {
                                     Text("GSTIN: ${party.gstin}", fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (party.state.isNotBlank()) {
+                                    val isPartyInter = AccountingEngine.isInterStateGst(
+                                        firm?.state.orEmpty(), firm?.gstin.orEmpty(), party.state, party.gstin
+                                    )
+                                    Text(
+                                        "State: ${party.state} • ${if (isPartyInter) "IGST" else "CGST+SGST"}",
+                                        fontSize = 11.sp,
+                                        color = if (isPartyInter) BrandBlue else SuccessGreen,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.clickable { onEdit() }
+                                    )
                                 }
                                 if (ptyCfg.field1Enabled && partyMeta.aadhar.isNotBlank()) {
                                     Text("${ptyCfg.field1Label}: ${partyMeta.aadhar}${if (partyMeta.showAadharOnInv && ptyCfg.field1ShowInPrint) " (Inv ✓)" else " (Hidden)"}", fontSize = 11.sp, color = TextMuted)
@@ -1488,6 +1599,7 @@ fun ItemDetailsSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1967,7 +2079,7 @@ fun ItemEditorScreen(
         },
         bottomBar = {
             Surface(color = Color.White, shadowElevation = 10.dp) {
-                Row(modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                Row(modifier = Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp)) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -2006,6 +2118,7 @@ fun ItemEditorScreen(
         Column(
             modifier = Modifier
                 .padding(padding)
+                .imePadding()
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)

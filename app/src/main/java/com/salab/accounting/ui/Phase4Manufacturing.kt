@@ -739,7 +739,7 @@ fun BomFormulaEditorScreen(
         },
         bottomBar = {
             Surface(color = Color.White, shadowElevation = 10.dp) {
-                Row(modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                Row(modifier = Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp)) {
                     val targetToDelete = matchedExistingBom
                     Box(
                         modifier = Modifier
@@ -806,6 +806,7 @@ fun BomFormulaEditorScreen(
         Column(
             modifier = Modifier
                 .padding(padding)
+                .imePadding()
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp),
@@ -1276,6 +1277,7 @@ fun ManufacturingProduceScreen(
         },
         bottomBar = {
             Surface(color = Color.White, shadowElevation = 10.dp) {
+                Box(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                     shape = RoundedCornerShape(0.dp),
@@ -1375,12 +1377,14 @@ fun ManufacturingProduceScreen(
                         color = Color.White
                     )
                 }
+                }
             }
         }
     ) { padding ->
         Column(
             modifier = Modifier
                 .padding(padding)
+                .imePadding()
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)

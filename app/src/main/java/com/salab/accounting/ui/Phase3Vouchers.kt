@@ -1256,7 +1256,7 @@ fun AddItemToBillScreen(
         },
         bottomBar = {
             Surface(color = Color.White, shadowElevation = 10.dp) {
-                Row(modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                Row(modifier = Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp)) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1284,6 +1284,7 @@ fun AddItemToBillScreen(
         Column(
             modifier = Modifier
                 .padding(padding)
+                .imePadding()
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1969,13 +1970,7 @@ fun InvoiceEntrySheet(
                 ?: parties.firstOrNull()
         )
     }
-    LaunchedEffect(parties, editingTxn?.id) {
-        if (selectedParty == null && parties.isNotEmpty()) {
-            selectedParty = editingTxn?.let { et -> parties.find { it.id == et.partyId } }
-                ?: initialParty
-                ?: parties.firstOrNull()
-        }
-    }
+
     var showPartyPicker by remember { mutableStateOf(false) }
 
     var invNo by remember(editingTxn?.id) {
@@ -2018,6 +2013,17 @@ fun InvoiceEntrySheet(
                 selectedParty?.state?.ifBlank { firm.state } ?: firm.state
             }
         )
+    }
+    LaunchedEffect(parties, editingTxn?.id) {
+        if (selectedParty == null && parties.isNotEmpty()) {
+            val chosen = editingTxn?.let { et -> parties.find { it.id == et.partyId } }
+                ?: initialParty
+                ?: parties.firstOrNull()
+            selectedParty = chosen
+            if (editingTxn == null && initialMeta.stateOfSupply.isBlank() && chosen != null && chosen.state.isNotBlank()) {
+                stateOfSupply = chosen.state
+            }
+        }
     }
     var stateExpanded by remember { mutableStateOf(false) }
 
@@ -2083,9 +2089,12 @@ fun InvoiceEntrySheet(
     var showAddItemScreen by remember { mutableStateOf(false) }
     var editingLineIndex by remember { mutableStateOf<Int?>(null) }
 
-    val firmStateCode = firm.state.take(2)
-    val supplyStateCode = stateOfSupply.take(2).ifBlank { selectedParty?.state?.take(2) ?: firmStateCode }
-    val isInterState = firmStateCode.isNotBlank() && supplyStateCode.isNotBlank() && firmStateCode != supplyStateCode
+    val isInterState = AccountingEngine.isInterStateGst(
+        firmState = firm.state,
+        firmGstin = firm.gstin,
+        supplyState = stateOfSupply,
+        partyGstin = selectedParty?.gstin.orEmpty()
+    )
 
     val itemsTotal = AccountingEngine.round2(lines.sumOf { it.total })
     val billDiscAmtVal = AccountingEngine.round2((billDiscAmtText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, itemsTotal))
@@ -2302,7 +2311,7 @@ fun InvoiceEntrySheet(
         bottomBar = {
             Surface(color = Color.White, shadowElevation = 10.dp) {
                 if (isViewMode) {
-                    Row(modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp)) {
                         Box(
                             modifier = Modifier.weight(1f).fillMaxHeight().background(Color.White)
                                 .clickable { if (txnSettings.passcodeForEditDelete && savedAppPin.isNotBlank()) showPinGuardFor = "delete" else confirmDelete = true },
@@ -2315,7 +2324,7 @@ fun InvoiceEntrySheet(
                         ) { Text("Edit", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White) }
                     }
                 } else {
-                    Row(modifier = Modifier.fillMaxWidth().height(54.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(modifier = Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -2369,7 +2378,7 @@ fun InvoiceEntrySheet(
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.padding(padding).fillMaxSize(),
+            modifier = Modifier.padding(padding).imePadding().fillMaxSize(),
             contentPadding = PaddingValues(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -2425,18 +2434,33 @@ fun InvoiceEntrySheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         selectedParty?.let { p ->
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    "Party Balance: ",
-                                    fontSize = 11.5.sp,
-                                    color = TextMuted
+                                    "${stateOfSupply.ifBlank { p.state }.substringAfter("-", p.state)} • ${if (isInterState) "IGST" else "CGST+SGST"}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isInterState) BrandBlue else SuccessGreen,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                                 )
-                                Text(
-                                    "₹%.0f".format(kotlin.math.abs(p.bal)),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (p.bal >= 0) SuccessGreen else WarningOrange
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "Party Balance: ",
+                                        fontSize = 11.5.sp,
+                                        color = TextMuted
+                                    )
+                                    Text(
+                                        "₹%.0f".format(kotlin.math.abs(p.bal)),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (p.bal >= 0) SuccessGreen else WarningOrange
+                                    )
+                                }
                             }
                         }
 
@@ -3168,6 +3192,8 @@ fun InvoiceEntrySheet(
         AddEditPartyDialog(
             firmId = firm.id,
             existing = null,
+            defaultState = firm.state.ifBlank { "09-Uttar Pradesh" },
+            firmGstin = firm.gstin,
             onDismiss = { showQuickPartyDialog = false },
             onSave = { newParty ->
                 onQuickAddParty(newParty)

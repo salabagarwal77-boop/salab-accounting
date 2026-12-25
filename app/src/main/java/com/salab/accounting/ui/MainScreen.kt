@@ -1270,6 +1270,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .navigationBarsPadding()
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -2639,6 +2640,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         AddEditPartyDialog(
             firmId = activeFirmId!!,
             existing = editingParty,
+            defaultState = activeFirm?.state?.ifBlank { "09-Uttar Pradesh" } ?: "09-Uttar Pradesh",
+            firmGstin = activeFirm?.gstin.orEmpty(),
             onDismiss = { showPartyDialog = false },
             onSave = { party ->
                 scope.launch(Dispatchers.IO) { AccountingEngine.savePartyWithRenameSync(db, party, editingParty?.name) }
