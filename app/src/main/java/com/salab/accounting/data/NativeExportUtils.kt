@@ -80,6 +80,20 @@ data class FyBackupResult(
 
 object NativeExportUtils {
 
+    // Real system sans-serif Typefaces so Android PdfDocument (SkPDF) embeds true bold glyph widths & clean spacing.
+    private val pdfNormalTf: Typeface? by lazy {
+        try { Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL) } catch (_: Exception) { null }
+    }
+    private val pdfBoldTf: Typeface? by lazy {
+        try { Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) } catch (_: Exception) { null }
+    }
+    private val pdfItalicTf: Typeface? by lazy {
+        try { Typeface.create(Typeface.SANS_SERIF, Typeface.ITALIC) } catch (_: Exception) { null }
+    }
+    private val pdfBoldItalicTf: Typeface? by lazy {
+        try { Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC) } catch (_: Exception) { null }
+    }
+
     private fun showToastSafe(context: Context, message: String, duration: Int = Toast.LENGTH_LONG) {
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             Toast.makeText(context, message, duration).show()
@@ -655,12 +669,12 @@ object NativeExportUtils {
         val borderP = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 0.65f }
         val strongP = Paint().apply { color = Color.parseColor("#0F2942"); strokeWidth = 1.1f }
 
-        val titleTextP = Paint().apply { color = Color.WHITE; textSize = 8.8f; isFakeBoldText = true; isAntiAlias = true }
-        val hdrTextP = Paint().apply { color = Color.WHITE; textSize = 7.6f; isFakeBoldText = true; isAntiAlias = true }
+        val titleTextP = Paint().apply { color = Color.WHITE; textSize = 8.8f; typeface = pdfBoldTf; isAntiAlias = true }
+        val hdrTextP = Paint().apply { color = Color.WHITE; textSize = 7.6f; typeface = pdfBoldTf; isAntiAlias = true }
         val rowTextP = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 7.6f; isAntiAlias = true }
-        val totTextP = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 7.7f; isFakeBoldText = true; isAntiAlias = true }
+        val totTextP = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 7.7f; typeface = pdfBoldTf; isAntiAlias = true }
         val noteBg = Paint().apply { color = Color.parseColor("#EFF6FF") }
-        val noteTextP = Paint().apply { color = Color.parseColor("#1E3A5F"); textSize = 7.8f; isFakeBoldText = true; isAntiAlias = true }
+        val noteTextP = Paint().apply { color = Color.parseColor("#1E3A5F"); textSize = 7.8f; typeface = pdfBoldTf; isAntiAlias = true }
 
         if (showTitleAndHeader && data.summaryTitle.isNotBlank()) {
             canvas.drawRect(margin, y, margin + contentW, y + 19f, titleBg)
@@ -756,15 +770,15 @@ object NativeExportUtils {
             val borderPaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 0.7f }
             val strongLinePaint = Paint().apply { color = Color.parseColor("#1565C0"); strokeWidth = 1.2f }
 
-            val firmTitlePaint = Paint().apply { color = Color.WHITE; textSize = if (useLandscape) 14f else 15f; isFakeBoldText = true; isAntiAlias = true }
+            val firmTitlePaint = Paint().apply { color = Color.WHITE; textSize = if (useLandscape) 14f else 15f; typeface = pdfBoldTf; isAntiAlias = true }
             val firmSubPaint = Paint().apply { color = Color.parseColor("#E3F2FD"); textSize = 8.5f; isAntiAlias = true }
-            val repTitlePaint = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 12.5f; isFakeBoldText = true; isAntiAlias = true }
+            val repTitlePaint = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 12.5f; typeface = pdfBoldTf; isAntiAlias = true }
             val metaPaint = Paint().apply { color = Color.parseColor("#475569"); textSize = 8.2f; isAntiAlias = true }
             val kpiLabelPaint = Paint().apply { color = Color.parseColor("#475569"); textSize = 7.5f; isAntiAlias = true }
-            val kpiValPaint = Paint().apply { textSize = 10.5f; isFakeBoldText = true; isAntiAlias = true }
-            val tblHeaderPaint = Paint().apply { color = Color.WHITE; textSize = if (data.headers.size >= 8) 7.4f else 8.2f; isFakeBoldText = true; isAntiAlias = true }
+            val kpiValPaint = Paint().apply { textSize = 10.5f; typeface = pdfBoldTf; isAntiAlias = true }
+            val tblHeaderPaint = Paint().apply { color = Color.WHITE; textSize = if (data.headers.size >= 8) 7.4f else 8.2f; typeface = pdfBoldTf; isAntiAlias = true }
             val cellPaint = Paint().apply { color = Color.parseColor("#0F172A"); textSize = if (data.headers.size >= 8) 7.2f else 8.0f; isAntiAlias = true }
-            val totalTextPaint = Paint().apply { color = Color.parseColor("#0F172A"); textSize = if (data.headers.size >= 8) 7.4f else 8.2f; isFakeBoldText = true; isAntiAlias = true }
+            val totalTextPaint = Paint().apply { color = Color.parseColor("#0F172A"); textSize = if (data.headers.size >= 8) 7.4f else 8.2f; typeface = pdfBoldTf; isAntiAlias = true }
             val footerPaint = Paint().apply { color = Color.parseColor("#64748B"); textSize = 7.5f; isAntiAlias = true }
 
             val lineH = if (data.headers.size >= 8) 9.8f else 10.8f
@@ -1954,20 +1968,20 @@ object NativeExportUtils {
             else -> 0.68f
         }
         val fs = (txtScale * autoFitFs).coerceIn(0.66f, 1.15f)
-        val titleCenterP = Paint().apply { color = accentClr; textSize = 14.0f * fs; isFakeBoldText = true; textAlign = Paint.Align.CENTER; isAntiAlias = true }
-        val copyRightP = Paint().apply { color = Color.parseColor("#64748B"); textSize = 8.4f * fs; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
-        val firmNameP = Paint().apply { color = accentClr; textSize = companyNameSizeFor(14.5f, ps.companyNameTextSize) * autoFitFs.coerceIn(0.76f, 1.08f); isFakeBoldText = true; isAntiAlias = true }
+        val titleCenterP = Paint().apply { color = accentClr; textSize = 14.0f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER; isAntiAlias = true }
+        val copyRightP = Paint().apply { color = Color.parseColor("#64748B"); textSize = 8.4f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+        val firmNameP = Paint().apply { color = accentClr; textSize = companyNameSizeFor(14.5f, ps.companyNameTextSize) * autoFitFs.coerceIn(0.76f, 1.08f); typeface = pdfBoldTf; isAntiAlias = true }
         val metaLblP = Paint().apply { color = Color.parseColor("#475569"); textSize = 7.8f * fs; isAntiAlias = true }
-        val metaValP = Paint().apply { color = Color.BLACK; textSize = 8.8f * fs; isFakeBoldText = true; isAntiAlias = true }
+        val metaValP = Paint().apply { color = Color.BLACK; textSize = 8.8f * fs; typeface = pdfBoldTf; isAntiAlias = true }
         val bodyP = Paint().apply { color = Color.parseColor("#1E293B"); textSize = 8.7f * fs; isAntiAlias = true }
-        val bodyBoldP = Paint().apply { color = Color.BLACK; textSize = 9.0f * fs; isFakeBoldText = true; isAntiAlias = true }
+        val bodyBoldP = Paint().apply { color = Color.BLACK; textSize = 9.0f * fs; typeface = pdfBoldTf; isAntiAlias = true }
         val descP = Paint().apply { color = Color.parseColor("#334155"); textSize = 8.0f * fs; isAntiAlias = true }
-        val tblHdrP = Paint().apply { color = Color.BLACK; textSize = 8.4f * fs; isFakeBoldText = true; isAntiAlias = true }
-        val tblHdrC = Paint().apply { color = Color.BLACK; textSize = 8.4f * fs; isFakeBoldText = true; textAlign = Paint.Align.CENTER; isAntiAlias = true }
-        val tblHdrR = Paint().apply { color = Color.BLACK; textSize = 8.4f * fs; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+        val tblHdrP = Paint().apply { color = Color.BLACK; textSize = 8.4f * fs; typeface = pdfBoldTf; isAntiAlias = true }
+        val tblHdrC = Paint().apply { color = Color.BLACK; textSize = 8.4f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER; isAntiAlias = true }
+        val tblHdrR = Paint().apply { color = Color.BLACK; textSize = 8.4f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
         val cellC = Paint().apply { color = Color.parseColor("#1E293B"); textSize = 8.5f * fs; textAlign = Paint.Align.CENTER; isAntiAlias = true }
         val cellR = Paint().apply { color = Color.parseColor("#1E293B"); textSize = 8.5f * fs; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
-        val cellBoldR = Paint().apply { color = Color.BLACK; textSize = 8.8f * fs; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+        val cellBoldR = Paint().apply { color = Color.BLACK; textSize = 8.8f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
         val footP = Paint().apply { color = Color.parseColor("#64748B"); textSize = 7.7f * fs; isAntiAlias = true }
 
         // Column X bounds across contentW = 551f
@@ -2581,8 +2595,8 @@ object NativeExportUtils {
         val wmPaint = Paint().apply { color = watermarkStroke; strokeWidth = 0.8f; style = Paint.Style.STROKE; isAntiAlias = true }
         val signRulePaint = Paint().apply { color = inkDark; strokeWidth = 0.85f; style = Paint.Style.STROKE }
 
-        val omPaint = Paint().apply { color = goldDeep; textSize = 15.5f; isFakeBoldText = true; textAlign = Paint.Align.CENTER; isAntiAlias = true }
-        val invocationPaint = Paint().apply { color = maroonDark; textSize = 15.5f; isFakeBoldText = true; textAlign = Paint.Align.CENTER; isAntiAlias = true }
+        val omPaint = Paint().apply { color = goldDeep; textSize = 15.5f; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER; isAntiAlias = true }
+        val invocationPaint = Paint().apply { color = maroonDark; textSize = 15.5f; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER; isAntiAlias = true }
         val lineCountForFit = try {
             val type = object : TypeToken<List<BillLine>>() {}.type
             (GsonBuilder().create().fromJson<List<BillLine>>(txn.itemsJson, type) ?: emptyList()).size
@@ -2603,20 +2617,20 @@ object NativeExportUtils {
             textAlign = Paint.Align.CENTER
             isAntiAlias = true
         }
-        val copySubPaint = Paint().apply { color = inkMuted; textSize = 9.0f * fs; isFakeBoldText = true; textAlign = Paint.Align.CENTER; isAntiAlias = true }
-        val secHdrPaint = Paint().apply { color = maroonDark; textSize = 9.5f * fs; isFakeBoldText = true; isAntiAlias = true }
-        val sellerNamePaint = Paint().apply { color = inkDark; textSize = companyNameSizeFor(11.8f, ps.companyNameTextSize) * autoFitFs.coerceIn(0.76f, 1.08f); isFakeBoldText = true; isAntiAlias = true }
+        val copySubPaint = Paint().apply { color = inkMuted; textSize = 9.0f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER; isAntiAlias = true }
+        val secHdrPaint = Paint().apply { color = maroonDark; textSize = 9.5f * fs; typeface = pdfBoldTf; isAntiAlias = true }
+        val sellerNamePaint = Paint().apply { color = inkDark; textSize = companyNameSizeFor(11.8f, ps.companyNameTextSize) * autoFitFs.coerceIn(0.76f, 1.08f); typeface = pdfBoldTf; isAntiAlias = true }
         val bodyPaint = Paint().apply { color = inkDark; textSize = 8.8f * fs; isAntiAlias = true }
-        val bodyBoldPaint = Paint().apply { color = inkDark; textSize = 9.0f * fs; isFakeBoldText = true; isAntiAlias = true }
+        val bodyBoldPaint = Paint().apply { color = inkDark; textSize = 9.0f * fs; typeface = pdfBoldTf; isAntiAlias = true }
         val mutedPaint = Paint().apply { color = inkMuted; textSize = 8.0f * fs; isAntiAlias = true }
-        val tblHdrC = Paint().apply { color = Color.WHITE; textSize = 8.5f * fs; isFakeBoldText = true; textAlign = Paint.Align.CENTER; isAntiAlias = true }
-        val tblHdrL = Paint().apply { color = Color.WHITE; textSize = 8.5f * fs; isFakeBoldText = true; textAlign = Paint.Align.LEFT; isAntiAlias = true }
-        val tblHdrR = Paint().apply { color = Color.WHITE; textSize = 8.5f * fs; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+        val tblHdrC = Paint().apply { color = Color.WHITE; textSize = 8.5f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER; isAntiAlias = true }
+        val tblHdrL = Paint().apply { color = Color.WHITE; textSize = 8.5f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.LEFT; isAntiAlias = true }
+        val tblHdrR = Paint().apply { color = Color.WHITE; textSize = 8.5f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
         val cellC = Paint().apply { color = inkDark; textSize = 8.6f * fs; textAlign = Paint.Align.CENTER; isAntiAlias = true }
         val cellL = Paint().apply { color = inkDark; textSize = 8.6f * fs; textAlign = Paint.Align.LEFT; isAntiAlias = true }
         val cellR = Paint().apply { color = inkDark; textSize = 8.6f * fs; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
-        val grandLblPaint = Paint().apply { color = maroonDark; textSize = 9.8f * fs; isFakeBoldText = true; isAntiAlias = true }
-        val grandValPaint = Paint().apply { color = maroonDark; textSize = 10.2f * fs; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+        val grandLblPaint = Paint().apply { color = maroonDark; textSize = 9.8f * fs; typeface = pdfBoldTf; isAntiAlias = true }
+        val grandValPaint = Paint().apply { color = maroonDark; textSize = 10.2f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
 
         val meta = parseTxnMeta(txn.note, if (txn.isInterState) "" else firm.state)
         val trans = parseTransportDetails(txn.transport)
@@ -3236,19 +3250,19 @@ object NativeExportUtils {
         val thinP = Paint().apply { color = Color.parseColor("#374151"); strokeWidth = 0.52f; style = Paint.Style.STROKE }
         val underLineP = Paint().apply { color = Color.BLACK; strokeWidth = 0.55f }
 
-        val titleCenterP = Paint().apply { color = Color.BLACK; textSize = 11.5f; isFakeBoldText = true; textAlign = Paint.Align.CENTER; isAntiAlias = true }
+        val titleCenterP = Paint().apply { color = Color.BLACK; textSize = 11.5f; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER; isAntiAlias = true }
         val copyRightP = Paint().apply { color = Color.BLACK; textSize = 7.4f; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
-        val firmBoldP = Paint().apply { color = Color.BLACK; textSize = 8.9f; isFakeBoldText = true; isAntiAlias = true }
+        val firmBoldP = Paint().apply { color = Color.BLACK; textSize = 8.9f; typeface = pdfBoldTf; isAntiAlias = true }
         val bodyP = Paint().apply { color = Color.parseColor("#111827"); textSize = 8.4f; isAntiAlias = true }
-        val bodyBoldP = Paint().apply { color = Color.BLACK; textSize = 8.7f; isFakeBoldText = true; isAntiAlias = true }
+        val bodyBoldP = Paint().apply { color = Color.BLACK; textSize = 8.7f; typeface = pdfBoldTf; isAntiAlias = true }
         val smallP = Paint().apply { color = Color.parseColor("#1F2937"); textSize = 7.8f; isAntiAlias = true }
-        val smallBoldP = Paint().apply { color = Color.BLACK; textSize = 7.6f; isFakeBoldText = true; isAntiAlias = true }
-        val smallItalicP = Paint().apply { color = Color.BLACK; textSize = 7.2f; textSkewX = -0.22f; isAntiAlias = true }
-        val taxLblP = Paint().apply { color = Color.BLACK; textSize = 7.9f; isFakeBoldText = true; textSkewX = -0.18f; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+        val smallBoldP = Paint().apply { color = Color.BLACK; textSize = 7.6f; typeface = pdfBoldTf; isAntiAlias = true }
+        val smallItalicP = Paint().apply { color = Color.BLACK; textSize = 7.2f; typeface = pdfItalicTf; isAntiAlias = true }
+        val taxLblP = Paint().apply { color = Color.BLACK; textSize = 7.9f; typeface = pdfBoldItalicTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
         val tblHdrC = Paint().apply { color = Color.BLACK; textSize = 7.5f; textAlign = Paint.Align.CENTER; isAntiAlias = true }
         val cellC = Paint().apply { color = Color.BLACK; textSize = 7.8f; textAlign = Paint.Align.CENTER; isAntiAlias = true }
         val cellR = Paint().apply { color = Color.BLACK; textSize = 7.8f; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
-        val cellBoldR = Paint().apply { color = Color.BLACK; textSize = 8.2f; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+        val cellBoldR = Paint().apply { color = Color.BLACK; textSize = 8.2f; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
         val footCenterP = Paint().apply { color = Color.BLACK; textSize = 7.4f; textAlign = Paint.Align.CENTER; isAntiAlias = true }
 
         val midX = leftX + contentW * 0.50f // ~297.5f
@@ -3854,9 +3868,9 @@ object NativeExportUtils {
                 s = s,
                 topY = 14f + 16f * s,
                 footerY = pageH - (10f + 10f * s),
-                titleP = Paint().apply { color = accentColor; textSize = baseTitle * s; isFakeBoldText = true; isAntiAlias = true },
-                boldP = Paint().apply { color = Color.BLACK; textSize = (baseBody + 0.6f) * s; isFakeBoldText = true; isAntiAlias = true },
-                boldRightP = Paint().apply { color = Color.BLACK; textSize = (baseBody + 0.6f) * s; isFakeBoldText = true; isAntiAlias = true; textAlign = Paint.Align.RIGHT },
+                titleP = Paint().apply { color = accentColor; textSize = baseTitle * s; typeface = pdfBoldTf; isAntiAlias = true },
+                boldP = Paint().apply { color = Color.BLACK; textSize = (baseBody + 0.6f) * s; typeface = pdfBoldTf; isAntiAlias = true },
+                boldRightP = Paint().apply { color = Color.BLACK; textSize = (baseBody + 0.6f) * s; typeface = pdfBoldTf; isAntiAlias = true; textAlign = Paint.Align.RIGHT },
                 textP = Paint().apply { color = Color.DKGRAY; textSize = baseBody * s; isAntiAlias = true },
                 textRightP = Paint().apply { color = Color.DKGRAY; textSize = baseBody * s; isAntiAlias = true; textAlign = Paint.Align.RIGHT },
                 descP = Paint().apply { color = Color.parseColor("#1565C0"); textSize = 8.0f * s; isAntiAlias = true },
@@ -4300,9 +4314,9 @@ object NativeExportUtils {
         val page = pdf.startPage(pageInfo)
         val canvas: Canvas = page.canvas
 
-        val centerBold = Paint().apply { color = Color.BLACK; textSize = 11f * thScale; isFakeBoldText = true; textAlign = Paint.Align.CENTER }
+        val centerBold = Paint().apply { color = Color.BLACK; textSize = 11f * thScale; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER }
         val centerSmall = Paint().apply { color = Color.DKGRAY; textSize = 8.2f * thScale; textAlign = Paint.Align.CENTER }
-        val leftBold = Paint().apply { color = Color.BLACK; textSize = 8.8f * thScale; isFakeBoldText = true }
+        val leftBold = Paint().apply { color = Color.BLACK; textSize = 8.8f * thScale; typeface = pdfBoldTf }
         val leftText = Paint().apply { color = Color.DKGRAY; textSize = 8.2f * thScale }
         val descText = Paint().apply { color = Color.parseColor("#1565C0"); textSize = 7.6f * thScale }
         val rightText = Paint().apply { color = Color.BLACK; textSize = 8.2f * thScale; textAlign = Paint.Align.RIGHT }
@@ -4692,19 +4706,19 @@ object NativeExportUtils {
             val hairline = Paint().apply { color = Color.parseColor("#E2E8F0"); strokeWidth = 0.6f }
             val navyRule = Paint().apply { color = navyColor; strokeWidth = 1.4f }
 
-            val firmPaint = Paint().apply { color = navyColor; textSize = 18f; isFakeBoldText = true; isAntiAlias = true }
-            val subtitlePaint = Paint().apply { color = crimsonColor; textSize = 9.0f; isFakeBoldText = true; isAntiAlias = true }
-            val topRightBold = Paint().apply { color = navyColor; textSize = 8.2f; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+            val firmPaint = Paint().apply { color = navyColor; textSize = 18f; typeface = pdfBoldTf; isAntiAlias = true }
+            val subtitlePaint = Paint().apply { color = crimsonColor; textSize = 9.0f; typeface = pdfBoldTf; isAntiAlias = true }
+            val topRightBold = Paint().apply { color = navyColor; textSize = 8.2f; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
             val topRightText = Paint().apply { color = Color.parseColor("#334155"); textSize = 8.0f; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
-            val calloutBold = Paint().apply { color = navyColor; textSize = 8.0f; isFakeBoldText = true; isAntiAlias = true }
+            val calloutBold = Paint().apply { color = navyColor; textSize = 8.0f; typeface = pdfBoldTf; isAntiAlias = true }
             val calloutText = Paint().apply { color = Color.parseColor("#334155"); textSize = 8.0f; isAntiAlias = true }
-            val sectionPaint = Paint().apply { color = navyColor; textSize = 11.2f; isFakeBoldText = true; isAntiAlias = true }
-            val tblHdrPaint = Paint().apply { color = Color.WHITE; textSize = 8.6f; isFakeBoldText = true; isAntiAlias = true }
-            val tblHdrRight = Paint().apply { color = Color.WHITE; textSize = 8.6f; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
-            val itemNamePaint = Paint().apply { color = navyColor; textSize = 8.8f; isFakeBoldText = true; isAntiAlias = true }
+            val sectionPaint = Paint().apply { color = navyColor; textSize = 11.2f; typeface = pdfBoldTf; isAntiAlias = true }
+            val tblHdrPaint = Paint().apply { color = Color.WHITE; textSize = 8.6f; typeface = pdfBoldTf; isAntiAlias = true }
+            val tblHdrRight = Paint().apply { color = Color.WHITE; textSize = 8.6f; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+            val itemNamePaint = Paint().apply { color = navyColor; textSize = 8.8f; typeface = pdfBoldTf; isAntiAlias = true }
             val itemPackPaint = Paint().apply { color = crimsonColor; textSize = 8.2f; isAntiAlias = true }
             val cellSizePaint = Paint().apply { color = Color.parseColor("#1E293B"); textSize = 8.6f; isAntiAlias = true }
-            val cellRatePaint = Paint().apply { color = navyColor; textSize = 8.8f; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+            val cellRatePaint = Paint().apply { color = navyColor; textSize = 8.8f; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
             val cellPackPaint = Paint().apply { color = Color.parseColor("#334155"); textSize = 8.4f; isAntiAlias = true }
             val cellRemPaint = Paint().apply { color = Color.parseColor("#64748B"); textSize = 8.2f; isAntiAlias = true }
             val footLeft = Paint().apply { color = Color.parseColor("#64748B"); textSize = 7.6f; isAntiAlias = true }
@@ -5186,19 +5200,19 @@ object NativeExportUtils {
             val strongLinePaint = Paint().apply { color = Color.parseColor(accentHex); strokeWidth = 1.2f }
             val hdrFillPaint = Paint().apply { color = Color.parseColor("#0F2942") }
 
-            val firmNamePaint = Paint().apply { color = Color.WHITE; textSize = 15.5f; isFakeBoldText = true; isAntiAlias = true }
+            val firmNamePaint = Paint().apply { color = Color.WHITE; textSize = 15.5f; typeface = pdfBoldTf; isAntiAlias = true }
             val firmSubPaint = Paint().apply { color = Color.parseColor("#E2E8F0"); textSize = 8.4f; isAntiAlias = true }
-            val badgeTitlePaint = Paint().apply { color = Color.WHITE; textSize = 11.5f; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+            val badgeTitlePaint = Paint().apply { color = Color.WHITE; textSize = 11.5f; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
             val lblPaint = Paint().apply { color = Color.parseColor("#64748B"); textSize = 8.0f; isAntiAlias = true }
-            val valPaint = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 9.5f; isFakeBoldText = true; isAntiAlias = true }
+            val valPaint = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 9.5f; typeface = pdfBoldTf; isAntiAlias = true }
             val bodyPaint = Paint().apply { color = Color.parseColor("#1E293B"); textSize = 8.7f; isAntiAlias = true }
-            val bigAmtPaint = Paint().apply { color = Color.parseColor(accentHex); textSize = 17.5f; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
-            val tblHdrPaint = Paint().apply { color = Color.WHITE; textSize = 8.2f; isFakeBoldText = true; isAntiAlias = true }
+            val bigAmtPaint = Paint().apply { color = Color.parseColor(accentHex); textSize = 17.5f; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+            val tblHdrPaint = Paint().apply { color = Color.WHITE; textSize = 8.2f; typeface = pdfBoldTf; isAntiAlias = true }
             val tblHdrR = Paint(tblHdrPaint).apply { textAlign = Paint.Align.RIGHT }
             val cellPaint = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 8.4f; isAntiAlias = true }
             val cellR = Paint(cellPaint).apply { textAlign = Paint.Align.RIGHT }
-            val cellBold = Paint(cellPaint).apply { isFakeBoldText = true }
-            val cellBoldR = Paint(cellR).apply { isFakeBoldText = true }
+            val cellBold = Paint(cellPaint).apply { typeface = pdfBoldTf }
+            val cellBoldR = Paint(cellR).apply { typeface = pdfBoldTf }
             val footPaint = Paint().apply { color = Color.parseColor("#64748B"); textSize = 7.6f; isAntiAlias = true }
 
             val logoBmp = if (ps.printCompanyLogo) FirmMediaStore.loadBitmap(context, firm.id, "logo") else null
@@ -5235,7 +5249,7 @@ object NativeExportUtils {
             canvas.drawText(
                 if (txn.no.isNotBlank()) "No: ${txn.no}" else "Ref ID: ${txn.id.toString().takeLast(6)}",
                 rightX - 14f, y + 46f,
-                Paint(firmSubPaint).apply { textAlign = Paint.Align.RIGHT; isFakeBoldText = true }
+                Paint(firmSubPaint).apply { textAlign = Paint.Align.RIGHT; typeface = pdfBoldTf }
             )
             y += hdrH
 
@@ -5272,7 +5286,7 @@ object NativeExportUtils {
             canvas.drawText(wrapTextToWidth(partyName, valPaint, contentW - 180f, maxLines = 1).firstOrNull().orEmpty(), leftX + 24f, y + 30f, Paint(valPaint).apply { textSize = 11.5f })
             if (ps.showPartyCurrentBalance && party != null) {
                 val balTxt = "Cur. Bal: $cur ${formatIndianNumber(kotlin.math.abs(party.bal), dec, !ps.amountWithDecimal, grp)} ${if (party.bal >= 0.0) "Dr" else "Cr"}"
-                canvas.drawText(balTxt, rightX - 24f, y + 29f, Paint(lblPaint).apply { textAlign = Paint.Align.RIGHT; color = Color.parseColor(accentHex); isFakeBoldText = true })
+                canvas.drawText(balTxt, rightX - 24f, y + 29f, Paint(lblPaint).apply { textAlign = Paint.Align.RIGHT; color = Color.parseColor(accentHex); typeface = pdfBoldTf })
             }
             var py = y + 43f
             pMetaLines.forEach { ln ->
@@ -5286,7 +5300,7 @@ object NativeExportUtils {
             val amtBoxH = if (hasDisc) 82f else 64f
             canvas.drawRoundRect(RectF(leftX + 12f, y, rightX - 12f, y + amtBoxH), 6f, 6f, lightBgPaint)
             canvas.drawRoundRect(RectF(leftX + 12f, y, rightX - 12f, y + amtBoxH), 6f, 6f, strongLinePaint)
-            canvas.drawText(if (isPayIn) "AMOUNT RECEIVED" else "AMOUNT PAID", leftX + 24f, y + 18f, Paint(lblPaint).apply { isFakeBoldText = true; color = Color.parseColor(accentHex) })
+            canvas.drawText(if (isPayIn) "AMOUNT RECEIVED" else "AMOUNT PAID", leftX + 24f, y + 18f, Paint(lblPaint).apply { typeface = pdfBoldTf; color = Color.parseColor(accentHex) })
             val wordsStr = amountToIndianWordsExact(
                 txn.total,
                 useIndianRupeesPrefix = false,
@@ -5295,7 +5309,7 @@ object NativeExportUtils {
             )
             val wLines = wrapTextToWidth(wordsStr, bodyPaint, contentW - 220f, maxLines = 2)
             wLines.forEachIndexed { i, ln ->
-                canvas.drawText(ln, leftX + 24f, y + 34f + i * 11.5f, Paint(bodyPaint).apply { isFakeBoldText = true })
+                canvas.drawText(ln, leftX + 24f, y + 34f + i * 11.5f, Paint(bodyPaint).apply { typeface = pdfBoldTf })
             }
             canvas.drawText("$cur ${formatIndianNumber(txn.total, dec, !ps.amountWithDecimal, grp)}", rightX - 24f, y + 34f, bigAmtPaint)
             if (hasDisc) {
@@ -5578,21 +5592,21 @@ object NativeExportUtils {
             val borderStroke = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 0.8f; style = Paint.Style.STROKE }
             val strongTealLine = Paint().apply { color = tealColor; strokeWidth = 1.2f }
 
-            val firmNameP = Paint().apply { color = Color.WHITE; textSize = 15.0f; isFakeBoldText = true; isAntiAlias = true }
+            val firmNameP = Paint().apply { color = Color.WHITE; textSize = 15.0f; typeface = pdfBoldTf; isAntiAlias = true }
             val firmSubP = Paint().apply { color = Color.parseColor("#CCFBF1"); textSize = 8.4f; isAntiAlias = true }
-            val badgeP = Paint().apply { color = Color.WHITE; textSize = 11.5f; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+            val badgeP = Paint().apply { color = Color.WHITE; textSize = 11.5f; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
             val lblP = Paint().apply { color = Color.parseColor("#64748B"); textSize = 7.9f; isAntiAlias = true }
-            val valP = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 9.5f; isFakeBoldText = true; isAntiAlias = true }
+            val valP = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 9.5f; typeface = pdfBoldTf; isAntiAlias = true }
             val bodyP = Paint().apply { color = Color.parseColor("#1E293B"); textSize = 8.6f; isAntiAlias = true }
-            val secTitleP = Paint().apply { color = navyColor; textSize = 9.2f; isFakeBoldText = true; isAntiAlias = true }
-            val tblHdrP = Paint().apply { color = Color.WHITE; textSize = 8.1f; isFakeBoldText = true; isAntiAlias = true }
+            val secTitleP = Paint().apply { color = navyColor; textSize = 9.2f; typeface = pdfBoldTf; isAntiAlias = true }
+            val tblHdrP = Paint().apply { color = Color.WHITE; textSize = 8.1f; typeface = pdfBoldTf; isAntiAlias = true }
             val tblHdrR = Paint(tblHdrP).apply { textAlign = Paint.Align.RIGHT }
             val tblHdrC = Paint(tblHdrP).apply { textAlign = Paint.Align.CENTER }
             val cellP = Paint().apply { color = Color.parseColor("#0F172A"); textSize = 8.3f; isAntiAlias = true }
             val cellR = Paint(cellP).apply { textAlign = Paint.Align.RIGHT }
             val cellC = Paint(cellP).apply { textAlign = Paint.Align.CENTER }
-            val cellBold = Paint(cellP).apply { isFakeBoldText = true }
-            val cellBoldR = Paint(cellR).apply { isFakeBoldText = true }
+            val cellBold = Paint(cellP).apply { typeface = pdfBoldTf }
+            val cellBoldR = Paint(cellR).apply { typeface = pdfBoldTf }
             val footP = Paint().apply { color = Color.parseColor("#64748B"); textSize = 7.6f; isAntiAlias = true }
 
             logoBmp = if (firm != null && ps.printCompanyLogo) FirmMediaStore.loadBitmap(context, firm.id, "logo") else null
@@ -5654,7 +5668,7 @@ object NativeExportUtils {
                     canvas.drawText(
                         "Batch #$batchCode",
                         rightX - 14f, y + 44f,
-                        Paint(firmSubP).apply { textAlign = Paint.Align.RIGHT; isFakeBoldText = true }
+                        Paint(firmSubP).apply { textAlign = Paint.Align.RIGHT; typeface = pdfBoldTf }
                     )
                 }
                 y += hdrH
@@ -5715,7 +5729,7 @@ object NativeExportUtils {
             val fgBoxH = 62f
             canvas.drawRoundRect(RectF(tLeft, y, tRight, y + fgBoxH), 6f, 6f, tealBgFill)
             canvas.drawRoundRect(RectF(tLeft, y, tRight, y + fgBoxH), 6f, 6f, strongTealLine)
-            canvas.drawText("FINISHED GOOD PRODUCED", tLeft + 12f, y + 16f, Paint(lblP).apply { color = tealColor; isFakeBoldText = true })
+            canvas.drawText("FINISHED GOOD PRODUCED", tLeft + 12f, y + 16f, Paint(lblP).apply { color = tealColor; typeface = pdfBoldTf })
             val fgHeading = "${prod.fgName.uppercase(Locale.US)}${if (variant.isNotBlank()) " — $variant" else ""}"
             canvas.drawText(
                 wrapTextToWidth(fgHeading, valP, tW - 180f, maxLines = 1).firstOrNull().orEmpty(),
@@ -5728,7 +5742,7 @@ object NativeExportUtils {
             }.joinToString("   |   ")
             canvas.drawText(subFg, tLeft + 12f, y + 49f, bodyP)
 
-            canvas.drawText("UNIT COST / $unitLbl", tRight - 12f, y + 16f, Paint(lblP).apply { textAlign = Paint.Align.RIGHT; color = tealColor; isFakeBoldText = true })
+            canvas.drawText("UNIT COST / $unitLbl", tRight - 12f, y + 16f, Paint(lblP).apply { textAlign = Paint.Align.RIGHT; color = tealColor; typeface = pdfBoldTf })
             canvas.drawText(
                 "$cur ${formatIndianNumber(prod.unitCost, 2, false, grp)}",
                 tRight - 12f, y + 35f,
@@ -5737,7 +5751,7 @@ object NativeExportUtils {
             canvas.drawText(
                 "Batch Total: $cur ${formatIndianNumber(prod.totalCost, dec, !ps.amountWithDecimal, grp)}",
                 tRight - 12f, y + 50f,
-                Paint(bodyP).apply { textAlign = Paint.Align.RIGHT; isFakeBoldText = true }
+                Paint(bodyP).apply { textAlign = Paint.Align.RIGHT; typeface = pdfBoldTf }
             )
             y += fgBoxH + 16f
 
