@@ -60,7 +60,7 @@ data class PartyExtraMeta(
     val pan: String = "",
     val showPhoneOnInv: Boolean = true,
     val showPanOnInv: Boolean = true,
-    val showAadharOnInv: Boolean = false,
+    val showAadharOnInv: Boolean = true,
     val extraField3: String? = null,
     val showExtra3OnInv: Boolean = false,
     val extraDate: String? = null,
@@ -226,7 +226,7 @@ data class InvoicePrintSettings(
     val titleDebitNote: String = "Debit Note",
     val titleSaleOrder: String = "Sale Order",
     val titlePurchaseOrder: String = "Purchase Order",
-    val expandTableFullPage: Boolean = false,
+    val expandTableFullPage: Boolean = true,
     val showColHsn: Boolean = true,
     val showColUnit: Boolean = true,
     val showColGst: Boolean = true,
@@ -466,7 +466,20 @@ object AppPrefs {
             )
         } else {
             try {
-                metaGson.fromJson(raw, InvoicePrintSettings::class.java) ?: InvoicePrintSettings()
+                val parsed = metaGson.fromJson(raw, InvoicePrintSettings::class.java) ?: InvoicePrintSettings()
+                @Suppress("USELESS_ELVIS")
+                parsed.copy(
+                    template = (parsed.template ?: "Boxed").takeIf { it in setOf("Boxed", "Tally", "Classic", "Compact", "Traditional") } ?: "Boxed",
+                    defaultCopies = (parsed.defaultCopies ?: "Original").trim().ifBlank { "Original" },
+                    printTextSize = (parsed.printTextSize ?: "Normal").ifBlank { "Normal" },
+                    pageSize = (parsed.pageSize ?: "A4").ifBlank { "A4" },
+                    orientation = (parsed.orientation ?: "Portrait").ifBlank { "Portrait" },
+                    amountInWordsFormat = (parsed.amountInWordsFormat ?: "Indian").ifBlank { "Indian" },
+                    accentColorHex = (parsed.accentColorHex ?: "#1565C0").ifBlank { "#1565C0" },
+                    traditionalHeaderText = (parsed.traditionalHeaderText ?: "|| श्री गणेशाय नमः ||").ifBlank { "|| श्री गणेशाय नमः ||" },
+                    customSignatureText = (parsed.customSignatureText ?: "Authorized Signatory").ifBlank { "Authorized Signatory" },
+                    thermalFooterText = (parsed.thermalFooterText ?: "Thank You! Visit Again").ifBlank { "Thank You! Visit Again" }
+                )
             } catch (_: Exception) {
                 InvoicePrintSettings()
             }

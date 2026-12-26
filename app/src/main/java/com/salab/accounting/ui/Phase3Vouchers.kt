@@ -160,7 +160,7 @@ fun encodeTxnNote(meta: TxnMeta): String {
     val tags = mutableListOf<String>()
     if (meta.ewayBillNo.isNotBlank()) tags.add("[EWAY:${meta.ewayBillNo.trim()}]")
     if (meta.stateOfSupply.isNotBlank()) tags.add("[STATE:${meta.stateOfSupply.trim()}]")
-    if (meta.copies.isNotBlank() && meta.copies != "Original") tags.add("[COPIES:${meta.copies.trim()}]")
+    if (meta.copies.isNotBlank()) tags.add("[COPIES:${meta.copies.trim()}]")
     if (meta.billDiscPct > 0.0 || meta.billDiscAmt > 0.0) {
         tags.add("[BDISC:%.2f:%.2f]".format(Locale.US, meta.billDiscPct, meta.billDiscAmt))
     }
@@ -278,7 +278,7 @@ private fun updateDescriptionWithSizes(currentDesc: String, sizes: List<String>)
 private fun updateDescriptionWithVariantQtys(currentDesc: String, qtyMap: Map<String, Double>): String {
     val active = qtyMap.entries.filter { it.value > 0.0 }
     val sizeLine = if (active.isNotEmpty()) {
-        "Sizes: " + active.joinToString(", ") { (sz, q) -> "$sz (${fmtCleanNum(q)})" }
+        "Sizes: " + active.joinToString(", ") { (sz, q) -> "$sz (${fmtVariantQty(q)})" }
     } else ""
     val otherLines = currentDesc.lines()
         .map { it.trimEnd() }
@@ -314,6 +314,12 @@ private fun fmtQtyNum(v: Double): String {
     val dec = AppPrefs.cachedQtyDecimalPlaces.coerceIn(0, 4)
     if (sv % 1.0 == 0.0 || dec == 0) return "%.0f".format(Locale.US, sv)
     return "%.${dec}f".format(Locale.US, sv).trimEnd('0').trimEnd('.')
+}
+
+private fun fmtVariantQty(v: Double): String {
+    val sv = safeNum(v).coerceIn(-1e11, 1e11)
+    if (sv % 1.0 == 0.0) return "%.0f".format(Locale.US, sv)
+    return "%.4f".format(Locale.US, sv).trimEnd('0').trimEnd('.')
 }
 
 private fun fmtRateUpTo4(v: Double): String {
@@ -971,7 +977,7 @@ fun AddItemToBillScreen(
     var itemDropdownExpanded by remember { mutableStateOf(false) }
 
     var qtyText by remember(existingLine, formKey) {
-        mutableStateOf(existingLine?.let { fmtCleanNum(it.qty) } ?: "1")
+        mutableStateOf(existingLine?.let { fmtVariantQty(it.qty) } ?: "1")
     }
     var unit by remember(existingLine, formKey) {
         mutableStateOf(existingLine?.unit?.ifBlank { "Pcs" } ?: "Dzn")
@@ -1014,6 +1020,18 @@ fun AddItemToBillScreen(
                     savedMap.forEach { (k, v) -> if (v > 0.0) put(k, v) }
                 } else if (existingLine.variantName.isNotBlank()) {
                     put(existingLine.variantName, existingLine.qty.coerceAtLeast(0.0))
+                }
+            }
+        }
+    }
+    val variantQtyTextMap = remember(existingLine, formKey) {
+        mutableStateMapOf<String, String>().apply {
+            if (existingLine != null) {
+                val savedMap = existingLine.variantQtys
+                if (!savedMap.isNullOrEmpty()) {
+                    savedMap.forEach { (k, v) -> if (v > 0.0) put(k, fmtVariantQty(v)) }
+                } else if (existingLine.variantName.isNotBlank() && existingLine.qty > 0.0) {
+                    put(existingLine.variantName, fmtVariantQty(existingLine.qty))
                 }
             }
         }
@@ -1131,7 +1149,7 @@ fun AddItemToBillScreen(
         val clean = newQty.coerceAtLeast(0.0)
         if (clean > 0.0) variantQtyMap[sizeName] = clean else variantQtyMap.remove(sizeName)
         val sumQ = variantQtyMap.values.filter { it > 0.0 }.sum()
-        if (sumQ > 0.0) qtyText = fmtCleanNum(sumQ)
+        if (sumQ > 0.0) qtyText = fmtVariantQty(sumQ)
         else if (itemVariants.isNotEmpty()) qtyText = "0"
         val orderedMap = linkedMapOf<String, Double>()
         allSizeOptions.forEach { nm ->
@@ -1350,6 +1368,7 @@ fun AddItemToBillScreen(
                                         itemNameText = ""
                                         matchedItem = null
                                         variantQtyMap.clear()
+                                        variantQtyTextMap.clear()
                                         customSizeNames.clear()
                                         totalAmountText = ""
                                         totalAdjustMsg = ""
@@ -1398,6 +1417,7 @@ fun AddItemToBillScreen(
                                         withTax = if (type.startsWith("Purchase")) iMeta.purchTaxIncl else iMeta.saleTaxIncl
                                         if (iMeta.discOnSalePct > 0.0 && type.startsWith("Sale")) discPctText = fmtCleanNum(iMeta.discOnSalePct)
                                         variantQtyMap.clear()
+                                        variantQtyTextMap.clear()
                                         customSizeNames.clear()
                                         val hasV = parseVariants(itm.variantsJson).isNotEmpty()
                                         qtyText = if (hasV) "0" else "1"
@@ -1414,7 +1434,7 @@ fun AddItemToBillScreen(
                     // Quantity + Unit Row
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
-                            value = if (totalVariantQty > 0.0) fmtCleanNum(totalVariantQty) else qtyText,
+                            value = if (totalVariantQty > 0.0) fmtVariantQty(totalVariantQty) else qtyText,
                             onValueChange = { if (!hasVariantQtyMode) qtyText = cleanNumericTyping(qtyText, it) },
                             readOnly = hasVariantQtyMode && itemVariants.isNotEmpty(),
                             label = { Text(if (hasVariantQtyMode && itemVariants.isNotEmpty()) "Total Qty (Variants)" else "Quantity") },
@@ -1631,7 +1651,7 @@ fun AddItemToBillScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        "Variant Quantities${if (totalVariantQty > 0.0) " (Total: ${fmtCleanNum(totalVariantQty)} $unit)" else ""}",
+                                        "Variant Quantities${if (totalVariantQty > 0.0) " (Total: ${fmtVariantQty(totalVariantQty)} $unit)" else ""}",
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = BrandBlue
@@ -1647,6 +1667,7 @@ fun AddItemToBillScreen(
                                         TextButton(
                                             onClick = {
                                                 variantQtyMap.clear()
+                                                variantQtyTextMap.clear()
                                                 if (itemVariants.isNotEmpty()) qtyText = "0"
                                                 description = updateDescriptionWithVariantQtys(description, emptyMap())
                                             },
@@ -1683,7 +1704,7 @@ fun AddItemToBillScreen(
                                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     if (vObj != null) {
                                                         Text(
-                                                            "Stk: ${fmtCleanNum(availStk)}",
+                                                            "Stk: ${fmtVariantQty(availStk)}",
                                                             fontSize = 10.5.sp,
                                                             color = if (availStk <= 0.0) SaleRed else SuccessGreen,
                                                             fontWeight = FontWeight.SemiBold
@@ -1697,7 +1718,7 @@ fun AddItemToBillScreen(
                                                     if (exceeds) {
                                                         val afterBal = availStk - curQ
                                                         Text(
-                                                            if (afterBal < 0.0) "→ ${fmtCleanNum(afterBal)} (Neg)" else "Low stock!",
+                                                            if (afterBal < 0.0) "→ ${fmtVariantQty(afterBal)} (Neg)" else "Low stock!",
                                                             fontSize = 10.sp,
                                                             color = if (afterBal < 0.0) SaleRed else WarningOrange,
                                                             fontWeight = FontWeight.Bold
@@ -1706,10 +1727,15 @@ fun AddItemToBillScreen(
                                                 }
                                             }
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                val curRawTxt = variantQtyTextMap[sz] ?: if (curQ > 0.0) fmtVariantQty(curQ) else ""
                                                 Surface(
                                                     color = BgLight,
                                                     shape = RoundedCornerShape(6.dp),
-                                                    modifier = Modifier.size(30.dp).clickable { setVariantQty(sz, curQ - 1.0) }
+                                                    modifier = Modifier.size(30.dp).clickable {
+                                                        val nextQ = (curQ - 1.0).coerceAtLeast(0.0)
+                                                        if (nextQ > 0.0) variantQtyTextMap[sz] = fmtVariantQty(nextQ) else variantQtyTextMap.remove(sz)
+                                                        setVariantQty(sz, nextQ)
+                                                    }
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center) {
                                                         Icon(Icons.Default.Remove, null, tint = TextDark, modifier = Modifier.size(16.dp))
@@ -1719,26 +1745,34 @@ fun AddItemToBillScreen(
                                                     color = Color.White,
                                                     shape = RoundedCornerShape(6.dp),
                                                     border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                                                    modifier = Modifier.width(56.dp).height(32.dp)
+                                                    modifier = Modifier.width(80.dp).height(34.dp)
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
                                                         androidx.compose.foundation.text.BasicTextField(
-                                                            value = if (curQ > 0.0) fmtCleanNum(curQ) else "",
-                                                            onValueChange = { txt ->
-                                                                val parsed = txt.toDoubleOrNull() ?: 0.0
-                                                                setVariantQty(sz, parsed)
+                                                            value = curRawTxt,
+                                                            onValueChange = { raw ->
+                                                                val filtered = raw.filter { it.isDigit() || it == '.' }
+                                                                if (filtered.count { it == '.' } <= 1) {
+                                                                    val parts = filtered.split(".")
+                                                                    if (parts.size <= 1 || parts[1].length <= 4) {
+                                                                        val cleanTxt = cleanNumericTyping(curRawTxt, filtered)
+                                                                        if (cleanTxt.isEmpty()) variantQtyTextMap.remove(sz) else variantQtyTextMap[sz] = cleanTxt
+                                                                        val parsed = if (cleanTxt.isBlank() || cleanTxt == ".") 0.0 else (cleanTxt.toDoubleOrNull() ?: 0.0)
+                                                                        setVariantQty(sz, parsed)
+                                                                    }
+                                                                }
                                                             },
                                                             singleLine = true,
                                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                                             textStyle = androidx.compose.ui.text.TextStyle(
                                                                 color = TextDark,
-                                                                fontSize = 13.sp,
+                                                                fontSize = 12.5.sp,
                                                                 fontWeight = FontWeight.Bold,
                                                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                                             ),
                                                             decorationBox = { inner ->
                                                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
-                                                                    if (curQ <= 0.0) Text("0", color = TextMuted, fontSize = 12.5.sp)
+                                                                    if (curRawTxt.isEmpty()) Text("0", color = TextMuted, fontSize = 12.5.sp)
                                                                     inner()
                                                                 }
                                                             },
@@ -1749,7 +1783,11 @@ fun AddItemToBillScreen(
                                                 Surface(
                                                     color = BrandBlue,
                                                     shape = RoundedCornerShape(6.dp),
-                                                    modifier = Modifier.size(30.dp).clickable { setVariantQty(sz, curQ + 1.0) }
+                                                    modifier = Modifier.size(30.dp).clickable {
+                                                        val nextQ = (curQ + 1.0).coerceAtLeast(0.0)
+                                                        variantQtyTextMap[sz] = fmtVariantQty(nextQ)
+                                                        setVariantQty(sz, nextQ)
+                                                    }
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center) {
                                                         Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(16.dp))
@@ -1783,7 +1821,7 @@ fun AddItemToBillScreen(
                                                 if (customSizeNames.none { it.equals(sz, ignoreCase = true) } && itemVariants.none { it.name.equals(sz, ignoreCase = true) }) {
                                                     customSizeNames.add(sz)
                                                 }
-                                                if ((variantQtyMap[sz] ?: 0.0) <= 0.0) setVariantQty(sz, 1.0)
+                                                if ((variantQtyMap[sz] ?: 0.0) <= 0.0) { variantQtyTextMap[sz] = "1"; setVariantQty(sz, 1.0) }
                                             }
                                             customSizeInput = ""
                                         },
@@ -1996,7 +2034,7 @@ fun InvoiceEntrySheet(
 
     var selectedParty by remember(editingTxn?.id, initialParty?.id) {
         mutableStateOf(
-            editingTxn?.let { et -> parties.find { it.id == et.partyId } }
+            editingTxn?.let { et -> parties.find { it.id == et.partyId } ?: parties.find { et.partyName.isNotBlank() && it.name.equals(et.partyName, ignoreCase = true) } }
                 ?: initialParty
                 ?: parties.firstOrNull()
         )
@@ -2036,7 +2074,15 @@ fun InvoiceEntrySheet(
         mutableStateOf(if (initialMeta.tdsPct > 0.0) fmtCleanNum(initialMeta.tdsPct) else defTds)
     }
     var userNote by remember(editingTxn?.id) { mutableStateOf(AccountingEngine.stripInternalTags(initialMeta.userNote)) }
-    var copies by remember(editingTxn?.id) { mutableStateOf(editingTxn?.let { initialMeta.copies.ifBlank { "Original" } } ?: printSettings.defaultCopies.ifBlank { "Original" }) }
+    val hasExplicitCopiesTag = remember(editingTxn?.id, editingTxn?.note) {
+        editingTxn?.note?.contains("[COPIES:") == true
+    }
+    var copies by remember(editingTxn?.id) {
+        mutableStateOf(
+            if (editingTxn != null && hasExplicitCopiesTag) initialMeta.copies.ifBlank { printSettings.defaultCopies.ifBlank { "Original" } }
+            else printSettings.defaultCopies.ifBlank { "Original" }
+        )
+    }
     var copiesExpanded by remember { mutableStateOf(false) }
     var stateOfSupply by remember(editingTxn?.id) {
         mutableStateOf(
@@ -2047,7 +2093,7 @@ fun InvoiceEntrySheet(
     }
     LaunchedEffect(parties, editingTxn?.id) {
         if (selectedParty == null && parties.isNotEmpty()) {
-            val chosen = editingTxn?.let { et -> parties.find { it.id == et.partyId } }
+            val chosen = editingTxn?.let { et -> parties.find { it.id == et.partyId } ?: parties.find { et.partyName.isNotBlank() && it.name.equals(et.partyName, ignoreCase = true) } }
                 ?: initialParty
                 ?: parties.firstOrNull()
             selectedParty = chosen

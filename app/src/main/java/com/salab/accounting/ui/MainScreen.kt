@@ -941,7 +941,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
 
     editingTxn?.let { t ->
         if (activeFirm != null) {
-            val pObj = parties.find { it.id == t.partyId }
+            val pObj = parties.find { it.id == t.partyId } ?: parties.find { t.partyName.isNotBlank() && it.name.equals(t.partyName, ignoreCase = true) }
             val pShip = pObj?.shipAddr ?: ""
             TransactionDetailEditSheet(
                 firm = activeFirm,
@@ -2184,7 +2184,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                 val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
                                 val sgn = if (t.type == "Sale Return") -1.0 else 1.0
                                 val hsns = AccountingEngine.safeParseBillLines(t.itemsJson).mapNotNull { it.hsn.trim().takeIf { x -> x.isNotEmpty() } }.distinct().joinToString(";")
-                                val pObj = parties.find { it.id == t.partyId }
+                                val pObj = parties.find { it.id == t.partyId } ?: parties.find { t.partyName.isNotBlank() && it.name.equals(t.partyName, ignoreCase = true) }
                                 val pos = parseTxnMeta(t.note, "").stateOfSupply.ifBlank { pObj?.state ?: "" }
                                 listOf(
                                     t.type,
@@ -2236,7 +2236,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                 val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
                                 val sgn = if (t.type == "Purchase Return") -1.0 else 1.0
                                 val hsns = AccountingEngine.safeParseBillLines(t.itemsJson).mapNotNull { it.hsn.trim().takeIf { x -> x.isNotEmpty() } }.distinct().joinToString(";")
-                                val pObj = parties.find { it.id == t.partyId }
+                                val pObj = parties.find { it.id == t.partyId } ?: parties.find { t.partyName.isNotBlank() && it.name.equals(t.partyName, ignoreCase = true) }
                                 listOf(
                                     t.type,
                                     pObj?.gstin ?: "",
@@ -2731,11 +2731,11 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 confirmButton = {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(onClick = {
-                            NativeExportUtils.generateThermalReceiptPdf(context, activeFirm, saved, banks.find { it.id == AppPrefs.getPrintingBankId(context, activeFirm.id) }, parties.find { it.id == saved.partyId })
+                            NativeExportUtils.generateThermalReceiptPdf(context, activeFirm, saved, banks.find { it.id == AppPrefs.getPrintingBankId(context, activeFirm.id) }, parties.find { it.id == saved.partyId } ?: parties.find { saved.partyName.isNotBlank() && it.name.equals(saved.partyName, ignoreCase = true) })
                             justSavedTxn = null
                         }) { Text("80mm") }
                         Button(onClick = {
-                            NativeExportUtils.shareOrPrintInvoice(context, activeFirm, saved, parties.find { it.id == saved.partyId }, banks.find { it.id == AppPrefs.getPrintingBankId(context, activeFirm.id) })
+                            NativeExportUtils.shareOrPrintInvoice(context, activeFirm, saved, parties.find { it.id == saved.partyId } ?: parties.find { saved.partyName.isNotBlank() && it.name.equals(saved.partyName, ignoreCase = true) }, banks.find { it.id == AppPrefs.getPrintingBankId(context, activeFirm.id) })
                             justSavedTxn = null
                         }) { Text("A4 PDF") }
                     }

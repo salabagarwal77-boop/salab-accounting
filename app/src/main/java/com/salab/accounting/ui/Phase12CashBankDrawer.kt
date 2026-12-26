@@ -373,7 +373,7 @@ fun SalabSideDrawerContent(
 
             Spacer(Modifier.height(14.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Version : 1.0.0-phase77", fontSize = 12.sp, color = TextMuted)
+                Text("Version : 1.0.0-phase78", fontSize = 12.sp, color = TextMuted)
                 Text("Offline SQLite • Multi-Firm Edition", fontSize = 11.sp, color = TextMuted.copy(alpha = 0.75f))
             }
         }
@@ -2956,7 +2956,7 @@ fun SettingsHubScreen(
                             if (matches("Print Acknowledgement")) SettingsSwitchRow("Print Acknowledgement", prn.printAcknowledgement) { updPrn(prn.copy(printAcknowledgement = it)) }
                             if (matches("Print Page Numbers")) SettingsSwitchRow("Print Page Numbers", prn.printPageNumbers) { updPrn(prn.copy(printPageNumbers = it)) }
                             if (matches("Show Bank & Signature by Default")) SettingsSwitchRow("Show Bank & Signature by Default", prn.includeBankAndSign) { updPrn(prn.copy(includeBankAndSign = it)) }
-                            if (matches("Auto-Fit 1 A4 Page")) SettingsSwitchRow("Auto-Fit 1 A4 Page (Classic/Compact)", prn.fitSinglePage) { updPrn(prn.copy(fitSinglePage = it)) }
+                            if (matches("Auto-Fit 1 A4 Page")) SettingsSwitchRow("Auto-Fit Full A4 Page (All Formats)", prn.fitSinglePage) { updPrn(prn.copy(fitSinglePage = it)) }
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -3249,7 +3249,7 @@ fun SettingsHubScreen(
     if (showDefaultCopiesDialog) {
         AlertDialog(
             onDismissRequest = { showDefaultCopiesDialog = false },
-            title = { Text("Default No. of Copies", fontWeight = FontWeight.Bold) },
+            title = { Text("Default No. of Copies (1 Multi-Page PDF)", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     COPY_OPTIONS.forEach { cp ->
