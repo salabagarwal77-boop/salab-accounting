@@ -3752,6 +3752,8 @@ object NativeExportUtils {
             GsonBuilder().create().fromJson(txn.itemsJson, type) ?: emptyList()
         } catch (_: Exception) { emptyList() }
 
+        val ps = AppPrefs.getInvoicePrintSettings(context)
+        val ts = AppPrefs.getTransactionSettings(context)
         val copyLabels = resolveInvoiceCopyTokens(txn.note, ps).map { c ->
             when {
                 c.equals("Original", true) -> "ORIGINAL FOR RECIPIENT"
@@ -3767,18 +3769,15 @@ object NativeExportUtils {
         val rightX = 573f
         val contentW = rightX - leftX // 551f
 
-        // Razor-sharp aligned column coordinates across 543pt A4 content width
-        val colItemLeft = leftX + 4f        // 30
-        val colItemMaxW = 198f              // ends at 228
+        // Razor-sharp aligned column coordinates across 551pt A4 content width
+        val colItemLeft = leftX + 4f        // 26
+        val colItemMaxW = 198f              // ends at 224
         val colHsnLeft = 232f               // width ~48
         val colQtyRight = 340f              // width ~58 (right aligned)
         val colRateRight = 402f             // width ~58
         val colDiscRight = 444f             // width ~38
         val colGstRight = 486f              // width ~38
-        val colTotalRight = rightX - 4f     // 565, width ~74
-
-        val ps = AppPrefs.getInvoicePrintSettings(context)
-        val ts = AppPrefs.getTransactionSettings(context)
+        val colTotalRight = rightX - 4f     // 569, width ~74
         val taxCfg = AppPrefs.getTaxGstSettings(context)
         val ptyCfg = AppPrefs.getPartySettings(context)
         val isComp = taxCfg.compositeScheme
