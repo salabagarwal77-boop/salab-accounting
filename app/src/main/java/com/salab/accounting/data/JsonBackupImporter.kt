@@ -518,8 +518,120 @@ object JsonBackupImporter {
             )
         }
 
-        // 12. Restore per-firm extended preferences (custom GST slabs, Rate Card hidden list, FY lock date, reconciled txns, opening audit log, edit/delete audit trail)
+        // 12. Restore app settings (except PIN) & per-firm extended preferences (custom GST slabs, Rate Card hidden list, FY lock date, reconciled txns, opening audit log, edit/delete audit trail)
         if (context != null) {
+            val gSettings = Gson()
+            if (root.has("generalSettings") && root.get("generalSettings").isJsonObject) {
+                try {
+                    val gs = gSettings.fromJson(root.getAsJsonObject("generalSettings"), com.salab.accounting.ui.GeneralSettings::class.java)
+                    if (gs != null) {
+                        @Suppress("USELESS_ELVIS")
+                        AppPrefs.setGeneralSettings(
+                            context,
+                            gs.copy(
+                                appLanguage = (gs.appLanguage ?: "English").ifBlank { "English" },
+                                businessCurrency = (gs.businessCurrency ?: "₹").ifBlank { "₹" },
+                                dateFormat = (gs.dateFormat ?: "dd/MM/yyyy").ifBlank { "dd/MM/yyyy" },
+                                appTheme = (gs.appTheme ?: "Default Blue").ifBlank { "Default Blue" }
+                            )
+                        )
+                    }
+                } catch (_: Exception) {}
+            }
+            if (root.has("transactionSettings") && root.get("transactionSettings").isJsonObject) {
+                try {
+                    val ts = gSettings.fromJson(root.getAsJsonObject("transactionSettings"), com.salab.accounting.ui.TransactionSettings::class.java)
+                    if (ts != null) {
+                        @Suppress("USELESS_ELVIS")
+                        AppPrefs.setTransactionSettings(
+                            context,
+                            ts.copy(
+                                countLabel = (ts.countLabel ?: "Count").ifBlank { "Count" },
+                                roundOffMethod = (ts.roundOffMethod ?: "Nearest").ifBlank { "Nearest" },
+                                roundOffTo = if (ts.roundOffTo <= 0) 1 else ts.roundOffTo,
+                                shareTxnAs = (ts.shareTxnAs ?: "Share as PDF").ifBlank { "Share as PDF" },
+                                termsText = ts.termsText ?: "Goods once sold will not be taken back.\nAll disputes subject to local jurisdiction.",
+                                additionalField1Label = (ts.additionalField1Label ?: "Broker Name").ifBlank { "Broker Name" },
+                                additionalField2Label = (ts.additionalField2Label ?: "Salesman").ifBlank { "Salesman" },
+                                additionalChargeLabel = (ts.additionalChargeLabel ?: "Packing / Freight").ifBlank { "Packing / Freight" }
+                            )
+                        )
+                    }
+                } catch (_: Exception) {}
+            }
+            if (root.has("invoicePrintSettings") && root.get("invoicePrintSettings").isJsonObject) {
+                try {
+                    val ps = gSettings.fromJson(root.getAsJsonObject("invoicePrintSettings"), com.salab.accounting.ui.InvoicePrintSettings::class.java)
+                    if (ps != null) {
+                        @Suppress("USELESS_ELVIS")
+                        AppPrefs.setInvoicePrintSettings(
+                            context,
+                            ps.copy(
+                                defaultPrinter = (ps.defaultPrinter ?: "Regular").ifBlank { "Regular" },
+                                template = (ps.template ?: "Boxed").takeIf { it in setOf("Boxed", "Tally", "Classic", "Compact", "Traditional") } ?: "Boxed",
+                                accentColorHex = (ps.accentColorHex ?: "#1565C0").ifBlank { "#1565C0" },
+                                alternateLanguage = (ps.alternateLanguage ?: "None").ifBlank { "None" },
+                                printTextSize = (ps.printTextSize ?: "Normal").ifBlank { "Normal" },
+                                pageSize = (ps.pageSize ?: "A4").ifBlank { "A4" },
+                                orientation = (ps.orientation ?: "Portrait").ifBlank { "Portrait" },
+                                companyNameTextSize = (ps.companyNameTextSize ?: "Large").ifBlank { "Large" },
+                                defaultCopies = (ps.defaultCopies ?: "Original").trim().ifBlank { "Original" },
+                                titleSale = (ps.titleSale ?: "Tax Invoice").ifBlank { "Tax Invoice" },
+                                titlePurchase = (ps.titlePurchase ?: "Purchase Bill").ifBlank { "Purchase Bill" },
+                                titleEstimate = (ps.titleEstimate ?: "Estimate / Quotation").ifBlank { "Estimate / Quotation" },
+                                titleProforma = (ps.titleProforma ?: "Proforma Invoice").ifBlank { "Proforma Invoice" },
+                                titleDeliveryChallan = (ps.titleDeliveryChallan ?: "Delivery Challan").ifBlank { "Delivery Challan" },
+                                titleCreditNote = (ps.titleCreditNote ?: "Credit Note").ifBlank { "Credit Note" },
+                                titleDebitNote = (ps.titleDebitNote ?: "Debit Note").ifBlank { "Debit Note" },
+                                titleSaleOrder = (ps.titleSaleOrder ?: "Sale Order").ifBlank { "Sale Order" },
+                                titlePurchaseOrder = (ps.titlePurchaseOrder ?: "Purchase Order").ifBlank { "Purchase Order" },
+                                amountInWordsFormat = (ps.amountInWordsFormat ?: "Indian").ifBlank { "Indian" },
+                                customSignatureText = (ps.customSignatureText ?: "Authorized Signatory").ifBlank { "Authorized Signatory" },
+                                traditionalHeaderText = (ps.traditionalHeaderText ?: "|| श्री गणेशाय नमः ||").ifBlank { "|| श्री गणेशाय नमः ||" },
+                                thermalPaperWidth = (ps.thermalPaperWidth ?: "80mm").ifBlank { "80mm" },
+                                thermalTextSize = (ps.thermalTextSize ?: "Normal").ifBlank { "Normal" },
+                                thermalFooterText = (ps.thermalFooterText ?: "Thank You! Visit Again").ifBlank { "Thank You! Visit Again" }
+                            )
+                        )
+                    }
+                } catch (_: Exception) {}
+            }
+            if (root.has("partySettings") && root.get("partySettings").isJsonObject) {
+                try {
+                    val pts = gSettings.fromJson(root.getAsJsonObject("partySettings"), com.salab.accounting.ui.PartySettings::class.java)
+                    if (pts != null) {
+                        @Suppress("USELESS_ELVIS")
+                        AppPrefs.setPartySettings(
+                            context,
+                            pts.copy(
+                                field1Label = (pts.field1Label ?: "Aadhaar Number").trim().ifBlank { "Aadhaar Number" },
+                                field2Label = (pts.field2Label ?: "PAN Number").trim().ifBlank { "PAN Number" },
+                                field3Label = (pts.field3Label ?: "Additional Field 3").trim().ifBlank { "Additional Field 3" },
+                                dateFieldLabel = (pts.dateFieldLabel ?: "Date Field").trim().ifBlank { "Date Field" },
+                                loyaltyPointsPer100 = if (pts.loyaltyPointsPer100.isNaN() || pts.loyaltyPointsPer100 < 0.0) 1.0 else pts.loyaltyPointsPer100
+                            )
+                        )
+                    }
+                } catch (_: Exception) {}
+            }
+            if (root.has("itemSettings") && root.get("itemSettings").isJsonObject) {
+                try {
+                    val its = gSettings.fromJson(root.getAsJsonObject("itemSettings"), com.salab.accounting.ui.ItemSettings::class.java)
+                    if (its != null) {
+                        @Suppress("USELESS_ELVIS")
+                        AppPrefs.setItemSettings(
+                            context,
+                            its.copy(
+                                itemType = (its.itemType ?: "Products and Services").ifBlank { "Products and Services" },
+                                defaultUnit = (its.defaultUnit ?: "Box").trim().ifBlank { "Box" },
+                                descriptionLabel = (its.descriptionLabel ?: "Description").trim().ifBlank { "Description" },
+                                customField1Label = (its.customField1Label ?: "Brand").trim().ifBlank { "Brand" },
+                                customField2Label = (its.customField2Label ?: "Material").trim().ifBlank { "Material" }
+                            )
+                        )
+                    }
+                } catch (_: Exception) {}
+            }
             if (root.has("taxGstSettings") && root.get("taxGstSettings").isJsonObject) {
                 try {
                     val backedTax = Gson().fromJson(root.getAsJsonObject("taxGstSettings"), com.salab.accounting.ui.TaxGstSettings::class.java)
