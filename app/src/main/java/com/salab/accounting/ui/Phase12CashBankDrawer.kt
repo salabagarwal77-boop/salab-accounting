@@ -373,7 +373,7 @@ fun SalabSideDrawerContent(
 
             Spacer(Modifier.height(14.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Version : 1.0.0-phase79", fontSize = 12.sp, color = TextMuted)
+                Text("Version : 1.0.0-phase80", fontSize = 12.sp, color = TextMuted)
                 Text("Offline SQLite • Multi-Firm Edition", fontSize = 11.sp, color = TextMuted.copy(alpha = 0.75f))
             }
         }
@@ -2187,7 +2187,7 @@ fun CashAdjustDialog(
             else !existing.partyName.contains("(-)") && existing.type != "Expense" && !existing.note.startsWith("[-]")
         )
     }
-    var amtText by remember(existing?.id) { mutableStateOf(existing?.total?.toString() ?: "") }
+    var amtText by remember(existing?.id) { mutableStateOf(existing?.total?.let { v -> if (v <= 0.0) "" else if (v % 1.0 == 0.0) "%.0f".format(Locale.US, v) else "%.2f".format(Locale.US, v) } ?: "") }
     var date by remember(existing?.id) { mutableStateOf(existing?.date?.ifBlank { today } ?: today) }
     var note by remember(existing?.id) { mutableStateOf(existing?.note?.removePrefix("[-]")?.trim() ?: "") }
 
@@ -2204,7 +2204,7 @@ fun CashAdjustDialog(
                     FilterChip(selected = isAdd, onClick = { isAdd = true }, label = { Text("+ Add Cash") })
                     FilterChip(selected = !isAdd, onClick = { isAdd = false }, label = { Text("- Reduce Cash") })
                 }
-                OutlinedTextField(value = amtText, onValueChange = { amtText = it }, label = { Text("Amount (₹) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = amtText, onValueChange = { amtText = cleanNumericTyping(amtText, it) }, label = { Text("Amount (₹) *") }, placeholder = { Text("0") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     value = date,
                     onValueChange = { date = it },
@@ -2283,7 +2283,7 @@ fun BankAdjustDialog(
     var isAdd by remember(existing?.id) {
         mutableStateOf(if (existing == null) true else !existing.partyName.contains("(-)") && !existing.note.startsWith("[-]"))
     }
-    var amtText by remember(existing?.id) { mutableStateOf(existing?.total?.toString() ?: "") }
+    var amtText by remember(existing?.id) { mutableStateOf(existing?.total?.let { v -> if (v <= 0.0) "" else if (v % 1.0 == 0.0) "%.0f".format(Locale.US, v) else "%.2f".format(Locale.US, v) } ?: "") }
     var date by remember(existing?.id) { mutableStateOf(existing?.date?.ifBlank { today } ?: today) }
     var note by remember(existing?.id) { mutableStateOf(existing?.note?.removePrefix("[-]")?.trim() ?: "") }
 
@@ -2319,7 +2319,7 @@ fun BankAdjustDialog(
                     FilterChip(selected = isAdd, onClick = { isAdd = true }, label = { Text("+ Deposit / Add") })
                     FilterChip(selected = !isAdd, onClick = { isAdd = false }, label = { Text("- Withdraw / Less") })
                 }
-                OutlinedTextField(value = amtText, onValueChange = { amtText = it }, label = { Text("Amount (₹) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = amtText, onValueChange = { amtText = cleanNumericTyping(amtText, it) }, label = { Text("Amount (₹) *") }, placeholder = { Text("0") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     value = date,
                     onValueChange = { date = it },
@@ -2414,7 +2414,7 @@ fun BankTransferDialog(
     }
     var fromExp by remember { mutableStateOf(false) }
     var toExp by remember { mutableStateOf(false) }
-    var amtText by remember(existing?.id) { mutableStateOf(existing?.total?.toString() ?: "") }
+    var amtText by remember(existing?.id) { mutableStateOf(existing?.total?.let { v -> if (v <= 0.0) "" else if (v % 1.0 == 0.0) "%.0f".format(Locale.US, v) else "%.2f".format(Locale.US, v) } ?: "") }
     var date by remember(existing?.id) { mutableStateOf(existing?.date?.ifBlank { today } ?: today) }
     var note by remember(existing?.id) { mutableStateOf(existing?.note ?: "") }
 
@@ -2474,7 +2474,7 @@ fun BankTransferDialog(
                         }
                     }
                 }
-                OutlinedTextField(value = amtText, onValueChange = { amtText = it }, label = { Text("Amount (₹) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = amtText, onValueChange = { amtText = cleanNumericTyping(amtText, it) }, label = { Text("Amount (₹) *") }, placeholder = { Text("0") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     value = date,
                     onValueChange = { date = it },

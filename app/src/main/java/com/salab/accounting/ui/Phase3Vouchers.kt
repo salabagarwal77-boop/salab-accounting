@@ -875,7 +875,14 @@ fun PaymentEntryDialog(
                         Toast.makeText(context, "Party select karein", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
-                    if (amt <= 0.0) {
+                    if (amt < 0.0 || pDisc < 0.0) {
+                        Toast.makeText(context, "Amount / Discount negative nahi ho sakta", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    if (isPartyPayment && amt <= 0.0 && pDisc <= 0.0) {
+                        Toast.makeText(context, "Amount ya Discount 0 se zyada dalein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    } else if (!isPartyPayment && amt <= 0.0) {
                         Toast.makeText(context, "Amount 0 se zyada dalein", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
@@ -934,6 +941,7 @@ fun PaymentEntryDialog(
                 if (picked.id != selectedParty?.id) {
                     selectedParty = picked
                     amountText = ""
+                    payDiscText = ""
                 }
                 showPartyPicker = false
             },
