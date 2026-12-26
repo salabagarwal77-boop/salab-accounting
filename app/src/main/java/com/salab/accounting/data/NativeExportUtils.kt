@@ -1803,6 +1803,43 @@ object NativeExportUtils {
         }
     }
 
+    private fun buildPartyExtraPrintLines(context: Context, party: PartyEntity?): List<Pair<String, String>> {
+        if (party == null) return emptyList()
+        val ptyCfg = AppPrefs.getPartySettings(context)
+        val pMeta = AppPrefs.getPartyMeta(context, party.id)
+        return buildList {
+            if (ptyCfg.field1Enabled && ptyCfg.field1ShowInPrint && pMeta.aadhar.isNotBlank() && pMeta.showAadharOnInv) {
+                add(ptyCfg.field1Label.ifBlank { "Aadhaar" } to pMeta.aadhar)
+            }
+            if (ptyCfg.field2Enabled && ptyCfg.field2ShowInPrint && pMeta.pan.isNotBlank() && pMeta.showPanOnInv) {
+                add(ptyCfg.field2Label.ifBlank { "PAN" } to pMeta.pan)
+            }
+            if (ptyCfg.field3Enabled && ptyCfg.field3ShowInPrint && !pMeta.extraField3.isNullOrBlank() && pMeta.showExtra3OnInv) {
+                add(ptyCfg.field3Label.ifBlank { "Field 3" } to pMeta.extraField3!!)
+            }
+            if (ptyCfg.dateFieldEnabled && ptyCfg.dateFieldShowInPrint && !pMeta.extraDate.isNullOrBlank() && pMeta.showExtraDateOnInv) {
+                add(ptyCfg.dateFieldLabel.ifBlank { "Date" } to formatDateDashDdMmYyyy(pMeta.extraDate!!))
+            }
+        }
+    }
+
+    private fun hasTransportInfo(trans: com.salab.accounting.ui.TransportDetails): Boolean =
+        trans.transportName.isNotBlank() || trans.vehicle.isNotBlank() || trans.deliveryLocation.isNotBlank()
+
+    private fun formatTransportLine(trans: com.salab.accounting.ui.TransportDetails): String =
+        buildList {
+            if (trans.transportName.isNotBlank()) add(trans.transportName)
+            if (trans.vehicle.isNotBlank()) add("Veh: ${trans.vehicle}")
+            if (hasTransportInfo(trans) && trans.nag.isNotBlank()) add("NAG: ${trans.nag}")
+            if (trans.deliveryLocation.isNotBlank()) add("Del: ${trans.deliveryLocation}")
+        }.joinToString(" / ")
+
+    private fun formatGstRateClean(pct: Double): String {
+        val c = AccountingEngine.round2(pct)
+        return if (c % 1.0 == 0.0) "${c.toInt()}%"
+        else "${"%.2f".format(Locale.US, c).trimEnd('0').trimEnd('.')}%"
+    }
+
     fun shareOrPrintInvoice(
         context: Context,
         firm: FirmEntity,
@@ -2067,7 +2104,7 @@ object NativeExportUtils {
                     ("Invoice No." to if (ts.showInvoiceNumber) txn.no.ifBlank { "-" } else "") to ("Date" to dateDisp),
                     ((if (meta.poNumber.isNotBlank()) "PO No." else "E-way Bill number") to meta.poNumber.ifBlank { meta.ewayBillNo }) to ("Place of supply" to meta.stateOfSupply.ifBlank { firm.state }),
                     ("Transport Name" to trans.transportName) to ("Vehicle" to trans.vehicle),
-                    ("NAG" to if (trans.transportName.isNotBlank() || trans.vehicle.isNotBlank() || trans.deliveryLocation.isNotBlank()) trans.nag else "") to ("Delivery location" to trans.deliveryLocation)
+                    ("NAG" to if (hasTransportInfo(trans)) trans.nag.ifBlank { "1" } else "") to ("Delivery location" to trans.deliveryLocation)
                 )
                 cells.forEachIndexed { rIdx, (cL, cR) ->
                     val cy = topBoxTop + rIdx * rh
@@ -2220,24 +2257,27 @@ object NativeExportUtils {
 
                     var ry = hTop + hhHdr
                     hsnGroups.forEach { (key, grp) ->
-                        val gTx = grp.sumOf { it.taxable } * discFactor
-                        val gTax = grp.sumOf { it.tax } * discFactor
-                        canvas.drawLine(leftX, ry + 14f, rightX, ry + 14f, gridThinP)
-                        canvas.drawText(key.first.take(12), hx0 + 5f, ry + 10f, bodyP)
-                        canvas.drawText("₹ ${formatIndianNumber(gTx, 2)}", hx2 - 5f, ry + 10f, cellR)
-                        canvas.drawText("${"%.1f".format(key.second / 2.0)}%", (hx2 + hx3) / 2f, ry + 10f, cellC)
-                        canvas.drawText("₹ ${formatIndianNumber(gTax / 2.0, 2)}", hx4 - 5f, ry + 10f, cellR)
-                        canvas.drawText("${"%.1f".format(key.second / 2.0)}%", (hx4 + hx5) / 2f, ry + 10f, cellC)
-                        canvas.drawText("₹ ${formatIndianNumber(gTax / 2.0, 2)}", hx6 - 5f, ry + 10f, cellR)
-                        canvas.drawText("₹ ${formatIndianNumber(gTax, 2)}", rightX - 5f, ry + 10f, cellR)
-                        ry += 14f
+                        val gTx = AccountingEngine.round2(grp.sumOf { it.taxable } * discFactor)
+                        val gTax = AccountingEngine.round2(grp.sumOf { it.tax } * discFactor)
+                        val halfTax = AccountingEngine.round2(gTax / 2.0)
+                        val halfRate = formatGstRateClean(key.second / 2.0)
+                        canvas.drawLine(leftX, ry + 15f, rightX, ry + 15f, gridThinP)
+                        canvas.drawText(key.first.take(12), hx0 + 5f, ry + 10.5f, bodyP)
+                        canvas.drawText("₹ ${formatIndianNumber(gTx, 2)}", hx2 - 5f, ry + 10.5f, cellR)
+                        canvas.drawText(halfRate, (hx2 + hx3) / 2f, ry + 10.5f, cellC)
+                        canvas.drawText("₹ ${formatIndianNumber(halfTax, 2)}", hx4 - 5f, ry + 10.5f, cellR)
+                        canvas.drawText(halfRate, (hx4 + hx5) / 2f, ry + 10.5f, cellC)
+                        canvas.drawText("₹ ${formatIndianNumber(AccountingEngine.round2(gTax - halfTax), 2)}", hx6 - 5f, ry + 10.5f, cellR)
+                        canvas.drawText("₹ ${formatIndianNumber(gTax, 2)}", rightX - 5f, ry + 10.5f, cellR)
+                        ry += 15f
                     }
-                    canvas.drawRect(leftX, ry, rightX, ry + 15f, borderP)
-                    canvas.drawText("Total", hx1 - 5f, ry + 10.5f, cellBoldR)
-                    canvas.drawText("₹ ${formatIndianNumber(taxBd.netTaxable, 2)}", hx2 - 5f, ry + 10.5f, cellBoldR)
-                    canvas.drawText("₹ ${formatIndianNumber(taxBd.netTax / 2.0, 2)}", hx4 - 5f, ry + 10.5f, cellBoldR)
-                    canvas.drawText("₹ ${formatIndianNumber(taxBd.netTax / 2.0, 2)}", hx6 - 5f, ry + 10.5f, cellBoldR)
-                    canvas.drawText("₹ ${formatIndianNumber(taxBd.netTax, 2)}", rightX - 5f, ry + 10.5f, cellBoldR)
+                    val totHalfTax = AccountingEngine.round2(taxBd.netTax / 2.0)
+                    canvas.drawRect(leftX, ry, rightX, ry + 16f, borderP)
+                    canvas.drawText("Total", hx1 - 5f, ry + 11f, cellBoldR)
+                    canvas.drawText("₹ ${formatIndianNumber(AccountingEngine.round2(taxBd.netTaxable), 2)}", hx2 - 5f, ry + 11f, cellBoldR)
+                    canvas.drawText("₹ ${formatIndianNumber(totHalfTax, 2)}", hx4 - 5f, ry + 11f, cellBoldR)
+                    canvas.drawText("₹ ${formatIndianNumber(AccountingEngine.round2(taxBd.netTax - totHalfTax), 2)}", hx6 - 5f, ry + 11f, cellBoldR)
+                    canvas.drawText("₹ ${formatIndianNumber(AccountingEngine.round2(taxBd.netTax), 2)}", rightX - 5f, ry + 11f, cellBoldR)
                 }
                 canvas.drawRect(leftX, hTop, rightX, hTop + hsnTableH, borderP)
                 y = hTop + hsnTableH
@@ -2774,10 +2814,7 @@ object NativeExportUtils {
                     "${formatDateDashDdMmYyyy(txn.date)} ${meta.txnTime}"
                 } else formatDateDashDdMmYyyy(txn.date)
                 val posDisp = formatStateWithCodeTraditional(meta.stateOfSupply.ifBlank { party?.state.orEmpty().ifBlank { firm.state } })
-                val transDisp = buildList {
-                    if (trans.transportName.isNotBlank()) add(trans.transportName)
-                    if (trans.vehicle.isNotBlank()) add(trans.vehicle)
-                }.joinToString(" / ").ifBlank { "N/A" }
+                val transDisp = formatTransportLine(trans).ifBlank { "N/A" }
 
                 val invMetaRows = listOf(
                     "Invoice No:" to if (ts.showInvoiceNumber) txn.no.ifBlank { "-" } else "-",
