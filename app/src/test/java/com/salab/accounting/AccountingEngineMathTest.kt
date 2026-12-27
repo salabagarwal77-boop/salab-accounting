@@ -712,6 +712,40 @@ class AccountingEngineMathTest {
     }
 
     @Test
+    fun pinSecurity_pbkdf2V3FormatCompatAndUpgradeFlag() {
+        val v3a = AccountingEngine.hashPin("4826", iterations = 10_000)
+        val v3b = AccountingEngine.hashPin("4826", iterations = 10_000)
+        assertTrue(v3a.startsWith("v3$10000$"))
+        assertTrue(AccountingEngine.isV3HashedPinToken(v3a))
+        assertTrue(AccountingEngine.isHashedPinToken(v3a))
+        assertTrue("Expected distinct PBKDF2 salts", v3a != v3b)
+        assertTrue(AccountingEngine.verifyPinToken("4826", v3a))
+        assertTrue(!AccountingEngine.verifyPinToken("4827", v3a))
+        assertTrue("Lower iterations should require upgrade", AccountingEngine.needsPinHashUpgrade(v3a))
+
+        val v3Prod = AccountingEngine.hashPin("0915")
+        assertTrue(v3Prod.startsWith("v3$" + AccountingEngine.PIN_PBKDF2_ITERATIONS + "$"))
+        assertTrue(AccountingEngine.verifyPinToken("0915", v3Prod))
+        assertTrue(!AccountingEngine.needsPinHashUpgrade(v3Prod))
+
+        // Backward compatibility with v2$ single-round SHA-256 tokens
+        val v2 = AccountingEngine.hashPinV2Legacy("7319")
+        assertTrue(AccountingEngine.isV2HashedPinToken(v2))
+        assertTrue(AccountingEngine.isHashedPinToken(v2))
+        assertTrue(AccountingEngine.verifyPinToken("7319", v2))
+        assertTrue(!AccountingEngine.verifyPinToken("7318", v2))
+        assertTrue(AccountingEngine.needsPinHashUpgrade(v2))
+
+        // Plaintext token should also flag upgrade
+        assertTrue(AccountingEngine.needsPinHashUpgrade("1234"))
+        assertTrue(!AccountingEngine.needsPinHashUpgrade(""))
+
+        // Tampered iteration count or malformed token must fail cleanly
+        assertTrue(!AccountingEngine.isV3HashedPinToken("v3$5$00112233445566778899aabbccddeeff$" + "a".repeat(64)))
+        assertTrue(!AccountingEngine.verifyPinToken("4826", "v3$9999999$00112233445566778899aabbccddeeff$" + "a".repeat(64)))
+    }
+
+    @Test
     fun pinSecurity_lockoutEscalationCapAndReset() {
         val t0 = 1_000_000L
         var fails = 0
@@ -756,5 +790,23 @@ class AccountingEngineMathTest {
 
         val encDec = AccountingEngine.b64Dec(AccountingEngine.b64Enc("ॐ नमः शिवाय | ₹1,250.50 [A&B]"))
         assertEquals("ॐ नमः शिवाय | ₹1,250.50 [A&B]", encDec)
+    }
+
+    @Test
+    fun findGodownActiveStockItems_detectsPositiveNegativeAndCaseInsensitiveKeys() {
+        val i1 = ItemEntity(id = 1L, firmId = 1L, name = "Bloomer Box", stock = 12.0, godownStocksJson = """{"Main Godown":12.0,"Shop":0.0}""")
+        val i2 = ItemEntity(id = 2L, firmId = 1L, name = "Panty Box", stock = -3.0, godownStocksJson = """{"main godown":-3.0}""")
+        val i3 = ItemEntity(id = 3L, firmId = 1L, name = "Zero Item", stock = 0.0, godownStocksJson = """{"Main Godown":0.0}""")
+        val i4 = ItemEntity(id = 4L, firmId = 1L, name = "Other Store", stock = 5.0, godownStocksJson = """{"Shop":5.0}""")
+
+        val hits = AccountingEngine.findGodownActiveStockItems(listOf(i1, i2, i3, i4), "Main Godown")
+        assertEquals(2, hits.size)
+        assertEquals(1L, hits[0].first.id)
+        assertEquals(12.0, hits[0].second, 0.001)
+        assertEquals(2L, hits[1].first.id)
+        assertEquals(-3.0, hits[1].second, 0.001)
+
+        assertTrue(AccountingEngine.findGodownActiveStockItems(listOf(i1, i3), "Shop").isEmpty())
+        assertTrue(AccountingEngine.findGodownActiveStockItems(listOf(i1, i2), "   ").isEmpty())
     }
 }
