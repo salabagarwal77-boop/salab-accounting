@@ -188,6 +188,21 @@ private fun r0(v: Double): String = "%.0f".format(Locale.US, v)
 private fun rs(v: Double): String = "₹ %.0f".format(Locale.US, v)
 private fun rs2(v: Double): String = "₹ %.2f".format(Locale.US, v)
 
+private fun formatFreeLineTag(l: BillLine): String {
+    if (l.freeQty <= 0.0) return ""
+    val qStr = if (l.freeQty % 1.0 == 0.0) "%.0f".format(Locale.US, l.freeQty)
+    else "%.2f".format(Locale.US, l.freeQty).trimEnd('0').trimEnd('.')
+    val fVar = l.freeVariantName?.trim().orEmpty()
+    return if (fVar.isNotBlank()) "$qStr ($fVar)" else qStr
+}
+
+private fun txnFreeSummaryLabel(t: TxnEntity): String {
+    val tags = safeParseLines(t.itemsJson).mapNotNull { l ->
+        formatFreeLineTag(l).takeIf { it.isNotEmpty() }
+    }
+    return if (tags.isEmpty()) "" else "Free: ${tags.joinToString(", ")}"
+}
+
 private fun fmtDateRangeLabel(from: String, to: String): String {
     if (from.isBlank() && to.isBlank()) return "All Time"
     val f = if (from.isNotBlank()) formatDisplayDateSlash(from) else "Start"
@@ -365,7 +380,15 @@ private fun ReportBuildContext.buildTxnReports(): ReportDataset? {
                     listOf(t.date, t.no.ifBlank { "-" }, t.partyName, t.payMode, r2(sign * t.total), r2(prof))
                 }
             }
-            if (filter.viewTheme == "Accounting View") {
+            val saleGdnBuckets = linkedMapOf<String, Pair<Int, Double>>()
+            sales.forEach { t ->
+                val gdn = AccountingEngine.parseGodownName(t.note).ifBlank { "Untracked" }
+                val sgn = if (t.type == "Sale Return") -1.0 else 1.0
+                val cur = saleGdnBuckets[gdn] ?: (0 to 0.0)
+                saleGdnBuckets[gdn] = (cur.first + 1) to (cur.second + sgn * t.total)
+            }
+            val showSaleGdnSum = godowns.isNotEmpty() || saleGdnBuckets.keys.any { it != "Untracked" }
+            val dsBase = if (filter.viewTheme == "Accounting View") {
                 base(
                     kpis = listOf(ReportKpi("Net Sales", rs(netSale), "#15803D"), ReportKpi("Received", rs(totRecv), "#1565C0"), ReportKpi("Balance Due", rs(totDue), "#EA580C")),
                     headers = listOf("Date", "Inv No", "Party", "Type", "Total", "Received", "Due"),
@@ -385,6 +408,15 @@ private fun ReportBuildContext.buildTxnReports(): ReportDataset? {
                     numCols = setOf(4, 5)
                 )
             }
+            if (showSaleGdnSum && saleGdnBuckets.isNotEmpty()) {
+                dsBase.copy(
+                    summaryTitle = "Godown-Wise Net Sales Summary",
+                    summaryHeaders = listOf("Godown / Store", "Bills", "Net Sales (₹)"),
+                    summaryRows = saleGdnBuckets.entries.map { (g, v) -> listOf(g, "${v.first}", r2(v.second)) },
+                    summaryTotalsRow = listOf("TOTAL", "${sales.size}", r2(netSale)),
+                    summaryNumericCols = setOf(1, 2)
+                )
+            } else dsBase
         }
 
         "purchase_report" -> {
@@ -392,7 +424,15 @@ private fun ReportBuildContext.buildTxnReports(): ReportDataset? {
             val netPurch = purch.sumOf { if (it.type == "Purchase") it.total else -it.total }
             val totPaid = purch.filter { it.type == "Purchase" }.sumOf { it.paidAmt }
             val totDue = purch.filter { it.type == "Purchase" }.sumOf { it.balDue }
-            base(
+            val purchGdnBuckets = linkedMapOf<String, Pair<Int, Double>>()
+            purch.forEach { t ->
+                val gdn = AccountingEngine.parseGodownName(t.note).ifBlank { "Untracked" }
+                val sgn = if (t.type == "Purchase Return") -1.0 else 1.0
+                val cur = purchGdnBuckets[gdn] ?: (0 to 0.0)
+                purchGdnBuckets[gdn] = (cur.first + 1) to (cur.second + sgn * t.total)
+            }
+            val showPurchGdnSum = godowns.isNotEmpty() || purchGdnBuckets.keys.any { it != "Untracked" }
+            val dsPurch = base(
                 kpis = listOf(ReportKpi("Net Purchase", rs(netPurch), "#1565C0"), ReportKpi("Paid", rs(totPaid), "#15803D"), ReportKpi("Payable Due", rs(totDue), "#EA580C")),
                 headers = listOf("Date", "Bill No", "Supplier", "Type", "Total", "Paid", "Due"),
                 rows = purch.map { t ->
@@ -403,6 +443,15 @@ private fun ReportBuildContext.buildTxnReports(): ReportDataset? {
                 weights = listOf(1.0f, 0.8f, 1.9f, 1.0f, 1.0f, 1.0f, 1.0f),
                 numCols = setOf(4, 5, 6)
             )
+            if (showPurchGdnSum && purchGdnBuckets.isNotEmpty()) {
+                dsPurch.copy(
+                    summaryTitle = "Godown-Wise Net Purchase Summary",
+                    summaryHeaders = listOf("Godown / Store", "Bills", "Net Purchase (₹)"),
+                    summaryRows = purchGdnBuckets.entries.map { (g, v) -> listOf(g, "${v.first}", r2(v.second)) },
+                    summaryTotalsRow = listOf("TOTAL", "${purch.size}", r2(netPurch)),
+                    summaryNumericCols = setOf(1, 2)
+                )
+            } else dsPurch
         }
 
         "day_book", "all_transactions" -> {
@@ -424,15 +473,38 @@ private fun ReportBuildContext.buildTxnReports(): ReportDataset? {
                 }
             }
             val totAmt = list.sumOf { it.total }
+            val opAdjCount = list.count { it.type == "Opening Adj" }
+            val dbNote = if (opAdjCount > 0) "$opAdjCount Opening Adj entry(ies) shown with Op. Dr/Cr; excluded from Cash/Bank Money In/Out." else ""
             base(
                 kpis = listOf(ReportKpi("Entries", "${list.size}", "#1565C0"), ReportKpi("Money In", rs(totIn), "#15803D"), ReportKpi("Money Out", rs(totOut), "#E53935")),
                 headers = listOf("Date", "Type", "No", "Party", "Mode", "Total", "Due"),
                 rows = list.map { t ->
-                    listOf(t.date, t.type, t.no.ifBlank { "-" }, t.partyName.ifBlank { t.type }, t.payMode, r2(t.total), r2(t.balDue))
+                    val gdn = AccountingEngine.parseGodownName(t.note)
+                    val partyLabel = when (t.type) {
+                        "Opening Adj" -> {
+                            val rsn = AccountingEngine.stripInternalTags(parseTxnMeta(t.note, "").userNote).removePrefix("Opening Adj:").trim()
+                            if (rsn.isNotBlank()) "${t.partyName.ifBlank { "Party" }} (${rsn.take(26)})" else t.partyName.ifBlank { t.type }
+                        }
+                        else -> {
+                            val fTag = txnFreeSummaryLabel(t)
+                            val baseNm = t.partyName.ifBlank { t.type }
+                            if (fTag.isNotBlank()) "$baseNm [$fTag]" else baseNm
+                        }
+                    }
+                    val modeLabel = when {
+                        t.type == "Opening Adj" -> {
+                            val delta = AccountingEngine.parseOpeningAdjDelta(t.note) ?: 0.0
+                            if (delta >= 0.0) "Op. Dr" else "Op. Cr"
+                        }
+                        gdn.isNotBlank() && godowns.size > 1 -> "${t.payMode} • $gdn"
+                        else -> t.payMode
+                    }
+                    listOf(t.date, t.type, t.no.ifBlank { "-" }, partyLabel, modeLabel, r2(t.total), r2(t.balDue))
                 },
                 totals = listOf("Total", "${list.size}", "", "", "", r2(totAmt), r2(list.sumOf { it.balDue })),
                 weights = listOf(1.0f, 1.1f, 0.7f, 1.8f, 0.9f, 1.0f, 0.9f),
-                numCols = setOf(5, 6)
+                numCols = setOf(5, 6),
+                footnote = dbNote
             )
         }
 
@@ -672,7 +744,18 @@ private fun ReportBuildContext.buildPartyReports(): ReportDataset? {
                 pTxns.forEach { t ->
                     val (dr, cr) = partyDebitCreditOf(t, p.id, p.name)
                     totDr += dr; totCr += cr; run += (dr - cr)
-                    val label = "${t.type}${if (t.no.isNotBlank()) " #${t.no}" else ""}"
+                    val extraDetail = when (t.type) {
+                        "Opening Adj" -> {
+                            val rsn = AccountingEngine.stripInternalTags(parseTxnMeta(t.note, "").userNote).removePrefix("Opening Adj:").trim()
+                            val dirLbl = if (dr >= cr) "Dr" else "Cr"
+                            if (rsn.isNotBlank()) " ($dirLbl • ${rsn.take(24)})" else " ($dirLbl)"
+                        }
+                        else -> {
+                            val fTag = txnFreeSummaryLabel(t)
+                            if (fTag.isNotBlank()) " • $fTag" else ""
+                        }
+                    }
+                    val label = "${t.type}${if (t.no.isNotBlank()) " #${t.no}" else ""}$extraDetail"
                     if (filter.viewTheme == "Accounting View") {
                         rows.add(listOf(t.date, label, if (dr > 0) r2(dr) else "-", if (cr > 0) r2(cr) else "-", r2(run)))
                     } else {
@@ -1178,10 +1261,44 @@ private fun ReportBuildContext.buildItemStockReports(): ReportDataset? {
         "stock_summary" -> {
             val totQty = items.sumOf { it.stock }
             val totVal = items.sumOf { it.stock * itemCostRate(it) }
-            base(
+            data class GdnStockAcc(var itemIds: MutableSet<Long> = mutableSetOf(), var qty: Double = 0.0, var value: Double = 0.0)
+            val gdnBuckets = linkedMapOf<String, GdnStockAcc>()
+            val gdnCanonical = godowns.associate { it.name.trim().lowercase(Locale.US) to it.name.trim() }
+            var hasAnyGodownData = godowns.isNotEmpty()
+            items.forEach { itm ->
+                val c = itemCostRate(itm)
+                val gMap = AccountingEngine.parseGodownMap(itm.godownStocksJson)
+                if (gMap.isNotEmpty()) {
+                    hasAnyGodownData = true
+                    var mappedSum = 0.0
+                    gMap.forEach { (rawName, q) ->
+                        if (abs(q) > 0.0001) {
+                            val key = gdnCanonical[rawName.trim().lowercase(Locale.US)] ?: rawName.trim()
+                            val acc = gdnBuckets.getOrPut(key) { GdnStockAcc() }
+                            acc.itemIds.add(itm.id)
+                            acc.qty += q
+                            acc.value += q * c
+                            mappedSum += q
+                        }
+                    }
+                    val rem = AccountingEngine.round2(itm.stock - mappedSum)
+                    if (abs(rem) > 0.01) {
+                        val acc = gdnBuckets.getOrPut("Unassigned") { GdnStockAcc() }
+                        acc.itemIds.add(itm.id)
+                        acc.qty += rem
+                        acc.value += rem * c
+                    }
+                } else if (abs(itm.stock) > 0.0001 && hasAnyGodownData) {
+                    val acc = gdnBuckets.getOrPut("Unassigned") { GdnStockAcc() }
+                    acc.itemIds.add(itm.id)
+                    acc.qty += itm.stock
+                    acc.value += itm.stock * c
+                }
+            }
+            val dsStock = base(
                 kpis = listOf(ReportKpi("Total Items", "${items.size}", "#1565C0"), ReportKpi("Total Qty", r0(totQty), "#0F172A"), ReportKpi("Stock Value", rs(totVal), "#15803D")),
                 headers = listOf("Item Name", "HSN", "Stock", "Unit", "Cost/Unit", "Sale Rate", "Stock Value"),
-                rows = items.sortedBy { it.name.lowercase() }.map { itm ->
+                rows = items.sortedBy { it.name.lowercase(Locale.US) }.map { itm ->
                     val c = itemCostRate(itm)
                     listOf(itm.name, itm.hsn.ifBlank { "-" }, r2(itm.stock), itm.unit, r2(c), r2(itm.saleRate), r2(itm.stock * c))
                 },
@@ -1189,6 +1306,17 @@ private fun ReportBuildContext.buildItemStockReports(): ReportDataset? {
                 weights = listOf(2.1f, 0.9f, 0.85f, 0.7f, 0.9f, 0.9f, 1.15f),
                 numCols = setOf(2, 4, 5, 6)
             )
+            if (hasAnyGodownData && gdnBuckets.isNotEmpty()) {
+                dsStock.copy(
+                    summaryTitle = "Godown-Wise Stock Summary",
+                    summaryHeaders = listOf("Godown / Store", "Items", "Total Qty", "Stock Value (₹)"),
+                    summaryRows = gdnBuckets.entries.map { (gName, acc) ->
+                        listOf(gName, "${acc.itemIds.size}", r2(acc.qty), r2(acc.value))
+                    },
+                    summaryTotalsRow = listOf("TOTAL", "${items.size}", r2(totQty), r2(totVal)),
+                    summaryNumericCols = setOf(1, 2, 3)
+                )
+            } else dsStock
         }
 
         "item_by_party" -> {
@@ -1323,14 +1451,35 @@ private fun ReportBuildContext.buildItemStockReports(): ReportDataset? {
             val totIn = map.values.sumOf { it.first }
             val totOut = map.values.sumOf { it.second }
             val totCl = rows.sumOf { it[5].toDoubleOrNull() ?: 0.0 }
-            base(
+            val freeRows = mutableListOf<List<String>>()
+            var totFreeQty = 0.0
+            rangedTxns.filter { it.type in setOf("Sale", "Purchase", "Sale Return", "Purchase Return", "Delivery Challan") }.forEach { t ->
+                safeParseLines(t.itemsJson).forEach { l ->
+                    if (l.freeQty > 0.0) {
+                        totFreeQty += l.freeQty
+                        val fVar = l.freeVariantName?.trim().orEmpty().ifBlank { "-" }
+                        freeRows.add(listOf(t.date, "${t.type} #${t.no.ifBlank { "-" }}", l.name, r2(l.freeQty), fVar))
+                    }
+                }
+            }
+            val dsDetail = base(
                 kpis = listOf(ReportKpi("Total In", r0(totIn), "#15803D"), ReportKpi("Total Out", r0(totOut), "#E53935"), ReportKpi("Closing Qty", r0(totCl), "#1565C0")),
                 headers = listOf("Item Name", "Unit", "Opening", "In Qty", "Out Qty", "Closing Qty"),
                 rows = rows,
                 totals = listOf("Total", "", "", r2(totIn), r2(totOut), r2(totCl)),
                 weights = listOf(2.2f, 0.7f, 0.9f, 0.9f, 0.9f, 1.0f),
-                numCols = setOf(2, 3, 4, 5)
+                numCols = setOf(2, 3, 4, 5),
+                footnote = if (freeRows.isNotEmpty()) "Free Qty (including variant sizes) is included in In/Out Qty." else ""
             )
+            if (freeRows.isNotEmpty()) {
+                dsDetail.copy(
+                    summaryTitle = "Free Goods / Variant Breakdown (${freeRows.size})",
+                    summaryHeaders = listOf("Date", "Voucher", "Item", "Free Qty", "Free Size/Variant"),
+                    summaryRows = freeRows,
+                    summaryTotalsRow = listOf("TOTAL", "${freeRows.size} lines", "", r2(totFreeQty), ""),
+                    summaryNumericCols = setOf(3)
+                )
+            } else dsDetail
         }
 
         "sale_purch_by_cat" -> {
@@ -1447,20 +1596,41 @@ private fun ReportBuildContext.buildItemStockReports(): ReportDataset? {
         "manufacturing_report" -> {
             val totQty = rangedProds.sumOf { it.qtyProduced }
             val totCost = rangedProds.sumOf { it.totalCost }
-            base(
+            val prodGdnMap = linkedMapOf<String, Triple<Int, Double, Double>>()
+            val mfgRows = rangedProds.map { p ->
+                val pv = AccountingEngine.parseProdVariant(p)
+                val fgLabel = if (pv.isNotBlank()) "${p.fgName} ($pv)" else p.fgName
+                val pm = AccountingEngine.parseProdPayMode(p)
+                val gdn = AccountingEngine.parseProdGodownName(p.note)
+                val gKey = gdn.ifBlank { "Untracked" }
+                val prev = prodGdnMap[gKey] ?: Triple(0, 0.0, 0.0)
+                prodGdnMap[gKey] = Triple(prev.first + 1, prev.second + p.qtyProduced, prev.third + p.totalCost)
+                val userTxt = AccountingEngine.stripInternalTags(p.note).trim()
+                val noteParts = buildList {
+                    if (gdn.isNotBlank()) add("Gdn: $gdn")
+                    if (pm != "Cost Only") add("OH: $pm")
+                    if (userTxt.isNotBlank()) add(userTxt)
+                }
+                listOf(p.date, fgLabel, r2(p.qtyProduced), r2(p.unitCost), r2(p.totalCost), noteParts.joinToString(" • ").ifBlank { "-" })
+            }
+            val showProdGdnSum = prodGdnMap.keys.any { it != "Untracked" }
+            val dsMfg = base(
                 kpis = listOf(ReportKpi("Batches", "${rangedProds.size}", "#1565C0"), ReportKpi("Produced Qty", r0(totQty), "#15803D"), ReportKpi("Total Mfg Cost", rs(totCost), "#0F172A")),
                 headers = listOf("Date", "Finished Good", "Qty Produced", "Unit Cost", "Batch Cost", "Note"),
-                rows = rangedProds.map { p ->
-                    val pv = AccountingEngine.parseProdVariant(p)
-                    val fgLabel = if (pv.isNotBlank()) "${p.fgName} ($pv)" else p.fgName
-                    val pm = AccountingEngine.parseProdPayMode(p)
-                    val cleanNote = AccountingEngine.stripInternalTags(p.note).ifBlank { if (pm != "Cost Only") "OH: $pm" else "-" }
-                    listOf(p.date, fgLabel, r2(p.qtyProduced), r2(p.unitCost), r2(p.totalCost), cleanNote)
-                },
+                rows = mfgRows,
                 totals = listOf("Total", "${rangedProds.size} batches", r2(totQty), "", r2(totCost), ""),
-                weights = listOf(1.0f, 1.9f, 0.95f, 0.95f, 1.0f, 1.0f),
+                weights = listOf(1.0f, 1.9f, 0.95f, 0.95f, 1.0f, 1.15f),
                 numCols = setOf(2, 3, 4)
             )
+            if (showProdGdnSum) {
+                dsMfg.copy(
+                    summaryTitle = "Godown-Wise Production Summary",
+                    summaryHeaders = listOf("Godown / Store", "Batches", "Produced Qty", "Total Cost (₹)"),
+                    summaryRows = prodGdnMap.entries.map { (g, v) -> listOf(g, "${v.first}", r2(v.second), r2(v.third)) },
+                    summaryTotalsRow = listOf("TOTAL", "${rangedProds.size}", r2(totQty), r2(totCost)),
+                    summaryNumericCols = setOf(1, 2, 3)
+                )
+            } else dsMfg
         }
 
         "consumption_report" -> {

@@ -89,11 +89,22 @@ private data class BomProductGroup(
     val boms: List<BomEntity>
 )
 
+private fun bomGroupKey(fgId: Long, fgName: String): String =
+    if (fgId > 0L) "id_$fgId" else "nm_${fgName.trim().lowercase(Locale.US)}"
+
+private fun isSelfRefMaterial(matItemId: Long, matName: String, fgItemId: Long?, fgItemName: String): Boolean {
+    if (fgItemId != null && fgItemId > 0L && matItemId == fgItemId) return true
+    val cleanFg = fgItemName.trim()
+    val cleanMat = matName.trim()
+    return cleanFg.isNotEmpty() && cleanMat.isNotEmpty() && cleanFg.equals(cleanMat, ignoreCase = true) && (fgItemId == null || fgItemId <= 0L || matItemId <= 0L)
+}
+
 private fun groupBomsByProduct(
     boms: List<BomEntity>,
     items: List<ItemEntity>,
     query: String = "",
-    prioritizeFgId: Long? = null
+    prioritizeFgId: Long? = null,
+    prioritizeKey: String? = null
 ): List<BomProductGroup> {
     if (boms.isEmpty()) return emptyList()
     val itemById = items.associateBy { it.id }
@@ -104,7 +115,7 @@ private fun groupBomsByProduct(
 
     boms.forEach { b ->
         val canonicalName = itemById[b.fgId]?.name?.takeIf { it.isNotBlank() } ?: b.fgName.ifBlank { "Unnamed Product" }
-        val key = if (b.fgId > 0L) "id_${b.fgId}" else "nm_${canonicalName.trim().lowercase(Locale.US)}"
+        val key = bomGroupKey(b.fgId, canonicalName)
         val vLabel = b.variantName.trim().ifBlank { "Common" }
         val matches = q.isEmpty() ||
             canonicalName.lowercase(Locale.US).contains(q) ||
@@ -142,13 +153,72 @@ private fun groupBomsByProduct(
             boms = sortedList
         )
     }.sortedWith { g1, g2 ->
-        val p1 = prioritizeFgId != null && prioritizeFgId > 0L && g1.fgId == prioritizeFgId
-        val p2 = prioritizeFgId != null && prioritizeFgId > 0L && g2.fgId == prioritizeFgId
+        val p1 = (prioritizeKey != null && g1.key == prioritizeKey) || (prioritizeFgId != null && prioritizeFgId > 0L && g1.fgId == prioritizeFgId)
+        val p2 = (prioritizeKey != null && g2.key == prioritizeKey) || (prioritizeFgId != null && prioritizeFgId > 0L && g2.fgId == prioritizeFgId)
         when {
             p1 && !p2 -> -1
             !p1 && p2 -> 1
             else -> g1.fgName.compareTo(g2.fgName, ignoreCase = true)
         }
+    }
+}
+
+private data class ProdProductGroup(
+    val key: String,
+    val fgId: Long,
+    val fgName: String,
+    val unitLbl: String,
+    val totalQty: Double,
+    val totalCost: Double,
+    val productions: List<ProductionEntity>
+)
+
+private fun groupProductionsByProduct(
+    productions: List<ProductionEntity>,
+    items: List<ItemEntity>,
+    query: String = ""
+): List<ProdProductGroup> {
+    if (productions.isEmpty()) return emptyList()
+    val itemById = items.associateBy { it.id }
+    val q = query.trim().lowercase(Locale.US)
+    val grouped = linkedMapOf<String, MutableList<ProductionEntity>>()
+    val names = mutableMapOf<String, String>()
+    val fgIds = mutableMapOf<String, Long>()
+
+    productions.forEach { p ->
+        val canonicalName = itemById[p.fgId]?.name?.takeIf { it.isNotBlank() } ?: p.fgName.ifBlank { "Unnamed Product" }
+        val key = bomGroupKey(p.fgId, canonicalName)
+        val pv = AccountingEngine.parseProdVariant(p)
+        val gdn = AccountingEngine.parseProdGodownName(p.note)
+        val matches = q.isEmpty() ||
+            canonicalName.lowercase(Locale.US).contains(q) ||
+            p.fgName.lowercase(Locale.US).contains(q) ||
+            pv.lowercase(Locale.US).contains(q) ||
+            gdn.lowercase(Locale.US).contains(q) ||
+            p.date.lowercase(Locale.US).contains(q)
+        if (matches) {
+            grouped.getOrPut(key) { mutableListOf() }.add(p)
+            names.putIfAbsent(key, canonicalName)
+            fgIds.putIfAbsent(key, p.fgId)
+        }
+    }
+
+    return grouped.entries.map { (key, list) ->
+        val fgId = fgIds[key] ?: 0L
+        val fgItm = itemById[fgId]
+        val sortedList = list.sortedWith(compareByDescending<ProductionEntity> { it.date }.thenByDescending { it.id })
+        ProdProductGroup(
+            key = key,
+            fgId = fgId,
+            fgName = names[key] ?: "Unnamed Product",
+            unitLbl = fgItm?.unit?.ifBlank { "Unit" } ?: "Unit",
+            totalQty = sortedList.sumOf { it.qtyProduced },
+            totalCost = sortedList.sumOf { it.totalCost },
+            productions = sortedList
+        )
+    }.sortedByDescending { grp ->
+        val top = grp.productions.firstOrNull()
+        "${top?.date.orEmpty()}_${top?.id?.toString()?.padStart(20, '0').orEmpty()}"
     }
 }
 
@@ -269,9 +339,7 @@ fun ManufacturingSheet(
                 }
             },
             onSave = { savedBom ->
-                val wasUpdate = boms.any { it.id == savedBom.id }
                 onSaveBom(savedBom)
-                Toast.makeText(context, if (wasUpdate) "BOM Formula Updated!" else "New BOM Formula Saved!", Toast.LENGTH_SHORT).show()
                 showBomEditor = false
                 editingBom = null
                 if (startInBomEditor) onBack()
@@ -315,7 +383,6 @@ fun ManufacturingSheet(
                 val curEdit = editingProd
                 if (curEdit != null) {
                     onUpdateProduction(curEdit, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, gdnName)
-                    Toast.makeText(context, "Manufacturing Batch Updated!", Toast.LENGTH_SHORT).show()
                 } else {
                     onProduceBatch(bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoSaveBom, gdnName)
                 }
@@ -733,77 +800,239 @@ fun ManufacturingSheet(
                     }
                 }
             } else {
+                var histSearch by remember { mutableStateOf("") }
+                val expandedHistGroups = remember { mutableStateMapOf<String, Boolean>() }
+                val prodGroups = remember(productions, items, histSearch) {
+                    groupProductionsByProduct(productions, items, histSearch)
+                }
+                val isHistFiltering = histSearch.isNotBlank()
+                val allHistExpanded = prodGroups.isNotEmpty() && prodGroups.all { g -> expandedHistGroups[g.key] == true }
+
                 if (productions.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("Abhi koi production entry nahi hui.", color = TextMuted, fontSize = 13.sp)
                     }
                 } else {
-                    LazyColumn(contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(productions, key = { it.id }) { p ->
-                            val oh = AccountingEngine.parseProdOverhead(p)
-                            val pv = AccountingEngine.parseProdVariant(p)
-                            val payM = AccountingEngine.parseProdPayMode(p)
-                            val payBank = AccountingEngine.parseProdBankName(p)
-                            val payTag = when {
-                                payM == "Cost Only" -> ""
-                                payM == "Bank / UPI" && payBank.isNotBlank() -> " (Bank: $payBank)"
-                                else -> " ($payM)"
+                    OutlinedTextField(
+                        value = histSearch,
+                        onValueChange = { histSearch = it },
+                        placeholder = { Text("Search product, size, date or godown...", fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = {
+                            if (histSearch.isNotEmpty()) {
+                                IconButton(onClick = { histSearch = "" }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
+                                }
                             }
-                            Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                                Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Text(
-                                        "${p.fgName} (+${fmtMfgNum(p.qtyProduced)})",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = TextDark,
-                                        lineHeight = 18.sp,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (pv.isNotBlank()) {
-                                            Surface(color = BrandBlueLight, shape = RoundedCornerShape(6.dp)) {
-                                                Text(pv, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = BrandBlue, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                            }
-                                        }
-                                        Text(
-                                            "${formatDisplayDateSlash(p.date)} • Unit: ${fmtMfgAmt(p.unitCost)}${if (oh > 0.01) " • OH: ${fmtMfgAmt(oh)}" else ""}$payTag",
-                                            fontSize = 11.sp,
-                                            color = TextMuted,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color.White,
+                            unfocusedContainerColor = Color.White,
+                            focusedBorderColor = BrandBlue,
+                            unfocusedBorderColor = Color(0xFFCBD5E1)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val shownBatchCount = prodGroups.sumOf { it.productions.size }
+                        Text(
+                            "${prodGroups.size} ${if (prodGroups.size == 1) "Product" else "Products"} • $shownBatchCount ${if (shownBatchCount == 1) "Batch" else "Batches"}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextMuted
+                        )
+                        if (prodGroups.size > 1 && !isHistFiltering) {
+                            Text(
+                                if (allHistExpanded) "Collapse All" else "Expand All",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BrandBlue,
+                                modifier = Modifier
+                                    .clickable {
+                                        val nextVal = !allHistExpanded
+                                        prodGroups.forEach { g -> expandedHistGroups[g.key] = nextVal }
                                     }
-                                    HorizontalDivider(color = Color(0xFFF1F5F9), modifier = Modifier.padding(top = 2.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("Total: ${fmtMfgAmt(p.totalCost)}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            IconButton(modifier = Modifier.size(32.dp), onClick = {
-                                                val fgMatch = items.find { it.id == p.fgId }
-                                                val bomMatch = boms.find { it.id == p.bomId }
-                                                NativeExportUtils.generateProductionSlipPdf(context, firm, p, fgMatch, bomMatch)
-                                            }) {
-                                                Icon(Icons.Default.PictureAsPdf, contentDescription = "Production Slip PDF", tint = SuccessGreen, modifier = Modifier.size(18.dp))
-                                            }
-                                            IconButton(modifier = Modifier.size(32.dp), onClick = {
-                                                runWithPinGuard("Edit Manufacturing Batch") {
-                                                    editingProd = p
-                                                    producingBom = boms.find { it.id == p.bomId }
-                                                    producePreselectFgId = p.fgId
-                                                    producePreselectVariant = pv
-                                                    showProduceScreen = true
+                                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+
+                    if (prodGroups.isEmpty()) {
+                        Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("\"$histSearch\" se koi production batch nahi mila.", fontSize = 12.5.sp, color = TextMuted)
+                                OutlinedButton(onClick = { histSearch = "" }) { Text("Clear Search") }
+                            }
+                        }
+                    } else {
+                        LazyColumn(contentPadding = PaddingValues(bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(prodGroups, key = { it.key }) { grp ->
+                                val isExpanded = isHistFiltering || (prodGroups.size == 1 && expandedHistGroups[grp.key] != false) || (expandedHistGroups[grp.key] == true)
+                                val minU = grp.productions.minOf { it.unitCost }
+                                val maxU = grp.productions.maxOf { it.unitCost }
+                                val unitRange = if (kotlin.math.abs(maxU - minU) < 0.01) {
+                                    "Unit: ${fmtMfgAmt(minU)} / ${grp.unitLbl}"
+                                } else {
+                                    "Unit: ${fmtMfgAmt(minU)} – ${fmtMfgAmt(maxU)} / ${grp.unitLbl}"
+                                }
+
+                                Surface(
+                                    color = CardWhite,
+                                    shape = RoundedCornerShape(12.dp),
+                                    shadowElevation = 1.dp,
+                                    border = BorderStroke(1.dp, if (isExpanded) BrandBlue.copy(alpha = 0.35f) else Color(0xFFE2E8F0)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(if (isExpanded) Color(0xFFEFF6FF) else Color(0xFFF8FAFC))
+                                                .clickable {
+                                                    if (!isHistFiltering) expandedHistGroups[grp.key] = !isExpanded
                                                 }
-                                            }) {
-                                                Icon(Icons.Default.Edit, contentDescription = "Edit Batch", tint = BrandBlue, modifier = Modifier.size(18.dp))
+                                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    grp.fgName.uppercase(Locale.US),
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp,
+                                                    color = if (isExpanded) BrandBlue else TextDark,
+                                                    lineHeight = 18.sp,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    "+${fmtMfgNum(grp.totalQty)} ${grp.unitLbl} • $unitRange",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = SuccessGreen,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
-                                            IconButton(modifier = Modifier.size(32.dp), onClick = { runWithPinGuard("Delete Manufacturing Batch") { deletingProd = p } }) {
-                                                Icon(Icons.Default.Delete, contentDescription = "Rollback Production", tint = SaleRed, modifier = Modifier.size(18.dp))
+                                            Surface(
+                                                color = if (isExpanded) BrandBlue else BrandBlueLight,
+                                                shape = RoundedCornerShape(12.dp)
+                                            ) {
+                                                Text(
+                                                    "${grp.productions.size} ${if (grp.productions.size == 1) "Batch" else "Batches"}",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isExpanded) Color.White else BrandBlue,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                            Icon(
+                                                if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                                contentDescription = if (isExpanded) "Collapse" else "Expand",
+                                                tint = if (isExpanded) BrandBlue else TextMuted,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+
+                                        AnimatedVisibility(visible = isExpanded) {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                grp.productions.forEach { p ->
+                                                    val oh = AccountingEngine.parseProdOverhead(p)
+                                                    val pv = AccountingEngine.parseProdVariant(p)
+                                                    val gdn = AccountingEngine.parseProdGodownName(p.note)
+                                                    val payM = AccountingEngine.parseProdPayMode(p)
+                                                    val payBank = AccountingEngine.parseProdBankName(p)
+                                                    val payTag = when {
+                                                        payM == "Cost Only" -> ""
+                                                        payM == "Bank / UPI" && payBank.isNotBlank() -> " (Bank: $payBank)"
+                                                        else -> " ($payM)"
+                                                    }
+                                                    HorizontalDivider(color = Color(0xFFE2E8F0))
+                                                    Column(
+                                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            if (pv.isNotBlank()) {
+                                                                Surface(color = BrandBlueLight, shape = RoundedCornerShape(6.dp)) {
+                                                                    Text(pv, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                                                                }
+                                                            }
+                                                            if (gdn.isNotBlank()) {
+                                                                Surface(color = Color(0xFFF1F5F9), shape = RoundedCornerShape(6.dp)) {
+                                                                    Text(gdn, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF475569), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                                                }
+                                                            }
+                                                            Text(
+                                                                "+${fmtMfgNum(p.qtyProduced)} ${grp.unitLbl} • ${formatDisplayDateSlash(p.date)}",
+                                                                fontSize = 11.5.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = TextDark,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                        }
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                "Unit: ${fmtMfgAmt(p.unitCost)}${if (oh > 0.01) " • OH: ${fmtMfgAmt(oh)}" else ""}$payTag",
+                                                                fontSize = 11.sp,
+                                                                color = TextMuted,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                                            )
+                                                            Text("Total: ${fmtMfgAmt(p.totalCost)}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = SuccessGreen, maxLines = 1, softWrap = false)
+                                                        }
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.End,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            IconButton(modifier = Modifier.size(30.dp), onClick = {
+                                                                val fgMatch = items.find { it.id == p.fgId }
+                                                                val bomMatch = boms.find { it.id == p.bomId }
+                                                                NativeExportUtils.generateProductionSlipPdf(context, firm, p, fgMatch, bomMatch)
+                                                            }) {
+                                                                Icon(Icons.Default.PictureAsPdf, contentDescription = "Production Slip PDF", tint = SuccessGreen, modifier = Modifier.size(17.dp))
+                                                            }
+                                                            IconButton(modifier = Modifier.size(30.dp), onClick = {
+                                                                runWithPinGuard("Edit Manufacturing Batch") {
+                                                                    editingProd = p
+                                                                    producingBom = boms.find { it.id == p.bomId }
+                                                                    producePreselectFgId = p.fgId
+                                                                    producePreselectVariant = pv
+                                                                    showProduceScreen = true
+                                                                }
+                                                            }) {
+                                                                Icon(Icons.Default.Edit, contentDescription = "Edit Batch", tint = BrandBlue, modifier = Modifier.size(17.dp))
+                                                            }
+                                                            IconButton(modifier = Modifier.size(30.dp), onClick = { runWithPinGuard("Delete Manufacturing Batch") { deletingProd = p } }) {
+                                                                Icon(Icons.Default.Delete, contentDescription = "Rollback Production", tint = SaleRed, modifier = Modifier.size(17.dp))
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -836,7 +1065,7 @@ fun ManufacturingSheet(
         AlertDialog(
             onDismissRequest = { deletingProd = null },
             title = { Text("Delete & Rollback Batch?", fontWeight = FontWeight.Bold, color = SaleRed) },
-            text = { Text("${prod.fgName}${if (pv.isNotBlank()) " ($pv)" else ""} (+${fmtMfgNum(prod.qtyProduced)}) reverse hoga: Finished Good stock ghatega aur saare Raw Materials wapas add ho jayenge.") },
+            text = { Text("${prod.fgName}${if (pv.isNotBlank()) " ($pv)" else ""} (+${fmtMfgNum(prod.qtyProduced)}) reverse hoga: Finished Good stock ghatega aur saare Raw Materials wapas add ho jayenge. Batch Recycle Bin me save hoga.") },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
@@ -1249,6 +1478,23 @@ fun BomFormulaEditorScreen(
                 }
             }
 
+            val selfRefMats = mats.filter { isSelfRefMaterial(it.itemId, it.name, selectedFg?.id, selectedFg?.name.orEmpty()) }
+            if (selfRefMats.isNotEmpty()) {
+                Surface(
+                    color = WarningOrange.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "Warning: ${selfRefMats.size} raw material Finished Good se hi match karta hai (self-reference / circular stock). Agar repacking nahi hai to ise remove ya replace karein.",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextDark,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
+            }
             if (mats.isEmpty()) {
                 Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                     Text("Koi raw material add nahi hai. '+ Add More' dabayein.", fontSize = 12.sp, color = TextMuted, modifier = Modifier.padding(16.dp))
@@ -1306,16 +1552,15 @@ fun BomFormulaEditorScreen(
             val skipId = matchedExistingBom?.id
             if (skipId != null) allBoms.filter { it.id != skipId } else allBoms
         }
-        val copyGroups = remember(copyCandidates, items, copySearch, selectedFg?.id) {
-            groupBomsByProduct(copyCandidates, items, copySearch, prioritizeFgId = selectedFg?.id)
+        val curFgKey = selectedFg?.let { bomGroupKey(it.id, it.name) }
+        val copyGroups = remember(copyCandidates, items, copySearch, selectedFg?.id, selectedFg?.name) {
+            groupBomsByProduct(copyCandidates, items, copySearch, prioritizeFgId = selectedFg?.id, prioritizeKey = curFgKey)
         }
         val copyFiltering = copySearch.isNotBlank()
 
-        LaunchedEffect(selectedFg?.id, copyCandidates.size) {
-            val fid = selectedFg?.id
-            if (fid != null && fid > 0L) {
-                copyExpanded["id_$fid"] = true
-            }
+        LaunchedEffect(selectedFg?.id, selectedFg?.name, copyCandidates.size) {
+            val fg = selectedFg ?: return@LaunchedEffect
+            copyExpanded[bomGroupKey(fg.id, fg.name)] = true
         }
 
         ModalBottomSheet(
@@ -1380,7 +1625,7 @@ fun BomFormulaEditorScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(copyGroups, key = { it.key }) { grp ->
-                            val isCurrentProduct = selectedFg?.id != null && selectedFg?.id == grp.fgId
+                            val isCurrentProduct = curFgKey != null && curFgKey == grp.key
                             val isExp = copyFiltering || copyGroups.size == 1 || (copyExpanded[grp.key] == true)
                             Surface(
                                 color = Color.White,
@@ -1456,7 +1701,9 @@ fun BomFormulaEditorScreen(
                                                             activeRateMode = "WEIGHTED_AVG"
                                                             autoUpdatedRmCount = cntCopy
                                                             val vTag = if (other.variantName.isNotBlank()) " (${other.variantName})" else ""
-                                                            Toast.makeText(context, "Copied: ${grp.fgName}$vTag", Toast.LENGTH_SHORT).show()
+                                                            val hasSelf = syncedCopy.any { isSelfRefMaterial(it.itemId, it.name, selectedFg?.id, selectedFg?.name.orEmpty()) }
+                                                            val warnSuffix = if (hasSelf) " (⚠ Self-RM check karein!)" else ""
+                                                            Toast.makeText(context, "Copied: ${grp.fgName}$vTag$warnSuffix", Toast.LENGTH_SHORT).show()
                                                         }
                                                         .padding(horizontal = 12.dp, vertical = 9.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
@@ -1513,6 +1760,8 @@ fun BomFormulaEditorScreen(
             items = items,
             liveRmRates = liveRmRates,
             existing = editingRmIdx?.let { mats.getOrNull(it) },
+            fgItemId = selectedFg?.id,
+            fgItemName = selectedFg?.name.orEmpty(),
             onDismiss = { showAddRmDialog = false; editingRmIdx = null },
             onSave = { updated ->
                 val rInfo = liveRmRates[updated.itemId]
@@ -2309,6 +2558,8 @@ fun ManufacturingProduceScreen(
             items = items,
             liveRmRates = liveRmRates,
             existing = currentEditScaled,
+            fgItemId = selectedFg?.id,
+            fgItemName = selectedFg?.name.orEmpty(),
             onDismiss = { showRmDialog = false; editingRmIdx = null },
             onSave = { updatedBatchRm ->
                 val f = displayFactor.coerceAtLeast(0.001)
@@ -2514,6 +2765,8 @@ private fun AddEditRawMaterialDialog(
     items: List<ItemEntity>,
     liveRmRates: Map<Long, AccountingEngine.LiveRmRate> = emptyMap(),
     existing: BomMaterial?,
+    fgItemId: Long? = null,
+    fgItemName: String = "",
     onDismiss: () -> Unit,
     onSave: (BomMaterial) -> Unit
 ) {
@@ -2530,10 +2783,11 @@ private fun AddEditRawMaterialDialog(
     val selItemVariants = remember(selItem?.id) {
         selItem?.let { parseVariants(it.variantsJson) } ?: emptyList()
     }
+    val existingVar = existing?.variantName
     var selVariantName by remember(existing, selItem?.id) {
         mutableStateOf(
             when {
-                !existing?.variantName.isNullOrBlank() && selItem?.id == existing?.itemId -> existing!!.variantName!!
+                !existingVar.isNullOrBlank() && selItem?.id == existing?.itemId -> existingVar
                 selItemVariants.size == 1 -> selItemVariants.first().name
                 else -> ""
             }
@@ -2570,6 +2824,23 @@ private fun AddEditRawMaterialDialog(
                                 }
                             )
                         }
+                    }
+                }
+                val isSelfSelected = selItem?.let { isSelfRefMaterial(it.id, it.name, fgItemId, fgItemName) } == true
+                if (isSelfSelected) {
+                    Surface(
+                        color = WarningOrange.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Warning: Yeh Finished Good khud Raw Material ke roop me selected hai (self-reference / circular stock)!",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextDark,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
                     }
                 }
                 if (selItemVariants.isNotEmpty()) {

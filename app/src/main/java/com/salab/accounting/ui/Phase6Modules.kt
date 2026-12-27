@@ -661,11 +661,19 @@ fun TransactionDetailEditSheet(
                             return@OutlinedButton
                         }
                         scope.launch(Dispatchers.IO) {
-                            val converted = AccountingEngine.convertTransaction(db, firm, txn, "Sale", today, AppPrefs.getFirmPrefixes(context, firm.id).prefixFor("Sale"))
-                            AppPrefs.recordAuditLog(context, firm.id, "EDIT", "Sale", converted.no, converted.partyName, txn.total, converted.total, "Converted from ${txn.type} #${txn.no}")
+                            try {
+                                val converted = AccountingEngine.convertTransaction(db, firm, txn, "Sale", today, AppPrefs.getFirmPrefixes(context, firm.id).prefixFor("Sale"))
+                                AppPrefs.recordAuditLog(context, firm.id, "EDIT", "Sale", converted.no, converted.partyName, txn.total, converted.total, "Converted from ${txn.type} #${txn.no}")
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Converted to Sale Invoice!", Toast.LENGTH_SHORT).show()
+                                    onBack()
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Convert failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                }
+                            }
                         }
-                        Toast.makeText(context, "Converted to Sale Invoice!", Toast.LENGTH_SHORT).show()
-                        onBack()
                     },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -683,11 +691,19 @@ fun TransactionDetailEditSheet(
                             return@OutlinedButton
                         }
                         scope.launch(Dispatchers.IO) {
-                            val converted = AccountingEngine.convertTransaction(db, firm, txn, "Purchase", today, AppPrefs.getFirmPrefixes(context, firm.id).prefixFor("Purchase"))
-                            AppPrefs.recordAuditLog(context, firm.id, "EDIT", "Purchase", converted.no, converted.partyName, txn.total, converted.total, "Converted from ${txn.type} #${txn.no}")
+                            try {
+                                val converted = AccountingEngine.convertTransaction(db, firm, txn, "Purchase", today, AppPrefs.getFirmPrefixes(context, firm.id).prefixFor("Purchase"))
+                                AppPrefs.recordAuditLog(context, firm.id, "EDIT", "Purchase", converted.no, converted.partyName, txn.total, converted.total, "Converted from ${txn.type} #${txn.no}")
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Converted to Purchase Bill!", Toast.LENGTH_SHORT).show()
+                                    onBack()
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Convert failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                }
+                            }
                         }
-                        Toast.makeText(context, "Converted to Purchase Bill!", Toast.LENGTH_SHORT).show()
-                        onBack()
                     },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -743,19 +759,6 @@ fun TransactionDetailEditSheet(
                             return@Button
                         }
                         val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
-                        AppPrefs.addTrashEntry(
-                            context,
-                            TrashEntry(
-                                id = txn.id,
-                                firmId = firm.id,
-                                kind = "TXN",
-                                title = "${txn.type} #${txn.no.ifBlank { "-" }}",
-                                subtitle = txn.partyName.ifBlank { txn.date },
-                                amount = txn.total,
-                                deletedAt = delTime,
-                                payloadJson = Gson().toJson(txn)
-                            )
-                        )
                         val delSummary = buildString {
                             append("Date: ${txn.date}")
                             if (txn.bankName.isNotBlank()) append(" • Bank: ${txn.bankName}")
@@ -763,34 +766,55 @@ fun TransactionDetailEditSheet(
                             if (cn.isNotBlank()) append(" • ${cn.take(40)}")
                         }
                         scope.launch(Dispatchers.IO) {
-                            AppPrefs.removeReconciledTxnId(context, firm.id, txn.id)
-                            val affIds = AccountingEngine.safeParseBillLines(txn.itemsJson).mapNotNull { it.itemId.takeIf { id -> id > 0L } }.toSet()
-                            val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(firm.id), affIds)
-                            AccountingEngine.deleteTransaction(db, txn, opRates)
-                            AppPrefs.recordAuditLog(context, firm.id, "DELETE", txn.type, txn.no, txn.partyName, txn.total, 0.0, delSummary)
-                        }
-                        if (txn.type == "Opening Adj") {
-                            val oldSigned = AccountingEngine.parseOpeningAdjDelta(txn.note) ?: 0.0
-                            AppPrefs.addOpeningAuditEntry(
-                                context,
-                                OpeningAuditEntry(
-                                    id = AccountingEngine.nextId(),
-                                    firmId = firm.id,
-                                    kind = "PARTY",
-                                    targetId = txn.partyId,
-                                    targetName = txn.partyName,
-                                    date = txn.date,
-                                    prevValue = oldSigned,
-                                    newValue = 0.0,
-                                    delta = AccountingEngine.round2(-oldSigned),
-                                    unitOrLabel = "₹",
-                                    reason = "Voucher Deleted & Rolled Back",
-                                    createdAt = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                            try {
+                                val affIds = AccountingEngine.safeParseBillLines(txn.itemsJson).mapNotNull { it.itemId.takeIf { id -> id > 0L } }.toSet()
+                                val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(firm.id), affIds)
+                                AccountingEngine.deleteTransaction(db, txn, opRates)
+                                AppPrefs.addTrashEntry(
+                                    context,
+                                    TrashEntry(
+                                        id = txn.id,
+                                        firmId = firm.id,
+                                        kind = "TXN",
+                                        title = "${txn.type} #${txn.no.ifBlank { "-" }}",
+                                        subtitle = txn.partyName.ifBlank { txn.date },
+                                        amount = txn.total,
+                                        deletedAt = delTime,
+                                        payloadJson = Gson().toJson(txn)
+                                    )
                                 )
-                            )
+                                AppPrefs.removeReconciledTxnId(context, firm.id, txn.id)
+                                AppPrefs.recordAuditLog(context, firm.id, "DELETE", txn.type, txn.no, txn.partyName, txn.total, 0.0, delSummary)
+                                if (txn.type == "Opening Adj") {
+                                    val oldSigned = AccountingEngine.parseOpeningAdjDelta(txn.note) ?: 0.0
+                                    AppPrefs.addOpeningAuditEntry(
+                                        context,
+                                        OpeningAuditEntry(
+                                            id = AccountingEngine.nextId(),
+                                            firmId = firm.id,
+                                            kind = "PARTY",
+                                            targetId = txn.partyId,
+                                            targetName = txn.partyName,
+                                            date = txn.date,
+                                            prevValue = oldSigned,
+                                            newValue = 0.0,
+                                            delta = AccountingEngine.round2(-oldSigned),
+                                            unitOrLabel = "₹",
+                                            reason = "Voucher Deleted & Rolled Back",
+                                            createdAt = delTime
+                                        )
+                                    )
+                                }
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Moved to Recycle Bin & Rolled Back", Toast.LENGTH_SHORT).show()
+                                    onBack()
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Delete failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                }
+                            }
                         }
-                        Toast.makeText(context, "Moved to Recycle Bin & Rolled Back", Toast.LENGTH_SHORT).show()
-                        onBack()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = SaleRed)
                 ) { Text("Delete") }

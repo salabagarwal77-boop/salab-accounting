@@ -441,10 +441,13 @@ object AppPrefs {
         val expectedToken = getPin(context).ifBlank { fallbackExpected }
         val matched = AccountingEngine.verifyPinToken(candidatePin, expectedToken)
         val next = AccountingEngine.nextPinLockoutState(curFails, matched, now)
-        sp.edit()
+        val editor = sp.edit()
             .putInt(KEY_PIN_FAILED_ATTEMPTS, next.failedAttempts)
             .putLong(KEY_PIN_LOCKOUT_UNTIL_MS, next.lockoutUntilMs)
-            .apply()
+        if (matched && AccountingEngine.needsPinHashUpgrade(expectedToken) && AccountingEngine.isValidFourDigitPin(candidatePin)) {
+            editor.putString(KEY_PIN, AccountingEngine.hashPin(candidatePin))
+        }
+        editor.apply()
         val nextRem = AccountingEngine.remainingPinLockoutSeconds(now, next.lockoutUntilMs)
         return PinVerifyResult(ok = matched, remainingLockoutSeconds = nextRem, failedAttempts = next.failedAttempts)
     }
@@ -1265,7 +1268,7 @@ fun AppPinSettingsDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    if (hasExisting) "PIN Lock abhi ON hai (salted SHA-256 protected)." else "PIN Lock abhi OFF hai.",
+                    if (hasExisting) "PIN Lock abhi ON hai (salted PBKDF2 protected)." else "PIN Lock abhi OFF hai.",
                     fontSize = 12.sp,
                     color = if (hasExisting) SuccessGreen else TextMuted
                 )

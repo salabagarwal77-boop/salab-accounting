@@ -111,7 +111,7 @@ fun AddEditPartyDialog(
     var shipAddr by remember(existing?.id) { mutableStateOf(existing?.shipAddr ?: "") }
     var groupName by remember(existing?.id) { mutableStateOf(existing?.groupName ?: "General") }
     var balText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.bal) else "") }
-    var creditLimitText by remember(existing?.id) { mutableStateOf(if ((existing?.creditLimit ?: 0.0) > 0.0) fmtItemNum(existing!!.creditLimit) else "") }
+    var creditLimitText by remember(existing?.id) { mutableStateOf(existing?.creditLimit?.takeIf { it > 0.0 }?.let { fmtItemNum(it) }.orEmpty()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1936,18 +1936,18 @@ fun ItemEditorScreen(
         ?: if (itemCfg.defaultUnitEnabled) itemCfg.defaultUnit.ifBlank { "Box" } else "Box"
     var unit by remember(existing?.id) { mutableStateOf(initUnit.ifBlank { "Box" }) }
     var secUnit by remember(existing?.id) { mutableStateOf(existing?.secUnit ?: "") }
-    var convText by remember(existing?.id) { mutableStateOf(if ((existing?.conv ?: 0.0) > 0) fmtItemNum(existing!!.conv) else "") }
+    var convText by remember(existing?.id) { mutableStateOf(existing?.conv?.takeIf { it > 0.0 }?.let { fmtItemNum(it) }.orEmpty()) }
     var showUnitDialog by remember { mutableStateOf(false) }
 
-    var saleRateText by remember(existing?.id) { mutableStateOf(if ((existing?.saleRate ?: 0.0) > 0.0) fmtItemNum(existing!!.saleRate) else "") }
+    var saleRateText by remember(existing?.id) { mutableStateOf(existing?.saleRate?.takeIf { it > 0.0 }?.let { fmtItemNum(it) }.orEmpty()) }
     var saleTaxIncl by remember(existing?.id) { mutableStateOf(existingMeta.saleTaxIncl) }
     var saleTaxExp by remember { mutableStateOf(false) }
     var discOnSaleText by remember(existing?.id) { mutableStateOf(if (existingMeta.discOnSalePct > 0.0) fmtItemNum(existingMeta.discOnSalePct) else "") }
 
     var showWholesale by remember(existing?.id) { mutableStateOf(itemCfg.wholesalePriceEnabled || (existing?.wholeRate ?: 0.0) > 0.0) }
-    var wholeRateText by remember(existing?.id) { mutableStateOf(if ((existing?.wholeRate ?: 0.0) > 0.0) fmtItemNum(existing!!.wholeRate) else "") }
+    var wholeRateText by remember(existing?.id) { mutableStateOf(existing?.wholeRate?.takeIf { it > 0.0 }?.let { fmtItemNum(it) }.orEmpty()) }
 
-    var purchRateText by remember(existing?.id) { mutableStateOf(if ((existing?.purchRate ?: 0.0) > 0.0) fmtItemNum(existing!!.purchRate) else "") }
+    var purchRateText by remember(existing?.id) { mutableStateOf(existing?.purchRate?.takeIf { it > 0.0 }?.let { fmtItemNum(it) }.orEmpty()) }
     var purchTaxIncl by remember(existing?.id) { mutableStateOf(existingMeta.purchTaxIncl) }
     var purchTaxExp by remember { mutableStateOf(false) }
 
@@ -1955,7 +1955,7 @@ fun ItemEditorScreen(
     var gstExp by remember { mutableStateOf(false) }
 
     var stockText by remember(existing?.id) { mutableStateOf(if (existing != null) fmtItemNum(existing.stock) else "") }
-    var minStockText by remember(existing?.id) { mutableStateOf(if ((existing?.minStock ?: 0.0) > 0.0) fmtItemNum(existing!!.minStock) else "") }
+    var minStockText by remember(existing?.id) { mutableStateOf(existing?.minStock?.takeIf { it > 0.0 }?.let { fmtItemNum(it) }.orEmpty()) }
 
     var bulkVariantInput by remember { mutableStateOf("") }
     var activeTab by remember { mutableStateOf("general") } // general, pricing, stock, variants
@@ -2743,13 +2743,13 @@ fun AddEditItemDialog(
     var hsn by remember { mutableStateOf(existing?.hsn ?: "") }
     var unit by remember { mutableStateOf(existing?.unit ?: "Box") }
     var secUnit by remember { mutableStateOf(existing?.secUnit ?: "") }
-    var convText by remember { mutableStateOf(if ((existing?.conv ?: 0.0) > 0) existing!!.conv.toString() else "") }
+    var convText by remember { mutableStateOf(existing?.conv?.takeIf { it > 0.0 }?.toString().orEmpty()) }
     var gstText by remember { mutableStateOf(existing?.gst?.toString() ?: "5") }
-    var saleRateText by remember { mutableStateOf(if ((existing?.saleRate ?: 0.0) > 0.0) fmtItemNum(existing!!.saleRate) else "") }
-    var wholeRateText by remember { mutableStateOf(if ((existing?.wholeRate ?: 0.0) > 0.0) fmtItemNum(existing!!.wholeRate) else "") }
-    var purchRateText by remember { mutableStateOf(if ((existing?.purchRate ?: 0.0) > 0.0) fmtItemNum(existing!!.purchRate) else "") }
-    var stockText by remember { mutableStateOf(if ((existing?.stock ?: 0.0) != 0.0) fmtItemNum(existing!!.stock) else "") }
-    var minStockText by remember { mutableStateOf(if ((existing?.minStock ?: 0.0) > 0.0) fmtItemNum(existing!!.minStock) else "") }
+    var saleRateText by remember { mutableStateOf(existing?.saleRate?.takeIf { it > 0.0 }?.let { fmtItemNum(it) }.orEmpty()) }
+    var wholeRateText by remember { mutableStateOf(existing?.wholeRate?.takeIf { it > 0.0 }?.let { fmtItemNum(it) }.orEmpty()) }
+    var purchRateText by remember { mutableStateOf(existing?.purchRate?.takeIf { it > 0.0 }?.let { fmtItemNum(it) }.orEmpty()) }
+    var stockText by remember { mutableStateOf(existing?.stock?.takeIf { it != 0.0 }?.let { fmtItemNum(it) }.orEmpty()) }
+    var minStockText by remember { mutableStateOf(existing?.minStock?.takeIf { it > 0.0 }?.let { fmtItemNum(it) }.orEmpty()) }
     var variantsText by remember {
         mutableStateOf(
             existing?.let { parseVariants(it.variantsJson).joinToString(", ") { v -> v.name } } ?: ""

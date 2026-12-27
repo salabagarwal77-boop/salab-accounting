@@ -343,8 +343,9 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     }
 
     // If viewing Party Details full screen (hide temporarily while creating/viewing an invoice)
-    if (viewingParty != null && invoiceSheetType == null && editingTxn == null) {
-        val p = viewingParty!!
+    val curViewingParty = viewingParty
+    if (curViewingParty != null && invoiceSheetType == null && editingTxn == null) {
+        val p = curViewingParty
         val latestParty = parties.find { it.id == p.id } ?: p
         PartyDetailsSheet(
             firm = activeFirm,
@@ -366,23 +367,34 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 }
                 val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
                 val partyMetaSnapshot = Gson().toJson(AppPrefs.getPartyMeta(context, latestParty.id))
-                AppPrefs.addTrashEntry(
-                    context,
-                    TrashEntry(
-                        id = latestParty.id,
-                        firmId = latestParty.firmId,
-                        kind = "PARTY",
-                        title = latestParty.name,
-                        subtitle = latestParty.phone.ifBlank { latestParty.groupName },
-                        amount = latestParty.bal,
-                        deletedAt = delTime,
-                        payloadJson = Gson().toJson(latestParty),
-                        metaJson = partyMetaSnapshot
-                    )
-                )
-                AppPrefs.clearPartyMeta(context, latestParty.id)
-                scope.launch(Dispatchers.IO) { dao.deleteParty(latestParty) }
-                viewingParty = null
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        dao.deleteParty(latestParty)
+                        AppPrefs.addTrashEntry(
+                            context,
+                            TrashEntry(
+                                id = latestParty.id,
+                                firmId = latestParty.firmId,
+                                kind = "PARTY",
+                                title = latestParty.name,
+                                subtitle = latestParty.phone.ifBlank { latestParty.groupName },
+                                amount = latestParty.bal,
+                                deletedAt = delTime,
+                                payloadJson = Gson().toJson(latestParty),
+                                metaJson = partyMetaSnapshot
+                            )
+                        )
+                        AppPrefs.clearPartyMeta(context, latestParty.id)
+                        withContext(Dispatchers.Main) {
+                            viewingParty = null
+                            Toast.makeText(context, "Party moved to Recycle Bin", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Party delete failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
             },
             onTakePayment = {
                 initialPartyForVoucher = latestParty
@@ -419,37 +431,46 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     return@PartyDetailsSheet
                 }
                 val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
-                AppPrefs.addTrashEntry(
-                    context,
-                    TrashEntry(
-                        id = t.id,
-                        firmId = t.firmId,
-                        kind = "TXN",
-                        title = "${t.type} #${t.no.ifBlank { "-" }}",
-                        subtitle = t.partyName.ifBlank { t.date },
-                        amount = t.total,
-                        deletedAt = delTime,
-                        payloadJson = Gson().toJson(t)
-                    )
-                )
-                AppPrefs.removeReconciledTxnId(context, t.firmId, t.id)
                 scope.launch(Dispatchers.IO) {
-                    val affIds = AccountingEngine.safeParseBillLines(t.itemsJson).mapNotNull { it.itemId.takeIf { id -> id > 0L } }.toSet()
-                    val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(t.firmId), affIds)
-                    AccountingEngine.deleteTransaction(db, t, opRates)
-                    AppPrefs.recordAuditLog(context, t.firmId, "DELETE", t.type, t.no, t.partyName, t.total, 0.0, "Date: ${t.date}")
+                    try {
+                        val affIds = AccountingEngine.safeParseBillLines(t.itemsJson).mapNotNull { it.itemId.takeIf { id -> id > 0L } }.toSet()
+                        val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(t.firmId), affIds)
+                        AccountingEngine.deleteTransaction(db, t, opRates)
+                        AppPrefs.addTrashEntry(
+                            context,
+                            TrashEntry(
+                                id = t.id,
+                                firmId = t.firmId,
+                                kind = "TXN",
+                                title = "${t.type} #${t.no.ifBlank { "-" }}",
+                                subtitle = t.partyName.ifBlank { t.date },
+                                amount = t.total,
+                                deletedAt = delTime,
+                                payloadJson = Gson().toJson(t)
+                            )
+                        )
+                        AppPrefs.removeReconciledTxnId(context, t.firmId, t.id)
+                        AppPrefs.recordAuditLog(context, t.firmId, "DELETE", t.type, t.no, t.partyName, t.total, 0.0, "Date: ${t.date}")
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "${t.type} moved to Recycle Bin", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Delete failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
-                Toast.makeText(context, "${t.type} moved to Recycle Bin", Toast.LENGTH_SHORT).show()
             }
         )
     }
 
-    if (invoiceSheetType != null && activeFirm != null) {
-        val nextNo = AccountingEngine.nextVoucherNumber(txns, invoiceSheetType!!, activeFirm.invStart)
+    val curInvType = invoiceSheetType
+    if (curInvType != null && activeFirm != null) {
+        val nextNo = AccountingEngine.nextVoucherNumber(txns, curInvType, activeFirm.invStart)
         val prevEdit = editingInvoiceTxn
         InvoiceEntrySheet(
             firm = activeFirm,
-            type = invoiceSheetType!!,
+            type = curInvType,
             nextNo = nextNo,
             parties = parties,
             items = items,
@@ -466,8 +487,18 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 initialPartyForVoucher = null
             },
             onQuickAddParty = { newP ->
-                scope.launch(Dispatchers.IO) { dao.insertParty(newP) }
-                Toast.makeText(context, "Party Added: ${newP.name}", Toast.LENGTH_SHORT).show()
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        dao.insertParty(newP)
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Party Added: ${newP.name}", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Party add failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
             },
             onDeleteTxn = { target ->
                 if (AppPrefs.isDateLocked(context, target.firmId, target.date)) {
@@ -475,31 +506,39 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     return@InvoiceEntrySheet
                 }
                 val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
-                AppPrefs.addTrashEntry(
-                    context,
-                    TrashEntry(
-                        id = target.id,
-                        firmId = target.firmId,
-                        kind = "TXN",
-                        title = "${target.type} #${target.no.ifBlank { "-" }}",
-                        subtitle = target.partyName.ifBlank { target.date },
-                        amount = target.total,
-                        deletedAt = delTime,
-                        payloadJson = Gson().toJson(target)
-                    )
-                )
-                AppPrefs.removeReconciledTxnId(context, target.firmId, target.id)
                 scope.launch(Dispatchers.IO) {
-                    val affIds = AccountingEngine.safeParseBillLines(target.itemsJson).mapNotNull { it.itemId.takeIf { id -> id > 0L } }.toSet()
-                    val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(target.firmId), affIds)
-                    AccountingEngine.deleteTransaction(db, target, opRates)
-                    AppPrefs.recordAuditLog(context, target.firmId, "DELETE", target.type, target.no, target.partyName, target.total, 0.0, "Date: ${target.date}")
+                    try {
+                        val affIds = AccountingEngine.safeParseBillLines(target.itemsJson).mapNotNull { it.itemId.takeIf { id -> id > 0L } }.toSet()
+                        val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(target.firmId), affIds)
+                        AccountingEngine.deleteTransaction(db, target, opRates)
+                        AppPrefs.addTrashEntry(
+                            context,
+                            TrashEntry(
+                                id = target.id,
+                                firmId = target.firmId,
+                                kind = "TXN",
+                                title = "${target.type} #${target.no.ifBlank { "-" }}",
+                                subtitle = target.partyName.ifBlank { target.date },
+                                amount = target.total,
+                                deletedAt = delTime,
+                                payloadJson = Gson().toJson(target)
+                            )
+                        )
+                        AppPrefs.removeReconciledTxnId(context, target.firmId, target.id)
+                        AppPrefs.recordAuditLog(context, target.firmId, "DELETE", target.type, target.no, target.partyName, target.total, 0.0, "Date: ${target.date}")
+                        withContext(Dispatchers.Main) {
+                            invoiceSheetType = null
+                            editingInvoiceTxn = null
+                            startInvoiceInViewMode = false
+                            initialPartyForVoucher = null
+                            Toast.makeText(context, "${target.type} #${target.no} moved to Recycle Bin", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Delete failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
-                invoiceSheetType = null
-                editingInvoiceTxn = null
-                startInvoiceInViewMode = false
-                initialPartyForVoucher = null
-                Toast.makeText(context, "${target.type} #${target.no} moved to Recycle Bin", Toast.LENGTH_SHORT).show()
             },
             onConvertTxn = { target, destType ->
                 val convDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
@@ -508,15 +547,23 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     return@InvoiceEntrySheet
                 }
                 scope.launch(Dispatchers.IO) {
-                    val affIds = AccountingEngine.safeParseBillLines(target.itemsJson).mapNotNull { it.itemId.takeIf { id -> id > 0L } }.toSet()
-                    val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(activeFirm.id), affIds)
-                    AccountingEngine.convertTransaction(db, activeFirm, target, destType, convDate, AppPrefs.getFirmPrefixes(context, activeFirm.id).prefixFor(destType), opRates)
+                    try {
+                        val affIds = AccountingEngine.safeParseBillLines(target.itemsJson).mapNotNull { it.itemId.takeIf { id -> id > 0L } }.toSet()
+                        val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(activeFirm.id), affIds)
+                        AccountingEngine.convertTransaction(db, activeFirm, target, destType, convDate, AppPrefs.getFirmPrefixes(context, activeFirm.id).prefixFor(destType), opRates)
+                        withContext(Dispatchers.Main) {
+                            invoiceSheetType = null
+                            editingInvoiceTxn = null
+                            startInvoiceInViewMode = false
+                            initialPartyForVoucher = null
+                            Toast.makeText(context, "Converted to $destType!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Convert failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
-                invoiceSheetType = null
-                editingInvoiceTxn = null
-                startInvoiceInViewMode = false
-                initialPartyForVoucher = null
-                Toast.makeText(context, "Converted to $destType!", Toast.LENGTH_SHORT).show()
             },
             onSave = { txn, _, _ ->
                 if (AppPrefs.isDateLocked(context, txn.firmId, txn.date) || (prevEdit != null && AppPrefs.isDateLocked(context, prevEdit.firmId, prevEdit.date))) {
@@ -524,56 +571,65 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     return@InvoiceEntrySheet
                 }
                 scope.launch(Dispatchers.IO) {
-                    val affIds = buildSet {
-                        prevEdit?.let { pe -> AccountingEngine.safeParseBillLines(pe.itemsJson).forEach { if (it.itemId > 0L) add(it.itemId) } }
-                        AccountingEngine.safeParseBillLines(txn.itemsJson).forEach { if (it.itemId > 0L) add(it.itemId) }
-                    }
-                    val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(txn.firmId), affIds)
-                    if (prevEdit != null) {
-                        AccountingEngine.replaceTransaction(db, prevEdit, txn, opRates)
-                        val diffNote = buildString {
-                            if (prevEdit.date != txn.date) append("Date ${prevEdit.date}→${txn.date} ")
-                            if (prevEdit.partyName != txn.partyName) append("Party ${prevEdit.partyName}→${txn.partyName} ")
-                            if (isEmpty()) append("Date: ${txn.date}")
-                        }.trim()
-                        AppPrefs.recordAuditLog(context, txn.firmId, "EDIT", txn.type, txn.no, txn.partyName, prevEdit.total, txn.total, diffNote)
-                    } else {
-                        AccountingEngine.saveNewTransaction(db, txn, opRates)
-                    }
-                    if (prevEdit == null && txn.type == "Sale" && itemCfgMain.updateSalePriceFromTxn) {
-                        AccountingEngine.safeParseBillLines(txn.itemsJson).forEach { line ->
-                            val isPrimaryUnit = line.baseQty <= 0.0 || kotlin.math.abs(line.baseQty - line.qty) < 0.001
-                            if (isPrimaryUnit && line.itemId != 0L && line.rate > 0.0) {
-                                dao.getItemById(line.itemId)?.let { curItem ->
-                                    if (line.variantName.isNotBlank()) {
-                                        val updVars = parseVariants(curItem.variantsJson).map { v ->
-                                            if (v.name.equals(line.variantName, true)) {
-                                                if (itemCfgMain.wholesalePriceEnabled && v.wholeRate > 0.0) v.copy(wholeRate = line.rate) else v.copy(rate = line.rate)
-                                            } else v
+                    try {
+                        val affIds = buildSet {
+                            prevEdit?.let { pe -> AccountingEngine.safeParseBillLines(pe.itemsJson).forEach { if (it.itemId > 0L) add(it.itemId) } }
+                            AccountingEngine.safeParseBillLines(txn.itemsJson).forEach { if (it.itemId > 0L) add(it.itemId) }
+                        }
+                        val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(txn.firmId), affIds)
+                        if (prevEdit != null) {
+                            AccountingEngine.replaceTransaction(db, prevEdit, txn, opRates)
+                            val diffNote = buildString {
+                                if (prevEdit.date != txn.date) append("Date ${prevEdit.date}→${txn.date} ")
+                                if (prevEdit.partyName != txn.partyName) append("Party ${prevEdit.partyName}→${txn.partyName} ")
+                                if (isEmpty()) append("Date: ${txn.date}")
+                            }.trim()
+                            AppPrefs.recordAuditLog(context, txn.firmId, "EDIT", txn.type, txn.no, txn.partyName, prevEdit.total, txn.total, diffNote)
+                        } else {
+                            AccountingEngine.saveNewTransaction(db, txn, opRates)
+                        }
+                        if (prevEdit == null && txn.type == "Sale" && itemCfgMain.updateSalePriceFromTxn) {
+                            AccountingEngine.safeParseBillLines(txn.itemsJson).forEach { line ->
+                                val isPrimaryUnit = line.baseQty <= 0.0 || kotlin.math.abs(line.baseQty - line.qty) < 0.001
+                                if (isPrimaryUnit && line.itemId != 0L && line.rate > 0.0) {
+                                    dao.getItemById(line.itemId)?.let { curItem ->
+                                        if (line.variantName.isNotBlank()) {
+                                            val updVars = parseVariants(curItem.variantsJson).map { v ->
+                                                if (v.name.equals(line.variantName, true)) {
+                                                    if (itemCfgMain.wholesalePriceEnabled && v.wholeRate > 0.0) v.copy(wholeRate = line.rate) else v.copy(rate = line.rate)
+                                                } else v
+                                            }
+                                            dao.insertItem(curItem.copy(variantsJson = variantsToJson(updVars)))
+                                        } else {
+                                            val upd = if (itemCfgMain.wholesalePriceEnabled && curItem.wholeRate > 0.0) curItem.copy(wholeRate = line.rate) else curItem.copy(saleRate = line.rate)
+                                            dao.insertItem(upd)
                                         }
-                                        dao.insertItem(curItem.copy(variantsJson = variantsToJson(updVars)))
-                                    } else {
-                                        val upd = if (itemCfgMain.wholesalePriceEnabled && curItem.wholeRate > 0.0) curItem.copy(wholeRate = line.rate) else curItem.copy(saleRate = line.rate)
-                                        dao.insertItem(upd)
                                     }
                                 }
                             }
                         }
+                        withContext(Dispatchers.Main) {
+                            invoiceSheetType = null
+                            editingInvoiceTxn = null
+                            startInvoiceInViewMode = false
+                            initialPartyForVoucher = null
+                            if (viewingParty == null) selectedTab = "txns"
+                            justSavedTxn = txn
+                            Toast.makeText(context, "${txn.type} #${txn.no} Saved!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
                     }
                 }
-                invoiceSheetType = null
-                editingInvoiceTxn = null
-                startInvoiceInViewMode = false
-                initialPartyForVoucher = null
-                if (viewingParty == null) selectedTab = "txns"
-                justSavedTxn = txn
-                Toast.makeText(context, "${txn.type} #${txn.no} Saved!", Toast.LENGTH_SHORT).show()
             }
         )
     }
 
-    if (viewingItem != null && activeFirm != null && !showItemEditor && !showManufacturing && invoiceSheetType == null && editingTxn == null) {
-        val latestItem = items.find { it.id == viewingItem!!.id } ?: viewingItem!!
+    val curViewItem = viewingItem
+    if (curViewItem != null && activeFirm != null && !showItemEditor && !showManufacturing && invoiceSheetType == null && editingTxn == null) {
+        val latestItem = items.find { it.id == curViewItem.id } ?: curViewItem
         ItemDetailsSheet(
             firm = activeFirm,
             item = latestItem,
@@ -634,31 +690,42 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 }
                 val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
                 val itemMetaSnapshot = Gson().toJson(AppPrefs.getItemMeta(context, latestItem.id))
-                AppPrefs.addTrashEntry(
-                    context,
-                    TrashEntry(
-                        id = latestItem.id,
-                        firmId = latestItem.firmId,
-                        kind = "ITEM",
-                        title = latestItem.name,
-                        subtitle = "Stock: ${latestItem.stock} ${latestItem.unit}",
-                        amount = latestItem.saleRate,
-                        deletedAt = delTime,
-                        payloadJson = Gson().toJson(latestItem),
-                        metaJson = itemMetaSnapshot
-                    )
-                )
-                AppPrefs.clearItemMeta(context, latestItem.id)
-                scope.launch(Dispatchers.IO) { dao.deleteItem(latestItem) }
-                viewingItem = null
-                Toast.makeText(context, "Item moved to Recycle Bin", Toast.LENGTH_SHORT).show()
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        dao.deleteItem(latestItem)
+                        AppPrefs.addTrashEntry(
+                            context,
+                            TrashEntry(
+                                id = latestItem.id,
+                                firmId = latestItem.firmId,
+                                kind = "ITEM",
+                                title = latestItem.name,
+                                subtitle = "Stock: ${latestItem.stock} ${latestItem.unit}",
+                                amount = latestItem.saleRate,
+                                deletedAt = delTime,
+                                payloadJson = Gson().toJson(latestItem),
+                                metaJson = itemMetaSnapshot
+                            )
+                        )
+                        AppPrefs.clearItemMeta(context, latestItem.id)
+                        withContext(Dispatchers.Main) {
+                            viewingItem = null
+                            Toast.makeText(context, "Item moved to Recycle Bin", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Item delete failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
             }
         )
     }
 
-    if (showItemEditor && activeFirmId != null && !showManufacturing) {
+    val itemEditorFirmId = activeFirmId
+    if (showItemEditor && itemEditorFirmId != null && !showManufacturing) {
         ItemEditorScreen(
-            firmId = activeFirmId!!,
+            firmId = itemEditorFirmId,
             existing = editingItem,
             boms = boms,
             onBack = {
@@ -691,46 +758,66 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     } else {
                         val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
                         val itemMetaSnapshot = Gson().toJson(AppPrefs.getItemMeta(context, delItm.id))
-                        AppPrefs.addTrashEntry(
-                            context,
-                            TrashEntry(
-                                id = delItm.id,
-                                firmId = delItm.firmId,
-                                kind = "ITEM",
-                                title = delItm.name,
-                                subtitle = "Stock: ${delItm.stock} ${delItm.unit}",
-                                amount = delItm.saleRate,
-                                deletedAt = delTime,
-                                payloadJson = Gson().toJson(delItm),
-                                metaJson = itemMetaSnapshot
-                            )
-                        )
-                        AppPrefs.clearItemMeta(context, delItm.id)
-                        scope.launch(Dispatchers.IO) { dao.deleteItem(delItm) }
-                        showItemEditor = false
-                        editingItem = null
-                        if (viewingItem?.id == delItm.id) viewingItem = null
-                        Toast.makeText(context, "Item moved to Recycle Bin", Toast.LENGTH_SHORT).show()
+                        scope.launch(Dispatchers.IO) {
+                            try {
+                                dao.deleteItem(delItm)
+                                AppPrefs.addTrashEntry(
+                                    context,
+                                    TrashEntry(
+                                        id = delItm.id,
+                                        firmId = delItm.firmId,
+                                        kind = "ITEM",
+                                        title = delItm.name,
+                                        subtitle = "Stock: ${delItm.stock} ${delItm.unit}",
+                                        amount = delItm.saleRate,
+                                        deletedAt = delTime,
+                                        payloadJson = Gson().toJson(delItm),
+                                        metaJson = itemMetaSnapshot
+                                    )
+                                )
+                                AppPrefs.clearItemMeta(context, delItm.id)
+                                withContext(Dispatchers.Main) {
+                                    showItemEditor = false
+                                    editingItem = null
+                                    if (viewingItem?.id == delItm.id) viewingItem = null
+                                    Toast.makeText(context, "Item moved to Recycle Bin", Toast.LENGTH_SHORT).show()
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Item delete failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
                     }
                 }
             },
             onSave = { updatedItem, renamedVariantMap ->
                 val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
                 val orig = editingItem
+                val fid = activeFirmId ?: return@ItemEditorScreen
                 scope.launch(Dispatchers.IO) {
-                    AccountingEngine.saveItemWithVariantAudit(db, activeFirmId!!, orig, updatedItem, dt, renamedVariantMap)
+                    try {
+                        AccountingEngine.saveItemWithVariantAudit(db, fid, orig, updatedItem, dt, renamedVariantMap)
+                        withContext(Dispatchers.Main) {
+                            if (viewingItem?.id == updatedItem.id) viewingItem = updatedItem
+                            showItemEditor = false
+                            editingItem = null
+                            Toast.makeText(context, if (orig == null) "Item Added!" else "Item Updated!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Item save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
-                if (viewingItem?.id == updatedItem.id) viewingItem = updatedItem
-                showItemEditor = false
-                editingItem = null
-                Toast.makeText(context, if (orig == null) "Item Added!" else "Item Updated!", Toast.LENGTH_SHORT).show()
             }
         )
     }
 
-    if (showManufacturing && activeFirmId != null) {
+    val mfgFirmId = activeFirmId
+    if (showManufacturing && mfgFirmId != null) {
         ManufacturingSheet(
-            firmId = activeFirmId!!,
+            firmId = mfgFirmId,
             firm = activeFirm,
             items = items,
             boms = boms,
@@ -752,39 +839,57 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 mfgEditingProd = null
             },
             onSaveBom = { bom ->
-                val fid = activeFirmId!!
+                val fid = activeFirmId ?: return@ManufacturingSheet
                 scope.launch(Dispatchers.IO) {
-                    val oldBom = dao.getBomById(bom.id)
-                    val (savedBom, mergedDups) = AccountingEngine.saveBomUnique(db, bom)
-                    if (oldBom != null || mergedDups > 0) {
-                        val diff = buildString {
-                            if (oldBom != null && oldBom.fgName != savedBom.fgName) append("FG ${oldBom.fgName}→${savedBom.fgName} ")
-                            if (oldBom != null && oldBom.variantName != savedBom.variantName) append("Var ${oldBom.variantName.ifBlank { "Common" }}→${savedBom.variantName.ifBlank { "Common" }} ")
-                            if (oldBom != null && kotlin.math.abs(oldBom.outQty - savedBom.outQty) > 0.0001) append("OutQty ${oldBom.outQty}→${savedBom.outQty} ")
-                            if (mergedDups > 0) append("Merged $mergedDups duplicate BOM(s) ")
-                            if (isEmpty()) append("OutQty: ${savedBom.outQty}")
-                        }.trim()
-                        AppPrefs.recordAuditLog(
-                            context, fid, "EDIT", "BOM Formula",
-                            savedBom.variantName.ifBlank { "Common" }, savedBom.fgName,
-                            oldBom?.let { bomBatchCost(it) } ?: 0.0, bomBatchCost(savedBom), diff
-                        )
+                    try {
+                        val oldBom = dao.getBomById(bom.id)
+                        val (savedBom, mergedDups) = AccountingEngine.saveBomUnique(db, bom)
+                        if (oldBom != null || mergedDups > 0) {
+                            val diff = buildString {
+                                if (oldBom != null && oldBom.fgName != savedBom.fgName) append("FG ${oldBom.fgName}→${savedBom.fgName} ")
+                                if (oldBom != null && oldBom.variantName != savedBom.variantName) append("Var ${oldBom.variantName.ifBlank { "Common" }}→${savedBom.variantName.ifBlank { "Common" }} ")
+                                if (oldBom != null && kotlin.math.abs(oldBom.outQty - savedBom.outQty) > 0.0001) append("OutQty ${oldBom.outQty}→${savedBom.outQty} ")
+                                if (mergedDups > 0) append("Merged $mergedDups duplicate BOM(s) ")
+                                if (isEmpty()) append("OutQty: ${savedBom.outQty}")
+                            }.trim()
+                            AppPrefs.recordAuditLog(
+                                context, fid, "EDIT", "BOM Formula",
+                                savedBom.variantName.ifBlank { "Common" }, savedBom.fgName,
+                                oldBom?.let { bomBatchCost(it) } ?: 0.0, bomBatchCost(savedBom), diff
+                            )
+                        }
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, if (oldBom != null) "BOM Formula Updated!" else "New BOM Formula Saved!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "BOM save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
                     }
                 }
             },
             onDeleteBom = { bom ->
                 scope.launch(Dispatchers.IO) {
-                    val oldCost = bomBatchCost(bom)
-                    dao.deleteBom(bom)
-                    AppPrefs.recordAuditLog(
-                        context, bom.firmId, "DELETE", "BOM Formula",
-                        bom.variantName.ifBlank { "Common" }, bom.fgName,
-                        oldCost, 0.0, "OutQty: ${bom.outQty}"
-                    )
+                    try {
+                        val oldCost = bomBatchCost(bom)
+                        dao.deleteBom(bom)
+                        AppPrefs.recordAuditLog(
+                            context, bom.firmId, "DELETE", "BOM Formula",
+                            bom.variantName.ifBlank { "Common" }, bom.fgName,
+                            oldCost, 0.0, "OutQty: ${bom.outQty}"
+                        )
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "BOM Formula Deleted", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "BOM delete failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
             },
             onDeduplicateBoms = {
-                val fid = activeFirmId!!
+                val fid = mfgFirmId
                 scope.launch(Dispatchers.IO) {
                     val removed = AccountingEngine.deduplicateBomsForFirm(db, fid)
                     withContext(Dispatchers.Main) {
@@ -797,109 +902,126 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 }
             },
             onProduceBatch = { bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoUpdateBom, gdnName ->
-                val fid = activeFirmId!!
+                val fid = mfgFirmId
                 if (AppPrefs.isDateLocked(context, fid, dt)) {
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, fid)}).", Toast.LENGTH_LONG).show()
                     return@ManufacturingSheet
                 }
                 scope.launch(Dispatchers.IO) {
-                    val affIds = buildSet {
-                        if (bom.fgId > 0L) add(bom.fgId)
-                        matsBatch.forEach { if (it.itemId > 0L) add(it.itemId) }
-                    }
-                    val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(fid), affIds)
-                    AccountingEngine.applyBomProduction(
-                        db = db,
-                        firmId = fid,
-                        bom = bom,
-                        qtyToProduce = qty,
-                        mats = matsBatch,
-                        extraOverheadBatch = extrasBatch.sumOf { it.amount },
-                        date = dt,
-                        variantNameOverride = vName,
-                        extraCosts = extrasBatch,
-                        alreadyScaledForBatch = true,
-                        payMode = payMode,
-                        bankName = bankName,
-                        userNote = note,
-                        openingRates = opRates,
-                        godownName = gdnName
-                    )
-                    if (alsoUpdateBom && bom.id != 0L) {
-                        val oldBom = dao.getBomById(bom.id)
-                        val f = if (qty > 0.0) bom.outQty / qty else 1.0
-                        val normMats = matsBatch.map { m -> m.copy(qty = m.qty * f) }
-                        val normExtras = extrasBatch.map { e -> e.copy(amount = e.amount * f) }
-                        val updatedBom = bom.copy(
-                            variantName = vName,
-                            materialsJson = Gson().toJson(normMats),
-                            extraListJson = Gson().toJson(normExtras)
+                    try {
+                        val affIds = buildSet {
+                            if (bom.fgId > 0L) add(bom.fgId)
+                            matsBatch.forEach { if (it.itemId > 0L) add(it.itemId) }
+                        }
+                        val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(fid), affIds)
+                        AccountingEngine.applyBomProduction(
+                            db = db,
+                            firmId = fid,
+                            bom = bom,
+                            qtyToProduce = qty,
+                            mats = matsBatch,
+                            extraOverheadBatch = extrasBatch.sumOf { it.amount },
+                            date = dt,
+                            variantNameOverride = vName,
+                            extraCosts = extrasBatch,
+                            alreadyScaledForBatch = true,
+                            payMode = payMode,
+                            bankName = bankName,
+                            userNote = note,
+                            openingRates = opRates,
+                            godownName = gdnName
                         )
-                        dao.insertBom(updatedBom)
-                        if (oldBom != null) {
-                            AppPrefs.recordAuditLog(
-                                context, fid, "EDIT", "BOM Formula",
-                                updatedBom.variantName.ifBlank { "Common" }, updatedBom.fgName,
-                                bomBatchCost(oldBom), bomBatchCost(updatedBom),
-                                "Updated from Production Batch ($dt)"
+                        if (alsoUpdateBom && bom.id != 0L) {
+                            val oldBom = dao.getBomById(bom.id)
+                            val f = if (qty > 0.0) bom.outQty / qty else 1.0
+                            val normMats = matsBatch.map { m -> m.copy(qty = m.qty * f) }
+                            val normExtras = extrasBatch.map { e -> e.copy(amount = e.amount * f) }
+                            val updatedBom = bom.copy(
+                                variantName = vName,
+                                materialsJson = Gson().toJson(normMats),
+                                extraListJson = Gson().toJson(normExtras)
                             )
+                            dao.insertBom(updatedBom)
+                            if (oldBom != null) {
+                                AppPrefs.recordAuditLog(
+                                    context, fid, "EDIT", "BOM Formula",
+                                    updatedBom.variantName.ifBlank { "Common" }, updatedBom.fgName,
+                                    bomBatchCost(oldBom), bomBatchCost(updatedBom),
+                                    "Updated from Production Batch ($dt)"
+                                )
+                            }
+                        }
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                context,
+                                "Produced $qty ${bom.fgName}${if (vName.isNotBlank()) " ($vName)" else ""}!",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Production failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
                         }
                     }
                 }
-                Toast.makeText(
-                    context,
-                    "Produced $qty ${bom.fgName}${if (vName.isNotBlank()) " ($vName)" else ""}!",
-                    Toast.LENGTH_SHORT
-                ).show()
             },
             onUpdateProduction = { oldProd, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, gdnName ->
-                val fid = activeFirmId!!
+                val fid = mfgFirmId
                 if (AppPrefs.isDateLocked(context, fid, oldProd.date) || AppPrefs.isDateLocked(context, fid, dt)) {
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, fid)}).", Toast.LENGTH_LONG).show()
                     return@ManufacturingSheet
                 }
                 scope.launch(Dispatchers.IO) {
-                    val affIds = buildSet {
-                        if (oldProd.fgId > 0L) add(oldProd.fgId)
-                        AccountingEngine.parseProdUsedList(oldProd.note).forEach { if (it.itemId > 0L) add(it.itemId) }
-                        if (bom.fgId > 0L) add(bom.fgId)
-                        matsBatch.forEach { if (it.itemId > 0L) add(it.itemId) }
+                    try {
+                        val affIds = buildSet {
+                            if (oldProd.fgId > 0L) add(oldProd.fgId)
+                            AccountingEngine.parseProdUsedList(oldProd.note).forEach { if (it.itemId > 0L) add(it.itemId) }
+                            if (bom.fgId > 0L) add(bom.fgId)
+                            matsBatch.forEach { if (it.itemId > 0L) add(it.itemId) }
+                        }
+                        val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(fid), affIds)
+                        AccountingEngine.replaceProductionBatch(
+                            db = db,
+                            oldProd = oldProd,
+                            firmId = fid,
+                            bom = bom,
+                            qtyToProduce = qty,
+                            matsBatch = matsBatch,
+                            extrasBatch = extrasBatch,
+                            date = dt,
+                            variantName = vName,
+                            payMode = payMode,
+                            bankName = bankName,
+                            userNote = note,
+                            openingRates = opRates,
+                            godownName = gdnName
+                        )
+                        val newCost = AccountingEngine.round2(
+                            matsBatch.sumOf { it.qty * it.rate } + extrasBatch.sumOf { it.amount }
+                        )
+                        val oldVar = AccountingEngine.parseProdVariant(oldProd)
+                        val oldPay = AccountingEngine.parseProdPayMode(oldProd)
+                        val newPaySummary = AccountingEngine.summarizeExtraPayMode(extrasBatch, payMode, bankName).first
+                        val diff = buildString {
+                            if (oldProd.date != dt) append("Date ${oldProd.date}→$dt ")
+                            if (kotlin.math.abs(oldProd.qtyProduced - qty) > 0.0001) append("Qty ${oldProd.qtyProduced}→$qty ")
+                            if (oldVar != vName) append("Var ${oldVar.ifBlank { "Common" }}→${vName.ifBlank { "Common" }} ")
+                            if (oldPay != newPaySummary) append("Pay $oldPay→$newPaySummary ")
+                            if (isEmpty()) append("Date: $dt • Qty: $qty")
+                        }.trim()
+                        AppPrefs.recordAuditLog(
+                            context, fid, "EDIT", "Manufacturing",
+                            vName.ifBlank { "Batch" }, bom.fgName,
+                            oldProd.totalCost, newCost, diff
+                        )
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Manufacturing Batch Updated!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Batch update failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
                     }
-                    val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(fid), affIds)
-                    AccountingEngine.replaceProductionBatch(
-                        db = db,
-                        oldProd = oldProd,
-                        firmId = fid,
-                        bom = bom,
-                        qtyToProduce = qty,
-                        matsBatch = matsBatch,
-                        extrasBatch = extrasBatch,
-                        date = dt,
-                        variantName = vName,
-                        payMode = payMode,
-                        bankName = bankName,
-                        userNote = note,
-                        openingRates = opRates,
-                        godownName = gdnName
-                    )
-                    val newCost = AccountingEngine.round2(
-                        matsBatch.sumOf { it.qty * it.rate } + extrasBatch.sumOf { it.amount }
-                    )
-                    val oldVar = AccountingEngine.parseProdVariant(oldProd)
-                    val oldPay = AccountingEngine.parseProdPayMode(oldProd)
-                    val newPaySummary = AccountingEngine.summarizeExtraPayMode(extrasBatch, payMode, bankName).first
-                    val diff = buildString {
-                        if (oldProd.date != dt) append("Date ${oldProd.date}→$dt ")
-                        if (kotlin.math.abs(oldProd.qtyProduced - qty) > 0.0001) append("Qty ${oldProd.qtyProduced}→$qty ")
-                        if (oldVar != vName) append("Var ${oldVar.ifBlank { "Common" }}→${vName.ifBlank { "Common" }} ")
-                        if (oldPay != newPaySummary) append("Pay $oldPay→$newPaySummary ")
-                        if (isEmpty()) append("Date: $dt • Qty: $qty")
-                    }.trim()
-                    AppPrefs.recordAuditLog(
-                        context, fid, "EDIT", "Manufacturing",
-                        vName.ifBlank { "Batch" }, bom.fgName,
-                        oldProd.totalCost, newCost, diff
-                    )
                 }
             },
             onDeleteProduction = { prod ->
@@ -908,20 +1030,45 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     return@ManufacturingSheet
                 }
                 scope.launch(Dispatchers.IO) {
-                    val pVar = AccountingEngine.parseProdVariant(prod)
-                    val affIds = buildSet {
-                        if (prod.fgId > 0L) add(prod.fgId)
-                        AccountingEngine.parseProdUsedList(prod.note).forEach { if (it.itemId > 0L) add(it.itemId) }
+                    try {
+                        val pVar = AccountingEngine.parseProdVariant(prod)
+                        val linkedOh = dao.getTxnsForFirm(prod.firmId).filter { AccountingEngine.parseProdId(it.note) == prod.id }
+                        val gTrash = Gson()
+                        val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                        val affIds = buildSet {
+                            if (prod.fgId > 0L) add(prod.fgId)
+                            AccountingEngine.parseProdUsedList(prod.note).forEach { if (it.itemId > 0L) add(it.itemId) }
+                        }
+                        val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(prod.firmId), affIds)
+                        AccountingEngine.rollbackAndDeleteProduction(db, prod, opRates)
+                        AppPrefs.addTrashEntry(
+                            context,
+                            TrashEntry(
+                                id = prod.id,
+                                firmId = prod.firmId,
+                                kind = "PRODUCTION",
+                                title = "${prod.fgName}${if (pVar.isNotBlank()) " ($pVar)" else ""} (+${prod.qtyProduced})",
+                                subtitle = "Date: ${prod.date}${if (linkedOh.isNotEmpty()) " • ${linkedOh.size} OH entry" else ""}",
+                                amount = prod.totalCost,
+                                deletedAt = delTime,
+                                payloadJson = gTrash.toJson(prod),
+                                metaJson = if (linkedOh.isNotEmpty()) gTrash.toJson(linkedOh) else ""
+                            )
+                        )
+                        AppPrefs.recordAuditLog(
+                            context, prod.firmId, "DELETE", "Manufacturing",
+                            pVar.ifBlank { "Batch" }, prod.fgName,
+                            prod.totalCost, 0.0, "Date: ${prod.date} • Qty: ${prod.qtyProduced}"
+                        )
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Production moved to Recycle Bin & stock restored!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Rollback failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
                     }
-                    val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(prod.firmId), affIds)
-                    AccountingEngine.rollbackAndDeleteProduction(db, prod, opRates)
-                    AppPrefs.recordAuditLog(
-                        context, prod.firmId, "DELETE", "Manufacturing",
-                        pVar.ifBlank { "Batch" }, prod.fgName,
-                        prod.totalCost, 0.0, "Date: ${prod.date} • Qty: ${prod.qtyProduced}"
-                    )
                 }
-                Toast.makeText(context, "Production rolled back & stock restored!", Toast.LENGTH_SHORT).show()
             }
         )
     }
@@ -979,9 +1126,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             onSaveItem = { upd -> scope.launch(Dispatchers.IO) { dao.insertItem(upd) } }
         )
     }
-    if (showDeskCrud && activeFirmId != null) {
+    val deskFirmId = activeFirmId
+    if (showDeskCrud && deskFirmId != null) {
         DeskCrudManagerSheet(
-            firmId = activeFirmId!!,
+            firmId = deskFirmId,
             banks = banks,
             cheques = cheques,
             loans = loans,
@@ -995,9 +1143,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             onBack = { showDeskCrud = false; deskOpenAddOnStart = false }
         )
     }
-    if (showBankingDesk && activeFirmId != null) {
+    val bankDeskFirmId = activeFirmId
+    if (showBankingDesk && bankDeskFirmId != null) {
         BankingCashDeskSheet(
-            firmId = activeFirmId!!,
+            firmId = bankDeskFirmId,
             banks = banks,
             txns = txns,
             parties = parties,
@@ -2298,13 +2447,15 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         )
     }
 
-    if (showRecycleBin && activeFirmId != null) {
+    val curTrashFirmId = activeFirmId
+    if (showRecycleBin && curTrashFirmId != null) {
         RecycleBinDialog(
-            firmId = activeFirmId!!,
-            onRestore = { entry ->
-                val fid = activeFirmId!!
+            firmId = curTrashFirmId,
+            onRestore = { entry, onFinished ->
+                val fid = curTrashFirmId
                 scope.launch(Dispatchers.IO) {
-                    var ok = true
+                    var removeFromBin = true
+                    var isError = false
                     var statusMsg = "Restored: ${entry.title}"
                     try {
                         val g = Gson()
@@ -2320,13 +2471,21 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                     rawT.copy(firmId = fid)
                                 }
                                 val alreadyExists = if (relinkedT.id != 0L) dao.getTxnById(relinkedT.id) != null else false
-                                if (alreadyExists) {
-                                    statusMsg = "Already in ledger — cleared duplicate from Recycle Bin"
-                                } else {
-                                    val affIds = AccountingEngine.safeParseBillLines(relinkedT.itemsJson).mapNotNull { it.itemId.takeIf { id -> id > 0L } }.toSet()
-                                    val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(fid), affIds)
-                                    AccountingEngine.saveNewTransaction(db, relinkedT, opRates)
-                                AppPrefs.recordAuditLog(context, fid, "RESTORE", relinkedT.type, relinkedT.no, relinkedT.partyName, 0.0, relinkedT.total, "Restored from Recycle Bin")
+                                when {
+                                    alreadyExists -> {
+                                        statusMsg = "Already in ledger — cleared duplicate from Recycle Bin"
+                                    }
+                                    AppPrefs.isDateLocked(context, fid, relinkedT.date) -> {
+                                        removeFromBin = false
+                                        isError = true
+                                        statusMsg = "Locked date (<= ${AppPrefs.getFirmLockDate(context, fid)}) entry restore nahi ho sakti."
+                                    }
+                                    else -> {
+                                        val affIds = AccountingEngine.safeParseBillLines(relinkedT.itemsJson).mapNotNull { it.itemId.takeIf { id -> id > 0L } }.toSet()
+                                        val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(fid), affIds)
+                                        AccountingEngine.saveNewTransaction(db, relinkedT, opRates)
+                                        AppPrefs.recordAuditLog(context, fid, "RESTORE", relinkedT.type, relinkedT.no, relinkedT.partyName, 0.0, relinkedT.total, "Restored from Recycle Bin")
+                                    }
                                 }
                             }
                             "PARTY" -> {
@@ -2359,26 +2518,70 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                     }
                                 }
                             }
+                            "PRODUCTION" -> {
+                                val prod = g.fromJson(entry.payloadJson, ProductionEntity::class.java).copy(firmId = fid)
+                                val alreadyExists = prod.id != 0L && dao.getProductionById(prod.id) != null
+                                when {
+                                    alreadyExists -> {
+                                        statusMsg = "Batch already in history — cleared duplicate from Recycle Bin"
+                                    }
+                                    AppPrefs.isDateLocked(context, fid, prod.date) -> {
+                                        removeFromBin = false
+                                        isError = true
+                                        statusMsg = "Locked date (<= ${AppPrefs.getFirmLockDate(context, fid)}) batch restore nahi ho sakta."
+                                    }
+                                    else -> {
+                                        val linkedOh: List<TxnEntity> = if (entry.metaJson.isNotBlank()) {
+                                            try {
+                                                val listType = object : com.google.gson.reflect.TypeToken<List<TxnEntity>>() {}.type
+                                                g.fromJson<List<TxnEntity>>(entry.metaJson, listType) ?: emptyList()
+                                            } catch (_: Exception) { emptyList() }
+                                        } else emptyList()
+                                        val affIds = buildSet {
+                                            if (prod.fgId > 0L) add(prod.fgId)
+                                            AccountingEngine.parseProdUsedList(prod.note).forEach { if (it.itemId > 0L) add(it.itemId) }
+                                        }
+                                        val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(fid), affIds)
+                                        val didRestore = AccountingEngine.restoreProductionBatch(db, prod, linkedOh, opRates)
+                                        if (didRestore) {
+                                            val pVar = AccountingEngine.parseProdVariant(prod)
+                                            AppPrefs.recordAuditLog(
+                                                context, fid, "RESTORE", "Manufacturing",
+                                                pVar.ifBlank { "Batch" }, prod.fgName,
+                                                0.0, prod.totalCost, "Restored from Recycle Bin • Date: ${prod.date}"
+                                            )
+                                        } else {
+                                            statusMsg = "Batch already in history — cleared duplicate from Recycle Bin"
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                removeFromBin = false
+                                isError = true
+                                statusMsg = "Unsupported entry type: ${entry.kind}"
+                            }
                         }
                     } catch (_: Exception) {
-                        ok = false
+                        removeFromBin = false
+                        isError = true
+                        statusMsg = "Restore failed: ${entry.title}"
                     }
                     withContext(Dispatchers.Main) {
-                        if (ok) {
+                        if (removeFromBin) {
                             AppPrefs.removeTrashEntry(context, fid, entry.id, entry.kind)
-                            Toast.makeText(context, statusMsg, Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(context, "Restore failed: ${entry.title}", Toast.LENGTH_LONG).show()
                         }
+                        Toast.makeText(context, statusMsg, if (isError) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+                        onFinished()
                     }
                 }
             },
             onPermanentDelete = { entry ->
-                AppPrefs.removeTrashEntry(context, activeFirmId!!, entry.id, entry.kind)
+                AppPrefs.removeTrashEntry(context, curTrashFirmId, entry.id, entry.kind)
                 Toast.makeText(context, "Permanently Deleted", Toast.LENGTH_SHORT).show()
             },
             onEmptyAll = {
-                AppPrefs.clearTrash(context, activeFirmId!!)
+                AppPrefs.clearTrash(context, curTrashFirmId)
                 Toast.makeText(context, "Recycle Bin Emptied", Toast.LENGTH_SHORT).show()
             },
             onDismiss = { showRecycleBin = false }
@@ -2401,10 +2604,11 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 viewingItem = target
             },
             onAutoFix = { defBank ->
-                if (activeFirmId != null) {
+                val fid = activeFirmId
+                if (fid != null) {
                     scope.launch {
                         val fixedCount = withContext(Dispatchers.IO) {
-                            AccountingEngine.autoFixSafeIssues(db, activeFirmId!!, defBank)
+                            AccountingEngine.autoFixSafeIssues(db, fid, defBank)
                         }
                         Toast.makeText(context, "Auto-fixed $fixedCount accounting entries!", Toast.LENGTH_LONG).show()
                     }
@@ -2418,11 +2622,20 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         BulkTaxUpdateDialog(
             items = items,
             onApply = { newGst ->
+                val targetItems = items.map { it.copy(gst = newGst) }
                 scope.launch(Dispatchers.IO) {
-                    dao.insertItems(items.map { it.copy(gst = newGst) })
+                    try {
+                        dao.insertItems(targetItems)
+                        withContext(Dispatchers.Main) {
+                            showBulkTax = false
+                            Toast.makeText(context, "All ${targetItems.size} items set to ${AccountingEngine.formatGstPct(newGst)} GST", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Bulk GST update failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
-                Toast.makeText(context, "All ${items.size} items set to ${AccountingEngine.formatGstPct(newGst)} GST", Toast.LENGTH_SHORT).show()
-                showBulkTax = false
             },
             onDismiss = { showBulkTax = false }
         )
@@ -2453,54 +2666,70 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             onApplyPartyOpeningAdj = { party, signedDelta, dt, reason ->
                 val tsNow = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
                 scope.launch(Dispatchers.IO) {
-                    val fresh = dao.getPartyById(party.id) ?: party
-                    val prevBal = fresh.bal
-                    AccountingEngine.applyOpeningPartyAdjust(db, targetFirm.id, fresh, signedDelta, dt, reason)
-                    AppPrefs.addOpeningAuditEntry(
-                        context,
-                        OpeningAuditEntry(
-                            id = AccountingEngine.nextId(),
-                            firmId = targetFirm.id,
-                            kind = "PARTY",
-                            targetId = fresh.id,
-                            targetName = fresh.name,
-                            date = dt,
-                            prevValue = prevBal,
-                            newValue = prevBal + signedDelta,
-                            delta = signedDelta,
-                            unitOrLabel = "₹",
-                            reason = reason,
-                            createdAt = tsNow
+                    try {
+                        val fresh = dao.getPartyById(party.id) ?: party
+                        val prevBal = fresh.bal
+                        AccountingEngine.applyOpeningPartyAdjust(db, targetFirm.id, fresh, signedDelta, dt, reason)
+                        AppPrefs.addOpeningAuditEntry(
+                            context,
+                            OpeningAuditEntry(
+                                id = AccountingEngine.nextId(),
+                                firmId = targetFirm.id,
+                                kind = "PARTY",
+                                targetId = fresh.id,
+                                targetName = fresh.name,
+                                date = dt,
+                                prevValue = prevBal,
+                                newValue = prevBal + signedDelta,
+                                delta = signedDelta,
+                                unitOrLabel = "₹",
+                                reason = reason,
+                                createdAt = tsNow
+                            )
                         )
-                    )
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Opening Adj posted for ${party.name}", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Opening Adj failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
-                Toast.makeText(context, "Opening Adj posted for ${party.name}", Toast.LENGTH_SHORT).show()
             },
             onApplyItemOpeningAdj = { item, vName, signedDelta, dt, reason ->
                 val tsNow = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
                 scope.launch(Dispatchers.IO) {
-                    val fresh = dao.getItemById(item.id) ?: item
-                    val prevQty = fresh.stock
-                    AccountingEngine.applyManualStockAdjust(db, targetFirm.id, fresh, vName, signedDelta, dt, "Opening Adj: $reason")
-                    AppPrefs.addOpeningAuditEntry(
-                        context,
-                        OpeningAuditEntry(
-                            id = AccountingEngine.nextId(),
-                            firmId = targetFirm.id,
-                            kind = "ITEM",
-                            targetId = fresh.id,
-                            targetName = if (vName.isNotBlank()) "${fresh.name} ($vName)" else fresh.name,
-                            date = dt,
-                            prevValue = prevQty,
-                            newValue = prevQty + signedDelta,
-                            delta = signedDelta,
-                            unitOrLabel = fresh.unit,
-                            reason = reason,
-                            createdAt = tsNow
+                    try {
+                        val fresh = dao.getItemById(item.id) ?: item
+                        val prevQty = fresh.stock
+                        AccountingEngine.applyManualStockAdjust(db, targetFirm.id, fresh, vName, signedDelta, dt, "Opening Adj: $reason")
+                        AppPrefs.addOpeningAuditEntry(
+                            context,
+                            OpeningAuditEntry(
+                                id = AccountingEngine.nextId(),
+                                firmId = targetFirm.id,
+                                kind = "ITEM",
+                                targetId = fresh.id,
+                                targetName = if (vName.isNotBlank()) "${fresh.name} ($vName)" else fresh.name,
+                                date = dt,
+                                prevValue = prevQty,
+                                newValue = prevQty + signedDelta,
+                                delta = signedDelta,
+                                unitOrLabel = fresh.unit,
+                                reason = reason,
+                                createdAt = tsNow
+                            )
                         )
-                    )
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Opening Stock Adj posted for ${item.name}", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Opening Stock Adj failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
-                Toast.makeText(context, "Opening Stock Adj posted for ${item.name}", Toast.LENGTH_SHORT).show()
             },
             onDismiss = { showOpeningAdj = false }
         )
@@ -2595,8 +2824,9 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             }
         )
     }
-    if (showFirmSettings && (editingFirmTarget != null || activeFirm != null)) {
-        val targetFirm = editingFirmTarget ?: activeFirm!!
+    val firmSettingsTarget = editingFirmTarget ?: activeFirm
+    if (showFirmSettings && firmSettingsTarget != null) {
+        val targetFirm = firmSettingsTarget
         FirmSettingsDialog(
             firm = targetFirm,
             onDismiss = { showFirmSettings = false; editingFirmTarget = null },
@@ -2612,10 +2842,20 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 }
             },
             onSave = { upd ->
-                scope.launch(Dispatchers.IO) { dao.insertFirm(upd) }
-                showFirmSettings = false
-                editingFirmTarget = null
-                Toast.makeText(context, "Firm Saved!", Toast.LENGTH_SHORT).show()
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        dao.insertFirm(upd)
+                        withContext(Dispatchers.Main) {
+                            showFirmSettings = false
+                            editingFirmTarget = null
+                            Toast.makeText(context, "Firm Saved!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Firm save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
             }
         )
     }
@@ -2651,9 +2891,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         )
     }
 
-    if (showPartyDialog && activeFirmId != null) {
+    val partyDlgFirmId = activeFirmId
+    if (showPartyDialog && partyDlgFirmId != null) {
         AddEditPartyDialog(
-            firmId = activeFirmId!!,
+            firmId = partyDlgFirmId,
             existing = editingParty,
             defaultState = activeFirm?.state?.ifBlank { "09-Uttar Pradesh" } ?: "09-Uttar Pradesh",
             firmGstin = activeFirm?.gstin.orEmpty(),
@@ -2665,9 +2906,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         )
     }
 
-    if (showItemDialog && activeFirmId != null) {
+    val itemDlgFirmId = activeFirmId
+    if (showItemDialog && itemDlgFirmId != null) {
         AddEditItemDialog(
-            firmId = activeFirmId!!,
+            firmId = itemDlgFirmId,
             existing = editingItem,
             onDismiss = { showItemDialog = false },
             onSave = { item ->
@@ -2683,8 +2925,9 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             onDismiss = { matrixItem = null },
             onSaveVariants = { newVars ->
                 val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-                if (activeFirmId != null) {
-                    scope.launch(Dispatchers.IO) { AccountingEngine.saveSizeMatrixWithAudit(db, activeFirmId!!, item, newVars, dt) }
+                val fid = activeFirmId
+                if (fid != null) {
+                    scope.launch(Dispatchers.IO) { AccountingEngine.saveSizeMatrixWithAudit(db, fid, item, newVars, dt) }
                 }
                 matrixItem = null
             }
@@ -2706,21 +2949,34 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             onDismiss = { adjustingItem = null; adjustingVariantName = "" },
             onAdjustVariantGodown = { vName, signedDelta, reason, gdnName ->
                 val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-                if (activeFirmId != null && kotlin.math.abs(signedDelta) > 0.0001) {
-                    scope.launch(Dispatchers.IO) {
-                        AccountingEngine.applyManualStockAdjust(db, activeFirmId!!, item, vName, signedDelta, dt, reason, godownName = gdnName)
-                    }
+                val fid = activeFirmId
+                if (fid != null && kotlin.math.abs(signedDelta) > 0.0001) {
                     val tag = listOf(vName, gdnName).filter { it.isNotBlank() }.joinToString(" • ")
-                    Toast.makeText(context, "Stock Adjusted${if (tag.isNotBlank()) " ($tag)" else ""}!", Toast.LENGTH_SHORT).show()
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            AccountingEngine.applyManualStockAdjust(db, fid, item, vName, signedDelta, dt, reason, godownName = gdnName)
+                            withContext(Dispatchers.Main) {
+                                adjustingItem = null
+                                adjustingVariantName = ""
+                                Toast.makeText(context, "Stock Adjusted${if (tag.isNotBlank()) " ($tag)" else ""}!", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(context, "Stock adjust failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                } else {
+                    adjustingItem = null
+                    adjustingVariantName = ""
                 }
-                adjustingItem = null
-                adjustingVariantName = ""
             },
             onAdjust = { updated ->
                 val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
                 val delta = updated.stock - item.stock
-                if (activeFirmId != null && kotlin.math.abs(delta) > 0.0001) {
-                    scope.launch(Dispatchers.IO) { AccountingEngine.applyManualStockAdjust(db, activeFirmId!!, item, adjustingVariantName, delta, dt, "Manual Stock Adjust") }
+                val fid = activeFirmId
+                if (fid != null && kotlin.math.abs(delta) > 0.0001) {
+                    scope.launch(Dispatchers.IO) { AccountingEngine.applyManualStockAdjust(db, fid, item, adjustingVariantName, delta, dt, "Manual Stock Adjust") }
                 }
                 adjustingItem = null
                 adjustingVariantName = ""
@@ -2751,13 +3007,15 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         }
     }
 
-    if (paymentDialogType != null && activeFirmId != null) {
-        val nextPayNo = if (paymentDialogType == "Payment-In" || paymentDialogType == "Payment-Out") {
-            AccountingEngine.nextVoucherNumber(txns, paymentDialogType!!, activeFirm?.invStart ?: 1)
+    val payDlgType = paymentDialogType
+    val payDlgFirmId = activeFirmId
+    if (payDlgType != null && payDlgFirmId != null) {
+        val nextPayNo = if (payDlgType == "Payment-In" || payDlgType == "Payment-Out") {
+            AccountingEngine.nextVoucherNumber(txns, payDlgType, activeFirm?.invStart ?: 1)
         } else ""
         PaymentEntryDialog(
-            firmId = activeFirmId!!,
-            type = paymentDialogType!!,
+            firmId = payDlgFirmId,
+            type = payDlgType,
             parties = parties,
             banks = banks,
             txns = txns,
@@ -2770,12 +3028,20 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     return@PaymentEntryDialog
                 }
                 scope.launch(Dispatchers.IO) {
-                    AccountingEngine.saveNewTransaction(db, txn)
+                    try {
+                        AccountingEngine.saveNewTransaction(db, txn)
+                        withContext(Dispatchers.Main) {
+                            paymentDialogType = null
+                            initialPartyForVoucher = null
+                            if (viewingParty == null) selectedTab = "txns"
+                            Toast.makeText(context, "${txn.type}${if (txn.no.isNotBlank()) " #${txn.no}" else ""} Saved!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
-                paymentDialogType = null
-                initialPartyForVoucher = null
-                if (viewingParty == null) selectedTab = "txns"
-                Toast.makeText(context, "${txn.type}${if (txn.no.isNotBlank()) " #${txn.no}" else ""} Saved!", Toast.LENGTH_SHORT).show()
             }
         )
     }

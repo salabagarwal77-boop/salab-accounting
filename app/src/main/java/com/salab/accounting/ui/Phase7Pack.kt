@@ -26,6 +26,7 @@ import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -196,10 +197,18 @@ fun DeskCrudManagerSheet(
                                                 return@TextButton
                                             }
                                             scope.launch(Dispatchers.IO) {
-                                                AccountingEngine.reverseChequeStatus(db, c, "Bounced")
-                                                AppPrefs.recordAuditLog(context, firmId, "EDIT", "Cheque", c.chequeNo, c.partyName, c.amount, c.amount, "Status: Pending → Bounced • Date: ${c.date}")
+                                                try {
+                                                    AccountingEngine.reverseChequeStatus(db, c, "Bounced")
+                                                    AppPrefs.recordAuditLog(context, firmId, "EDIT", "Cheque", c.chequeNo, c.partyName, c.amount, c.amount, "Status: Pending → Bounced • Date: ${c.date}")
+                                                    withContext(Dispatchers.Main) {
+                                                        Toast.makeText(context, "Marked Bounced", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                } catch (e: Exception) {
+                                                    withContext(Dispatchers.Main) {
+                                                        Toast.makeText(context, "Cheque update failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                                    }
+                                                }
                                             }
-                                            Toast.makeText(context, "Marked Bounced", Toast.LENGTH_SHORT).show()
                                         }) { Text("Bounce", color = WarningOrange, fontSize = 11.5.sp) }
                                     } else if (c.status == "Cleared") {
                                         TextButton(onClick = {
@@ -208,10 +217,18 @@ fun DeskCrudManagerSheet(
                                                 return@TextButton
                                             }
                                             scope.launch(Dispatchers.IO) {
-                                                AccountingEngine.reverseChequeStatus(db, c, "Bounced")
-                                                AppPrefs.recordAuditLog(context, firmId, "EDIT", "Cheque", c.chequeNo, c.partyName, c.amount, 0.0, "Reversed Cleared → Bounced • Date: ${c.date}")
+                                                try {
+                                                    AccountingEngine.reverseChequeStatus(db, c, "Bounced")
+                                                    AppPrefs.recordAuditLog(context, firmId, "EDIT", "Cheque", c.chequeNo, c.partyName, c.amount, 0.0, "Reversed Cleared → Bounced • Date: ${c.date}")
+                                                    withContext(Dispatchers.Main) {
+                                                        Toast.makeText(context, "Reversed Bank & Party entry (Bounced)!", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                } catch (e: Exception) {
+                                                    withContext(Dispatchers.Main) {
+                                                        Toast.makeText(context, "Cheque reverse failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                                    }
+                                                }
                                             }
-                                            Toast.makeText(context, "Reversed Bank & Party entry (Bounced)!", Toast.LENGTH_SHORT).show()
                                         }) { Text("Bounce / Reverse", color = WarningOrange, fontSize = 11.sp) }
                                     } else {
                                         TextButton(onClick = {
@@ -220,8 +237,17 @@ fun DeskCrudManagerSheet(
                                                 return@TextButton
                                             }
                                             scope.launch(Dispatchers.IO) {
-                                                AccountingEngine.reverseChequeStatus(db, c, "Pending")
-                                                AppPrefs.recordAuditLog(context, firmId, "EDIT", "Cheque", c.chequeNo, c.partyName, c.amount, c.amount, "Status: Bounced → Pending • Date: ${c.date}")
+                                                try {
+                                                    AccountingEngine.reverseChequeStatus(db, c, "Pending")
+                                                    AppPrefs.recordAuditLog(context, firmId, "EDIT", "Cheque", c.chequeNo, c.partyName, c.amount, c.amount, "Status: Bounced → Pending • Date: ${c.date}")
+                                                    withContext(Dispatchers.Main) {
+                                                        Toast.makeText(context, "Cheque set to Pending", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                } catch (e: Exception) {
+                                                    withContext(Dispatchers.Main) {
+                                                        Toast.makeText(context, "Cheque update failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                                    }
+                                                }
                                             }
                                         }) { Text("Set Pending", color = BrandBlue, fontSize = 11.sp) }
                                     }
@@ -231,10 +257,18 @@ fun DeskCrudManagerSheet(
                                             return@IconButton
                                         }
                                         scope.launch(Dispatchers.IO) {
-                                            AccountingEngine.deleteChequeWithRollback(db, c)
-                                            AppPrefs.recordAuditLog(context, firmId, "DELETE", "Cheque", c.chequeNo, c.partyName, c.amount, 0.0, "${c.type} (${c.status}) • Date: ${c.date}")
+                                            try {
+                                                AccountingEngine.deleteChequeWithRollback(db, c)
+                                                AppPrefs.recordAuditLog(context, firmId, "DELETE", "Cheque", c.chequeNo, c.partyName, c.amount, 0.0, "${c.type} (${c.status}) • Date: ${c.date}")
+                                                withContext(Dispatchers.Main) {
+                                                    Toast.makeText(context, "Cheque deleted & reversed", Toast.LENGTH_SHORT).show()
+                                                }
+                                            } catch (e: Exception) {
+                                                withContext(Dispatchers.Main) {
+                                                    Toast.makeText(context, "Cheque delete failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                                }
+                                            }
                                         }
-                                        Toast.makeText(context, "Cheque deleted & reversed", Toast.LENGTH_SHORT).show()
                                     }) { Icon(Icons.Default.Delete, null, tint = SaleRed, modifier = Modifier.size(18.dp)) }
                                 }
                             }
@@ -480,11 +514,19 @@ fun DeskCrudManagerSheet(
                     val matchedPartyId = parties.find { it.name.trim().equals(c.partyName.trim(), true) }?.id ?: 0L
                     val targetBankName = chosenBank?.name ?: c.bankName
                     scope.launch(Dispatchers.IO) {
-                        AccountingEngine.settleChequeCleared(db, c, matchedPartyId, targetBankName, clearDate)
-                        AppPrefs.recordAuditLog(context, firmId, "EDIT", "Cheque", c.chequeNo, c.partyName, c.amount, c.amount, "Cleared → Bank: ${targetBankName.ifBlank { "-" }} • Date: ${clearDate.ifBlank { today }}")
+                        try {
+                            AccountingEngine.settleChequeCleared(db, c, matchedPartyId, targetBankName, clearDate)
+                            AppPrefs.recordAuditLog(context, firmId, "EDIT", "Cheque", c.chequeNo, c.partyName, c.amount, c.amount, "Cleared → Bank: ${targetBankName.ifBlank { "-" }} • Date: ${clearDate.ifBlank { today }}")
+                            withContext(Dispatchers.Main) {
+                                clearingCheque = null
+                                Toast.makeText(context, "Cheque Cleared & Bank/Party Adjusted!", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(context, "Cheque clear failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                            }
+                        }
                     }
-                    Toast.makeText(context, "Cheque Cleared & Bank/Party Adjusted!", Toast.LENGTH_SHORT).show()
-                    clearingCheque = null
                 }) { Text("Mark Cleared") }
             },
             dismissButton = { TextButton(onClick = { clearingCheque = null }) { Text("Cancel") } }
@@ -536,11 +578,19 @@ fun DeskCrudManagerSheet(
                     if (prin + intr > 0.0) {
                         val newBal = AccountingEngine.round2((l.balance - prin).coerceAtLeast(0.0))
                         scope.launch(Dispatchers.IO) {
-                            AccountingEngine.payLoanEmiSplit(db, l, prin, intr, emiMode, emiBank?.name ?: "", emiDate, emiNote)
-                            AppPrefs.recordAuditLog(context, firmId, "EDIT", "Loan EMI", "", l.title, l.balance, newBal, "P: ₹${"%.2f".format(Locale.US, prin)} I: ₹${"%.2f".format(Locale.US, intr)} • $emiMode • Date: ${emiDate.ifBlank { today }}")
+                            try {
+                                AccountingEngine.payLoanEmiSplit(db, l, prin, intr, emiMode, emiBank?.name ?: "", emiDate, emiNote)
+                                AppPrefs.recordAuditLog(context, firmId, "EDIT", "Loan EMI", "", l.title, l.balance, newBal, "P: ₹${"%.2f".format(Locale.US, prin)} I: ₹${"%.2f".format(Locale.US, intr)} • $emiMode • Date: ${emiDate.ifBlank { today }}")
+                                withContext(Dispatchers.Main) {
+                                    payingLoan = null
+                                    Toast.makeText(context, "EMI Paid! Loan & P&L Interest adjusted", Toast.LENGTH_SHORT).show()
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "EMI save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                }
+                            }
                         }
-                        Toast.makeText(context, "EMI Paid! Loan & P&L Interest adjusted", Toast.LENGTH_SHORT).show()
-                        payingLoan = null
                     }
                 }) { Text("Pay ₹%.0f".format(prin + intr)) }
             },
@@ -614,11 +664,19 @@ fun DeskCrudManagerSheet(
                     }
                     if (sAmt >= 0.0) {
                         scope.launch(Dispatchers.IO) {
-                            AccountingEngine.sellAsset(db, a, sAmt, sMode, sBank?.name ?: "", today)
-                            AppPrefs.recordAuditLog(context, firmId, "EDIT", "Asset Sale", "", a.name, a.value, sAmt, "BookVal ₹${"%.2f".format(Locale.US, a.value)} → Sale ₹${"%.2f".format(Locale.US, sAmt)} • $sMode • Date: $today")
+                            try {
+                                AccountingEngine.sellAsset(db, a, sAmt, sMode, sBank?.name ?: "", today)
+                                AppPrefs.recordAuditLog(context, firmId, "EDIT", "Asset Sale", "", a.name, a.value, sAmt, "BookVal ₹${"%.2f".format(Locale.US, a.value)} → Sale ₹${"%.2f".format(Locale.US, sAmt)} • $sMode • Date: $today")
+                                withContext(Dispatchers.Main) {
+                                    sellingAsset = null
+                                    Toast.makeText(context, "Asset Sold & Gain/Loss posted!", Toast.LENGTH_SHORT).show()
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Asset sale failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                }
+                            }
                         }
-                        Toast.makeText(context, "Asset Sold & Gain/Loss posted!", Toast.LENGTH_SHORT).show()
-                        sellingAsset = null
                     }
                 }) { Text("Confirm Sale") }
             },
@@ -659,21 +717,82 @@ fun DeskCrudManagerSheet(
     }
 
     deletingGodown?.let { g ->
-        AlertDialog(
-            onDismissRequest = { deletingGodown = null },
-            title = { Text("Delete Godown: ${g.name}?", fontWeight = FontWeight.Bold, color = SaleRed) },
-            text = { Text("Godown hatane se pehle ensure kar lein ki stock kisi doosre godown me transfer ho chuka hai.") },
-            confirmButton = {
-                Button(colors = ButtonDefaults.buttonColors(containerColor = SaleRed), onClick = {
-                    scope.launch(Dispatchers.IO) {
-                        dao.deleteGodown(g)
-                        AppPrefs.recordAuditLog(context, firmId, "DELETE", "Godown", "", g.name, 0.0, 0.0, "Location: ${g.location.ifBlank { "-" }}")
+        val activeStockEntries = remember(items, g.name) {
+            AccountingEngine.findGodownActiveStockItems(items, g.name)
+        }
+        val netActiveQty = AccountingEngine.round2(activeStockEntries.sumOf { it.second })
+        if (activeStockEntries.isNotEmpty()) {
+            AlertDialog(
+                onDismissRequest = { deletingGodown = null },
+                title = { Text("Cannot Delete \"${g.name}\"", fontWeight = FontWeight.Bold, color = SaleRed) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Is godown me abhi ${activeStockEntries.size} item(s) ka stock hai (Net: ${"%.2f".format(Locale.US, netActiveQty).trimEnd('0').trimEnd('.')} Qty). Delete karne se pehle stock doosre godown me transfer karein.",
+                            fontSize = 12.5.sp,
+                            color = TextDark
+                        )
+                        activeStockEntries.take(5).forEach { (itm, qty) ->
+                            val qStr = if (qty % 1.0 == 0.0) "%.0f".format(Locale.US, qty) else "%.2f".format(Locale.US, qty).trimEnd('0').trimEnd('.')
+                            Text("• ${itm.name}: $qStr ${itm.unit}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (qty < 0.0) SaleRed else BrandBlue)
+                        }
+                        if (activeStockEntries.size > 5) {
+                            Text("+ ${activeStockEntries.size - 5} more item(s)", fontSize = 11.sp, color = TextMuted)
+                        }
                     }
-                    deletingGodown = null
-                }) { Text("Delete") }
-            },
-            dismissButton = { TextButton(onClick = { deletingGodown = null }) { Text("Cancel") } }
-        )
+                },
+                confirmButton = {
+                    if (godowns.size >= 2 && items.isNotEmpty()) {
+                        Button(
+                            colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                            onClick = {
+                                deletingGodown = null
+                                showGodownTransfer = true
+                            }
+                        ) { Text("Transfer Stock") }
+                    } else {
+                        TextButton(onClick = { deletingGodown = null }) { Text("OK") }
+                    }
+                },
+                dismissButton = {
+                    if (godowns.size >= 2 && items.isNotEmpty()) {
+                        TextButton(onClick = { deletingGodown = null }) { Text("Close") }
+                    }
+                }
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { deletingGodown = null },
+                title = { Text("Delete Godown: ${g.name}?", fontWeight = FontWeight.Bold, color = SaleRed) },
+                text = { Text("Is godown me koi active stock nahi hai. Kya aap ise delete karna chahte hain?") },
+                confirmButton = {
+                    Button(colors = ButtonDefaults.buttonColors(containerColor = SaleRed), onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            try {
+                                val liveActive = AccountingEngine.findGodownActiveStockItems(dao.getItemsForFirm(firmId), g.name)
+                                if (liveActive.isNotEmpty()) {
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(context, "Delete blocked: ${liveActive.size} item(s) still have stock in ${g.name}", Toast.LENGTH_LONG).show()
+                                    }
+                                } else {
+                                    dao.deleteGodown(g)
+                                    AppPrefs.recordAuditLog(context, firmId, "DELETE", "Godown", "", g.name, 0.0, 0.0, "Location: ${g.location.ifBlank { "-" }}")
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(context, "Godown \"${g.name}\" deleted", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Godown delete failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                        deletingGodown = null
+                    }) { Text("Delete") }
+                },
+                dismissButton = { TextButton(onClick = { deletingGodown = null }) { Text("Cancel") } }
+            )
+        }
     }
 
     if (showGodownTransfer && godowns.size >= 2 && items.isNotEmpty()) {
@@ -729,11 +848,19 @@ fun DeskCrudManagerSheet(
                     val q = qtyText.toDoubleOrNull() ?: 0.0
                     if (q > 0 && fromG.id != toG.id) {
                         scope.launch(Dispatchers.IO) {
-                            AccountingEngine.createGodownTransfer(db, firmId, selItem, fromG.name, toG.name, q, today)
-                            AppPrefs.recordAuditLog(context, firmId, "EDIT", "Godown Transfer", "", "${fromG.name} → ${toG.name}", 0.0, q, "Item: ${selItem.name} • Qty: $q ${selItem.unit} • Date: $today")
+                            try {
+                                AccountingEngine.createGodownTransfer(db, firmId, selItem, fromG.name, toG.name, q, today)
+                                AppPrefs.recordAuditLog(context, firmId, "EDIT", "Godown Transfer", "", "${fromG.name} → ${toG.name}", 0.0, q, "Item: ${selItem.name} • Qty: $q ${selItem.unit} • Date: $today")
+                                withContext(Dispatchers.Main) {
+                                    showGodownTransfer = false
+                                    Toast.makeText(context, "Transferred $q ${selItem.unit} to ${toG.name}", Toast.LENGTH_SHORT).show()
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Transfer failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                }
+                            }
                         }
-                        Toast.makeText(context, "Transferred $q ${selItem.unit} to ${toG.name}", Toast.LENGTH_SHORT).show()
-                        showGodownTransfer = false
                     }
                 }) { Text("Transfer") }
             },

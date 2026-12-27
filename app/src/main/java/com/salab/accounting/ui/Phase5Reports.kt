@@ -70,9 +70,10 @@ fun ReportsAndExportsSheet(
     var searchQuery by remember { mutableStateOf("") }
     var showHubMenu by remember { mutableStateOf(false) }
 
-    if (activeReport != null) {
+    val currentReport = activeReport
+    if (currentReport != null) {
         ReportDetailViewer(
-            def = activeReport!!,
+            def = currentReport,
             firm = firm,
             parties = parties,
             items = items,

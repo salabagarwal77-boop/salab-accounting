@@ -42,6 +42,7 @@ import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -1199,19 +1200,27 @@ fun CashInHandSheet(
                     return@CashAdjustDialog
                 }
                 scope.launch(Dispatchers.IO) {
-                    if (prevCash == null) AccountingEngine.saveNewTransaction(db, updatedTxn)
-                    else {
-                        AccountingEngine.replaceTransaction(db, prevCash, updatedTxn)
-                        AppPrefs.recordAuditLog(
-                            context, firm.id, "EDIT", updatedTxn.type, updatedTxn.no,
-                            updatedTxn.partyName, prevCash.total, updatedTxn.total,
-                            moneyAuditDiff(prevCash, updatedTxn)
-                        )
+                    try {
+                        if (prevCash == null) AccountingEngine.saveNewTransaction(db, updatedTxn)
+                        else {
+                            AccountingEngine.replaceTransaction(db, prevCash, updatedTxn)
+                            AppPrefs.recordAuditLog(
+                                context, firm.id, "EDIT", updatedTxn.type, updatedTxn.no,
+                                updatedTxn.partyName, prevCash.total, updatedTxn.total,
+                                moneyAuditDiff(prevCash, updatedTxn)
+                            )
+                        }
+                        withContext(Dispatchers.Main) {
+                            showCashAdjust = false
+                            editingCashAdjust = null
+                            Toast.makeText(context, if (prevCash == null) "Cash Adjusted!" else "Cash Entry Updated!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
                     }
                 }
-                Toast.makeText(context, if (prevCash == null) "Cash Adjusted!" else "Cash Entry Updated!", Toast.LENGTH_SHORT).show()
-                showCashAdjust = false
-                editingCashAdjust = null
             }
         )
     }
@@ -1231,19 +1240,27 @@ fun CashInHandSheet(
                     return@BankTransferDialog
                 }
                 scope.launch(Dispatchers.IO) {
-                    if (prevTransfer == null) AccountingEngine.saveNewTransaction(db, updatedTxn)
-                    else {
-                        AccountingEngine.replaceTransaction(db, prevTransfer, updatedTxn)
-                        AppPrefs.recordAuditLog(
-                            context, firm.id, "EDIT", updatedTxn.type, updatedTxn.no,
-                            updatedTxn.partyName, prevTransfer.total, updatedTxn.total,
-                            moneyAuditDiff(prevTransfer, updatedTxn)
-                        )
+                    try {
+                        if (prevTransfer == null) AccountingEngine.saveNewTransaction(db, updatedTxn)
+                        else {
+                            AccountingEngine.replaceTransaction(db, prevTransfer, updatedTxn)
+                            AppPrefs.recordAuditLog(
+                                context, firm.id, "EDIT", updatedTxn.type, updatedTxn.no,
+                                updatedTxn.partyName, prevTransfer.total, updatedTxn.total,
+                                moneyAuditDiff(prevTransfer, updatedTxn)
+                            )
+                        }
+                        withContext(Dispatchers.Main) {
+                            showTransfer = false
+                            editingTransfer = null
+                            Toast.makeText(context, "Transfer Saved!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Transfer save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
                     }
                 }
-                Toast.makeText(context, "Transfer Saved!", Toast.LENGTH_SHORT).show()
-                showTransfer = false
-                editingTransfer = null
             }
         )
     }
@@ -1268,32 +1285,40 @@ fun CashInHandSheet(
                             return@Button
                         }
                         val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
-                        AppPrefs.addTrashEntry(
-                            context,
-                            TrashEntry(
-                                id = target.id,
-                                firmId = firm.id,
-                                kind = "TXN",
-                                title = "${target.type} #${target.no.ifBlank { "-" }}",
-                                subtitle = target.partyName.ifBlank { target.date },
-                                amount = target.total,
-                                deletedAt = delTime,
-                                payloadJson = Gson().toJson(target)
-                            )
-                        )
-                        AppPrefs.removeReconciledTxnId(context, firm.id, target.id)
-                        scope.launch(Dispatchers.IO) {
-                            AccountingEngine.deleteTransaction(db, target)
-                            val sum = buildString {
-                                append("Date: ${target.date}")
-                                if (target.bankName.isNotBlank()) append(" • Bank: ${target.bankName}")
-                                val cn = AccountingEngine.stripInternalTags(target.note).trim()
-                                if (cn.isNotBlank()) append(" • ${cn.take(40)}")
-                            }
-                            AppPrefs.recordAuditLog(context, firm.id, "DELETE", target.type, target.no, target.partyName, target.total, 0.0, sum)
-                        }
-                        Toast.makeText(context, "Moved to Recycle Bin & Adjusted", Toast.LENGTH_SHORT).show()
                         deletingTxn = null
+                        scope.launch(Dispatchers.IO) {
+                            try {
+                                AccountingEngine.deleteTransaction(db, target)
+                                AppPrefs.addTrashEntry(
+                                    context,
+                                    TrashEntry(
+                                        id = target.id,
+                                        firmId = firm.id,
+                                        kind = "TXN",
+                                        title = "${target.type} #${target.no.ifBlank { "-" }}",
+                                        subtitle = target.partyName.ifBlank { target.date },
+                                        amount = target.total,
+                                        deletedAt = delTime,
+                                        payloadJson = Gson().toJson(target)
+                                    )
+                                )
+                                AppPrefs.removeReconciledTxnId(context, firm.id, target.id)
+                                val sum = buildString {
+                                    append("Date: ${target.date}")
+                                    if (target.bankName.isNotBlank()) append(" • Bank: ${target.bankName}")
+                                    val cn = AccountingEngine.stripInternalTags(target.note).trim()
+                                    if (cn.isNotBlank()) append(" • ${cn.take(40)}")
+                                }
+                                AppPrefs.recordAuditLog(context, firm.id, "DELETE", target.type, target.no, target.partyName, target.total, 0.0, sum)
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Moved to Recycle Bin & Adjusted", Toast.LENGTH_SHORT).show()
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Delete failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
                     }
                 ) { Text("Delete") }
             },
@@ -1548,16 +1573,25 @@ fun BankAccountsSheet(
             onSave = { updated ->
                 val isNew = editingBank == null
                 val oldName = editingBank?.name
+                val shouldSetPrint = isNew && printingBankId == 0L
                 scope.launch(Dispatchers.IO) {
-                    AccountingEngine.saveBankWithRenameSync(db, updated, oldName)
-                    if (isNew && printingBankId == 0L) {
-                        AppPrefs.setPrintingBankId(context, firm.id, updated.id)
+                    try {
+                        AccountingEngine.saveBankWithRenameSync(db, updated, oldName)
+                        if (shouldSetPrint) {
+                            AppPrefs.setPrintingBankId(context, firm.id, updated.id)
+                        }
+                        withContext(Dispatchers.Main) {
+                            if (shouldSetPrint) printingBankId = updated.id
+                            showAddEditBank = false
+                            editingBank = null
+                            Toast.makeText(context, if (isNew) "Bank Added!" else "Bank Updated!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Bank save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
                     }
                 }
-                if (isNew && printingBankId == 0L) printingBankId = updated.id
-                Toast.makeText(context, if (isNew) "Bank Added!" else "Bank Updated!", Toast.LENGTH_SHORT).show()
-                showAddEditBank = false
-                editingBank = null
             }
         )
     }
@@ -1575,9 +1609,19 @@ fun BankAccountsSheet(
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}).", Toast.LENGTH_LONG).show()
                     return@BankAdjustDialog
                 }
-                scope.launch(Dispatchers.IO) { AccountingEngine.saveNewTransaction(db, txn) }
-                Toast.makeText(context, "Bank Balance Adjusted!", Toast.LENGTH_SHORT).show()
-                adjustingBank = null
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        AccountingEngine.saveNewTransaction(db, txn)
+                        withContext(Dispatchers.Main) {
+                            adjustingBank = null
+                            Toast.makeText(context, "Bank Balance Adjusted!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Bank adjust failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
             }
         )
     }
@@ -1595,9 +1639,19 @@ fun BankAccountsSheet(
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}).", Toast.LENGTH_LONG).show()
                     return@BankTransferDialog
                 }
-                scope.launch(Dispatchers.IO) { AccountingEngine.saveNewTransaction(db, txn) }
-                Toast.makeText(context, "Transfer Saved!", Toast.LENGTH_SHORT).show()
-                transferMode = null
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        AccountingEngine.saveNewTransaction(db, txn)
+                        withContext(Dispatchers.Main) {
+                            transferMode = null
+                            Toast.makeText(context, "Transfer Saved!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Transfer save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
             }
         )
     }
@@ -1632,44 +1686,51 @@ fun BankAccountsSheet(
                             return@Button
                         }
                         val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                        deletingBank = null
                         scope.launch(Dispatchers.IO) {
-                            if (delLinked) {
-                                val gsonTrash = Gson()
-                                linkedToDelete.forEach {
-                                    AppPrefs.addTrashEntry(
-                                        context,
-                                        TrashEntry(
-                                            id = it.id,
-                                            firmId = firm.id,
-                                            kind = "TXN",
-                                            title = "${it.type} #${it.no.ifBlank { "-" }}",
-                                            subtitle = it.partyName.ifBlank { it.date },
-                                            amount = it.total,
-                                            deletedAt = delTime,
-                                            payloadJson = gsonTrash.toJson(it)
+                            try {
+                                if (delLinked) {
+                                    val gsonTrash = Gson()
+                                    linkedToDelete.forEach {
+                                        AccountingEngine.deleteTransaction(db, it)
+                                        AppPrefs.addTrashEntry(
+                                            context,
+                                            TrashEntry(
+                                                id = it.id,
+                                                firmId = firm.id,
+                                                kind = "TXN",
+                                                title = "${it.type} #${it.no.ifBlank { "-" }}",
+                                                subtitle = it.partyName.ifBlank { it.date },
+                                                amount = it.total,
+                                                deletedAt = delTime,
+                                                payloadJson = gsonTrash.toJson(it)
+                                            )
                                         )
-                                    )
-                                    AppPrefs.removeReconciledTxnId(context, firm.id, it.id)
-                                    AccountingEngine.deleteTransaction(db, it)
-                                    AppPrefs.recordAuditLog(
-                                        context, firm.id, "DELETE", it.type, it.no, it.partyName,
-                                        it.total, 0.0, "Bank deleted (${target.name}) • Date: ${it.date}"
-                                    )
+                                        AppPrefs.removeReconciledTxnId(context, firm.id, it.id)
+                                        AppPrefs.recordAuditLog(
+                                            context, firm.id, "DELETE", it.type, it.no, it.partyName,
+                                            it.total, 0.0, "Bank deleted (${target.name}) • Date: ${it.date}"
+                                        )
+                                    }
+                                }
+                                dao.deleteBank(target)
+                                AppPrefs.recordAuditLog(
+                                    context, firm.id, "DELETE", "Bank Account", target.ac, target.name,
+                                    target.opening, 0.0, "IFSC: ${target.ifsc.ifBlank { "-" }} • LinkedDel: ${linkedToDelete.size}"
+                                )
+                                val clearedPrint = printingBankId == target.id
+                                if (clearedPrint) AppPrefs.setPrintingBankId(context, firm.id, 0L)
+                                withContext(Dispatchers.Main) {
+                                    if (clearedPrint) printingBankId = 0L
+                                    if (selectedBankId == target.id) selectedBankId = null
+                                    Toast.makeText(context, "Bank Deleted", Toast.LENGTH_SHORT).show()
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Bank delete failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
                                 }
                             }
-                            dao.deleteBank(target)
-                            AppPrefs.recordAuditLog(
-                                context, firm.id, "DELETE", "Bank Account", target.ac, target.name,
-                                target.opening, 0.0, "IFSC: ${target.ifsc.ifBlank { "-" }} • LinkedDel: ${linkedToDelete.size}"
-                            )
                         }
-                        if (printingBankId == target.id) {
-                            printingBankId = 0L
-                            AppPrefs.setPrintingBankId(context, firm.id, 0L)
-                        }
-                        if (selectedBankId == target.id) selectedBankId = null
-                        Toast.makeText(context, "Bank Deleted", Toast.LENGTH_SHORT).show()
-                        deletingBank = null
                     }
                 ) { Text("Delete") }
             },
@@ -2012,15 +2073,23 @@ private fun BankDetailLedgerSheet(
                     return@BankAdjustDialog
                 }
                 scope.launch(Dispatchers.IO) {
-                    AccountingEngine.replaceTransaction(db, target, upd)
-                    AppPrefs.recordAuditLog(
-                        context, firm.id, "EDIT", upd.type, upd.no,
-                        upd.partyName, target.total, upd.total,
-                        moneyAuditDiff(target, upd)
-                    )
+                    try {
+                        AccountingEngine.replaceTransaction(db, target, upd)
+                        AppPrefs.recordAuditLog(
+                            context, firm.id, "EDIT", upd.type, upd.no,
+                            upd.partyName, target.total, upd.total,
+                            moneyAuditDiff(target, upd)
+                        )
+                        withContext(Dispatchers.Main) {
+                            editingAdjust = null
+                            Toast.makeText(context, "Bank Entry Updated!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Update failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
-                Toast.makeText(context, "Bank Entry Updated!", Toast.LENGTH_SHORT).show()
-                editingAdjust = null
             }
         )
     }
@@ -2038,15 +2107,23 @@ private fun BankDetailLedgerSheet(
                     return@BankTransferDialog
                 }
                 scope.launch(Dispatchers.IO) {
-                    AccountingEngine.replaceTransaction(db, target, upd)
-                    AppPrefs.recordAuditLog(
-                        context, firm.id, "EDIT", upd.type, upd.no,
-                        upd.partyName, target.total, upd.total,
-                        moneyAuditDiff(target, upd)
-                    )
+                    try {
+                        AccountingEngine.replaceTransaction(db, target, upd)
+                        AppPrefs.recordAuditLog(
+                            context, firm.id, "EDIT", upd.type, upd.no,
+                            upd.partyName, target.total, upd.total,
+                            moneyAuditDiff(target, upd)
+                        )
+                        withContext(Dispatchers.Main) {
+                            editingTransfer = null
+                            Toast.makeText(context, "Transfer Updated!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Transfer update failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
-                Toast.makeText(context, "Transfer Updated!", Toast.LENGTH_SHORT).show()
-                editingTransfer = null
             }
         )
     }
@@ -2069,32 +2146,40 @@ private fun BankDetailLedgerSheet(
                             return@Button
                         }
                         val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
-                        AppPrefs.addTrashEntry(
-                            context,
-                            TrashEntry(
-                                id = target.id,
-                                firmId = firm.id,
-                                kind = "TXN",
-                                title = "${target.type} #${target.no.ifBlank { "-" }}",
-                                subtitle = target.partyName.ifBlank { target.date },
-                                amount = target.total,
-                                deletedAt = delTime,
-                                payloadJson = Gson().toJson(target)
-                            )
-                        )
-                        AppPrefs.removeReconciledTxnId(context, firm.id, target.id)
-                        scope.launch(Dispatchers.IO) {
-                            AccountingEngine.deleteTransaction(db, target)
-                            val sum = buildString {
-                                append("Date: ${target.date}")
-                                if (target.bankName.isNotBlank()) append(" • Bank: ${target.bankName}")
-                                val cn = AccountingEngine.stripInternalTags(target.note).trim()
-                                if (cn.isNotBlank()) append(" • ${cn.take(40)}")
-                            }
-                            AppPrefs.recordAuditLog(context, firm.id, "DELETE", target.type, target.no, target.partyName, target.total, 0.0, sum)
-                        }
-                        Toast.makeText(context, "Bank Entry Moved to Recycle Bin", Toast.LENGTH_SHORT).show()
                         deletingTxn = null
+                        scope.launch(Dispatchers.IO) {
+                            try {
+                                AccountingEngine.deleteTransaction(db, target)
+                                AppPrefs.addTrashEntry(
+                                    context,
+                                    TrashEntry(
+                                        id = target.id,
+                                        firmId = firm.id,
+                                        kind = "TXN",
+                                        title = "${target.type} #${target.no.ifBlank { "-" }}",
+                                        subtitle = target.partyName.ifBlank { target.date },
+                                        amount = target.total,
+                                        deletedAt = delTime,
+                                        payloadJson = Gson().toJson(target)
+                                    )
+                                )
+                                AppPrefs.removeReconciledTxnId(context, firm.id, target.id)
+                                val sum = buildString {
+                                    append("Date: ${target.date}")
+                                    if (target.bankName.isNotBlank()) append(" • Bank: ${target.bankName}")
+                                    val cn = AccountingEngine.stripInternalTags(target.note).trim()
+                                    if (cn.isNotBlank()) append(" • ${cn.take(40)}")
+                                }
+                                AppPrefs.recordAuditLog(context, firm.id, "DELETE", target.type, target.no, target.partyName, target.total, 0.0, sum)
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Bank Entry Moved to Recycle Bin", Toast.LENGTH_SHORT).show()
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Delete failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
                     }
                 ) { Text("Delete") }
             },
@@ -2116,7 +2201,8 @@ fun AddEditBankDialog(
     var bName by remember { mutableStateOf(existing?.name ?: "") }
     var ac by remember { mutableStateOf(existing?.ac ?: "") }
     var ifsc by remember { mutableStateOf(existing?.ifsc ?: "") }
-    var opening by remember { mutableStateOf(if ((existing?.opening ?: 0.0) != 0.0) existing!!.opening.toString() else "") }
+    val initOpening = existing?.opening ?: 0.0
+    var opening by remember { mutableStateOf(if (initOpening != 0.0) initOpening.toString() else "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2720,12 +2806,12 @@ fun SettingsHubScreen(
                         if (matches("App Theme")) SettingsDropdownRow("App Theme", gen.appTheme, APP_THEME_OPTIONS) { updGen(gen.copy(appTheme = it)); onThemeChanged(it) }
 
                         SettingsSectionHeader("Security")
-                        if (matches("Passcode FingerPrint PIN Lock")) {
+                        if (matches("App Lock 4-Digit PIN Passcode Security")) {
                             SettingsSwitchRow(
-                                label = "Passcode / FingerPrint (if present)",
-                                checked = pinEnabled || gen.fingerprintEnabled,
+                                label = "App Lock (4-Digit PIN)",
+                                checked = pinEnabled,
                                 onCheckedChange = {
-                                    updGen(gen.copy(fingerprintEnabled = it))
+                                    if (gen.fingerprintEnabled) updGen(gen.copy(fingerprintEnabled = false))
                                     onPinSettings()
                                 }
                             )
@@ -3743,13 +3829,14 @@ fun SettingsHubDialog(
 @Composable
 fun RecycleBinDialog(
     firmId: Long,
-    onRestore: (TrashEntry) -> Unit,
+    onRestore: (TrashEntry, onFinished: () -> Unit) -> Unit,
     onPermanentDelete: (TrashEntry) -> Unit,
     onEmptyAll: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     var entries by remember(firmId) { mutableStateOf(AppPrefs.getTrashEntries(context, firmId)) }
+    var busyEntryKey by remember { mutableStateOf<String?>(null) }
     var confirmEmpty by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -3795,19 +3882,26 @@ fun RecycleBinDialog(
                                         Text("₹ %.2f".format(entry.amount), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BrandBlue)
                                     }
                                 }
+                                val entryKey = "${entry.kind}_${entry.id}"
+                                val isBusy = busyEntryKey == entryKey
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                     TextButton(
+                                        enabled = busyEntryKey == null,
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                         onClick = {
-                                            onRestore(entry)
-                                            entries = AppPrefs.getTrashEntries(context, firmId)
+                                            busyEntryKey = entryKey
+                                            onRestore(entry) {
+                                                entries = AppPrefs.getTrashEntries(context, firmId)
+                                                busyEntryKey = null
+                                            }
                                         }
                                     ) {
-                                        Icon(Icons.Default.Restore, null, tint = SuccessGreen, modifier = Modifier.size(15.dp))
+                                        Icon(Icons.Default.Restore, null, tint = if (isBusy) TextMuted else SuccessGreen, modifier = Modifier.size(15.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Restore", color = SuccessGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text(if (isBusy) "Restoring..." else "Restore", color = if (isBusy) TextMuted else SuccessGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
                                     TextButton(
+                                        enabled = busyEntryKey == null,
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                         onClick = {
                                             onPermanentDelete(entry)
@@ -3880,8 +3974,10 @@ fun CalculatorDialog(onDismiss: () -> Unit) {
 
     fun pressOp(op: String) {
         val cur = display.toDoubleOrNull() ?: 0.0
-        if (storedVal != null && pendingOp != null && !clearNext) {
-            val res = compute(storedVal!!, cur, pendingOp!!)
+        val sv = storedVal
+        val po = pendingOp
+        if (sv != null && po != null && !clearNext) {
+            val res = compute(sv, cur, po)
             storedVal = res
             display = fmt(res)
         } else {
@@ -3898,8 +3994,10 @@ fun CalculatorDialog(onDismiss: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(color = BgLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.End) {
-                        if (pendingOp != null && storedVal != null) {
-                            Text("${fmt(storedVal!!)} $pendingOp", fontSize = 11.sp, color = TextMuted)
+                        val svDisp = storedVal
+                        val poDisp = pendingOp
+                        if (poDisp != null && svDisp != null) {
+                            Text("${fmt(svDisp)} $poDisp", fontSize = 11.sp, color = TextMuted)
                         }
                         Text(display, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -3939,8 +4037,10 @@ fun CalculatorDialog(onDismiss: () -> Unit) {
                                         "+", "-", "×", "÷" -> pressOp(k)
                                         "=" -> {
                                             val cur = display.toDoubleOrNull() ?: 0.0
-                                            if (storedVal != null && pendingOp != null) {
-                                                display = fmt(compute(storedVal!!, cur, pendingOp!!))
+                                            val svEq = storedVal
+                                            val poEq = pendingOp
+                                            if (svEq != null && poEq != null) {
+                                                display = fmt(compute(svEq, cur, poEq))
                                                 storedVal = null; pendingOp = null; clearNext = true
                                             }
                                         }
