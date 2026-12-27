@@ -1,62 +1,211 @@
 package com.salab.accounting.ui.theme
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
-val BrandBlue = Color(0xFF1565C0)
-val BrandBlueLight = Color(0xFFE3F2FD)
-val BgLight = Color(0xFFF4F6FA)
+// Core palette tokens (backwards-compatible names used across all UI screens)
+val BrandBlue = Color(0xFF1E40AF)        // Deep royal indigo-blue (calm, executive primary)
+val BrandBlueLight = Color(0xFFEFF4FF)   // Whisper indigo tint
+val BgLight = Color(0xFFF3F6FB)          // Soft cool off-white canvas
 val CardWhite = Color(0xFFFFFFFF)
-val TextDark = Color(0xFF0F172A)
-val TextMuted = Color(0xFF64748B)
-val SuccessGreen = Color(0xFF15803D)
-val WarningOrange = Color(0xFFEA580C)
-val SaleRed = Color(0xFFE53935)
+val TextDark = Color(0xFF0F172A)         // Crisp slate-900 ink
+val TextMuted = Color(0xFF64748B)        // Balanced slate-500 secondary text
+val SuccessGreen = Color(0xFF059669)     // Refined emerald-600
+val WarningOrange = Color(0xFFD97706)    // Warm amber-600
+val SaleRed = Color(0xFFDC2626)          // Refined crimson-600 (less harsh than neon red)
+
+// Extended design-system tokens for crisp hairline cards & tonal badges
+val BorderSubtle = Color(0xFFE2E8F0)
+val SurfaceTonal = Color(0xFFF8FAFC)
+val SuccessLight = Color(0xFFECFDF5)
+val WarningLight = Color(0xFFFFFBEB)
+val SaleRedLight = Color(0xFFFEF2F2)
 
 val APP_THEME_OPTIONS = listOf("Trending", "Classic Blue", "Emerald", "Slate", "Crimson")
+
+private val SalabTypography = Typography(
+    headlineSmall = TextStyle(
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacing = (-0.3).sp,
+        color = TextDark
+    ),
+    titleLarge = TextStyle(
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.2).sp,
+        color = TextDark
+    ),
+    titleMedium = TextStyle(
+        fontSize = 15.sp,
+        lineHeight = 21.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.1).sp,
+        color = TextDark
+    ),
+    titleSmall = TextStyle(
+        fontSize = 13.5.sp,
+        lineHeight = 18.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = TextDark
+    ),
+    bodyLarge = TextStyle(
+        fontSize = 14.5.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.Normal,
+        color = TextDark
+    ),
+    bodyMedium = TextStyle(
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        fontWeight = FontWeight.Normal,
+        color = TextDark
+    ),
+    bodySmall = TextStyle(
+        fontSize = 11.5.sp,
+        lineHeight = 15.sp,
+        fontWeight = FontWeight.Normal,
+        color = TextMuted
+    ),
+    labelLarge = TextStyle(
+        fontSize = 13.5.sp,
+        lineHeight = 18.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.1.sp
+    ),
+    labelMedium = TextStyle(
+        fontSize = 11.5.sp,
+        lineHeight = 15.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.15.sp
+    ),
+    labelSmall = TextStyle(
+        fontSize = 10.sp,
+        lineHeight = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.2.sp
+    )
+)
+
+private val SalabShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(24.dp)
+)
 
 private fun colorSchemeFor(themeName: String) = when (themeName) {
     "Emerald" -> lightColorScheme(
         primary = Color(0xFF0F766E),
         onPrimary = Color.White,
         primaryContainer = Color(0xFFCCFBF1),
-        background = Color(0xFFF2FBF9),
+        onPrimaryContainer = Color(0xFF134E4A),
+        secondary = Color(0xFF0284C7),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFE0F2FE),
+        onSecondaryContainer = Color(0xFF0C4A6E),
+        background = Color(0xFFF2F9F7),
         surface = CardWhite,
-        onSurface = TextDark
+        surfaceVariant = Color(0xFFEEF5F3),
+        onSurface = TextDark,
+        onSurfaceVariant = TextMuted,
+        outline = Color(0xFFCBD5E1),
+        outlineVariant = Color(0xFFD9E6E2),
+        error = SaleRed,
+        errorContainer = SaleRedLight,
+        onErrorContainer = Color(0xFF991B1B)
     )
     "Slate" -> lightColorScheme(
         primary = Color(0xFF1E293B),
         onPrimary = Color.White,
         primaryContainer = Color(0xFFE2E8F0),
+        onPrimaryContainer = Color(0xFF0F172A),
+        secondary = Color(0xFF334155),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFF1F5F9),
+        onSecondaryContainer = Color(0xFF1E293B),
         background = Color(0xFFF1F5F9),
         surface = CardWhite,
-        onSurface = TextDark
+        surfaceVariant = Color(0xFFF8FAFC),
+        onSurface = TextDark,
+        onSurfaceVariant = TextMuted,
+        outline = Color(0xFFCBD5E1),
+        outlineVariant = BorderSubtle,
+        error = SaleRed,
+        errorContainer = SaleRedLight,
+        onErrorContainer = Color(0xFF991B1B)
     )
     "Crimson" -> lightColorScheme(
         primary = Color(0xFFB91C1C),
         onPrimary = Color.White,
         primaryContainer = Color(0xFFFEE2E2),
-        background = Color(0xFFFEF2F2),
+        onPrimaryContainer = Color(0xFF7F1D1D),
+        secondary = Color(0xFF334155),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFF1F5F9),
+        onSecondaryContainer = Color(0xFF1E293B),
+        background = Color(0xFFFBF6F6),
         surface = CardWhite,
-        onSurface = TextDark
+        surfaceVariant = Color(0xFFF9F2F2),
+        onSurface = TextDark,
+        onSurfaceVariant = TextMuted,
+        outline = Color(0xFFD1D5DB),
+        outlineVariant = Color(0xFFEBDADA),
+        error = SaleRed,
+        errorContainer = SaleRedLight,
+        onErrorContainer = Color(0xFF991B1B)
     )
     "Classic Blue" -> lightColorScheme(
         primary = Color(0xFF0D47A1),
         onPrimary = Color.White,
         primaryContainer = Color(0xFFDBEAFE),
-        background = Color(0xFFF4F6FA),
+        onPrimaryContainer = Color(0xFF1E3A8A),
+        secondary = Color(0xFF0369A1),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFE0F2FE),
+        onSecondaryContainer = Color(0xFF0C4A6E),
+        background = Color(0xFFF3F6FB),
         surface = CardWhite,
-        onSurface = TextDark
+        surfaceVariant = SurfaceTonal,
+        onSurface = TextDark,
+        onSurfaceVariant = TextMuted,
+        outline = Color(0xFFCBD5E1),
+        outlineVariant = BorderSubtle,
+        error = SaleRed,
+        errorContainer = SaleRedLight,
+        onErrorContainer = Color(0xFF991B1B)
     )
     else -> lightColorScheme(
         primary = BrandBlue,
         onPrimary = Color.White,
         primaryContainer = BrandBlueLight,
+        onPrimaryContainer = Color(0xFF1E3A8A),
+        secondary = Color(0xFF0284C7),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFE0F2FE),
+        onSecondaryContainer = Color(0xFF0C4A6E),
         background = BgLight,
         surface = CardWhite,
-        onSurface = TextDark
+        surfaceVariant = SurfaceTonal,
+        onSurface = TextDark,
+        onSurfaceVariant = TextMuted,
+        outline = Color(0xFFCBD5E1),
+        outlineVariant = BorderSubtle,
+        error = SaleRed,
+        errorContainer = SaleRedLight,
+        onErrorContainer = Color(0xFF991B1B)
     )
 }
 
@@ -67,6 +216,8 @@ fun SalabAccountingTheme(
 ) {
     MaterialTheme(
         colorScheme = colorSchemeFor(themeName),
+        typography = SalabTypography,
+        shapes = SalabShapes,
         content = content
     )
 }
