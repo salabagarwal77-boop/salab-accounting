@@ -55,7 +55,8 @@ object AccountingEngine {
         "21-Odisha", "22-Chhattisgarh", "23-Madhya Pradesh", "24-Gujarat",
         "26-Dadra & Nagar Haveli", "27-Maharashtra", "29-Karnataka", "30-Goa",
         "31-Lakshadweep", "32-Kerala", "33-Tamil Nadu", "34-Puducherry",
-        "35-Andaman & Nicobar", "36-Telangana", "37-Andhra Pradesh", "38-Ladakh"
+        "35-Andaman & Nicobar", "36-Telangana", "37-Andhra Pradesh", "38-Ladakh",
+        "96-Foreign Country", "97-Other Territory"
     )
 
     fun gstStateCodeOf(raw: String): String {
@@ -183,7 +184,8 @@ object AccountingEngine {
         val isFg: Boolean = false,
         val variantName: String = "",
         val prevPurchRate: Double = 0.0,
-        val appliedRate: Double = 0.0
+        val appliedRate: Double = 0.0,
+        val godownName: String? = null
     )
 
     data class PnLSummary(
@@ -316,7 +318,7 @@ object AccountingEngine {
     }
 
     fun stripInternalTags(note: String): String = note
-        .replace(Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|GDN_XFER|STK_ADJ|OP_ADJ|XFER|USED|MFG_OH|PROD_ID|VAR|PAY|BANK|MATS|EX|BNAME|PONO|PODT|TIME|RCM|AF1|AF2|ECL|PDISC|TXNTX|TCS|TDS|BILL_ALLOC):[^\\]]*]"), "")
+        .replace(Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|GDN|GDN_XFER|STK_ADJ|OP_ADJ|XFER|USED|MFG_OH|PROD_ID|VAR|PAY|BANK|MATS|EX|BNAME|PONO|PODT|TIME|RCM|AF1|AF2|ECL|PDISC|TXNTX|TCS|TDS|BILL_ALLOC):[^\\]]*]"), "")
         .replace(Regex("\\s{2,}"), " ")
         .trim()
 
@@ -1672,23 +1674,100 @@ object AccountingEngine {
         return fresh.copy(stock = updatedVars.sumOf { it.stock }, variantsJson = variantsToJson(updatedVars)) to appliedName
     }
 
-    private suspend fun applyStockDelta(dao: AppDao, itemId: Long, variantName: String, delta: Double): String {
+    fun parseGodownMap(json: String): LinkedHashMap<String, Double> {
+        if (json.isBlank() || json.trim() == "{}") return linkedMapOf()
+        return try {
+            val raw: Map<String, Double>? = gson.fromJson(json, godownMapType)
+            val out = linkedMapOf<String, Double>()
+            raw?.forEach { (k, v) ->
+                if (k.isNotBlank() && v.isFinite()) out[k.trim()] = round2(v)
+            }
+            out
+        } catch (_: Exception) {
+            linkedMapOf()
+        }
+    }
+
+    fun resolveGodownKey(map: Map<String, Double>, target: String): String {
+        val clean = target.trim()
+        if (clean.isEmpty()) return ""
+        return map.keys.firstOrNull { it.trim().equals(clean, ignoreCase = true) } ?: clean
+    }
+
+    fun encodeGodownTag(note: String, godownName: String): String {
+        val clean = godownName.trim()
+        val stripped = note.replace(Regex("\\[GDN:[^\\]]*]"), "").replace(Regex("\\s{2,}"), " ").trim()
+        if (clean.isEmpty()) return stripped
+        return "$stripped [GDN:${b64Enc(clean)}]".trim()
+    }
+
+    fun parseGodownName(note: String): String =
+        readTag(note, "GDN")?.takeIf { it.isNotBlank() }?.let { b64Dec(it).trim() }.orEmpty()
+
+    fun parseProdGodownName(note: String): String = parseGodownName(note)
+
+    fun applyGodownStockDeltaJson(
+        currentJson: String,
+        preDeltaStock: Double,
+        targetGodown: String,
+        delta: Double,
+        defaultGodown: String = targetGodown
+    ): String {
+        val cleanTarget = targetGodown.trim()
+        if (cleanTarget.isEmpty() || abs(delta) < 1e-9) return currentJson
+        val gMap = parseGodownMap(currentJson)
+        if (gMap.isEmpty() && abs(preDeltaStock) > 0.0001) {
+            val cleanDef = defaultGodown.trim().ifBlank { cleanTarget }
+            gMap[cleanDef] = round2(preDeltaStock)
+        }
+        val key = resolveGodownKey(gMap, cleanTarget)
+        gMap[key] = round2((gMap[key] ?: 0.0) + delta)
+        return gson.toJson(gMap)
+    }
+
+    fun resolveFreeQtyVariant(freeVariantName: String?, activeVariantKeys: Collection<String>): String {
+        val explicit = freeVariantName?.trim().orEmpty()
+        if (explicit.isNotEmpty()) return explicit
+        if (activeVariantKeys.size == 1) return activeVariantKeys.first().trim()
+        return ""
+    }
+
+    private suspend fun applyStockDelta(
+        dao: AppDao,
+        itemId: Long,
+        variantName: String,
+        delta: Double,
+        godownName: String = "",
+        defaultGodown: String = godownName
+    ): String {
         if (itemId == 0L || delta == 0.0) return variantName.trim()
         val fresh = dao.getItemById(itemId) ?: return variantName.trim()
+        val preDeltaStock = fresh.stock
         val (updated, appliedVar) = applyVariantStockDeltaHelper(fresh, variantName, delta)
-        dao.insertItem(updated)
+        val finalItem = if (godownName.isNotBlank()) {
+            val updGdnJson = applyGodownStockDeltaJson(
+                currentJson = updated.godownStocksJson,
+                preDeltaStock = preDeltaStock,
+                targetGodown = godownName,
+                delta = delta,
+                defaultGodown = defaultGodown
+            )
+            updated.copy(godownStocksJson = updGdnJson)
+        } else updated
+        dao.insertItem(finalItem)
         return appliedVar
     }
 
     private suspend fun applyGodownTransferMap(dao: AppDao, link: GodownXferLink, reverse: Boolean) {
         val itm = dao.getItemById(link.itemId) ?: return
-        val gMap: MutableMap<String, Double> = try {
-            gson.fromJson(itm.godownStocksJson, godownMapType) ?: mutableMapOf()
-        } catch (_: Exception) { mutableMapOf() }
-        val src = if (reverse) link.toGodown else link.fromGodown
-        val dst = if (reverse) link.fromGodown else link.toGodown
-        gMap[src] = ((gMap[src] ?: if (!reverse) itm.stock else 0.0) - link.qty).coerceAtLeast(0.0)
-        gMap[dst] = (gMap[dst] ?: 0.0) + link.qty
+        val gMap = parseGodownMap(itm.godownStocksJson)
+        val rawSrc = if (reverse) link.toGodown else link.fromGodown
+        val rawDst = if (reverse) link.fromGodown else link.toGodown
+        val srcKey = resolveGodownKey(gMap, rawSrc)
+        val dstKey = resolveGodownKey(gMap, rawDst)
+        val srcCurr = gMap[srcKey] ?: if (!reverse && gMap.isEmpty()) itm.stock else 0.0
+        gMap[srcKey] = round2(srcCurr - link.qty)
+        gMap[dstKey] = round2((gMap[dstKey] ?: 0.0) + link.qty)
         dao.insertItem(itm.copy(godownStocksJson = gson.toJson(gMap)))
     }
 
@@ -1733,7 +1812,11 @@ object AccountingEngine {
             }
         }
 
-        // 2. Inventory / Stock (Bills)
+        // 2. Inventory / Stock (Bills) + Godown Sync + Multi-variant freeQty
+        val txnGodown = parseGodownName(txn.note)
+        val defaultGodown = if (txnGodown.isNotBlank()) {
+            dao.getGodownsForFirm(txn.firmId).firstOrNull()?.name.orEmpty().ifBlank { txnGodown }
+        } else ""
         val stockDir = when (txn.type) {
             "Sale", "Delivery Challan", "Purchase Return" -> -1.0
             "Purchase", "Sale Return" -> 1.0
@@ -1747,21 +1830,29 @@ object AccountingEngine {
                 val activeVMap = l.variantQtys?.filterValues { it > 0.0 }
                 if (!activeVMap.isNullOrEmpty() && l.qty > 0.0) {
                     activeVMap.forEach { (vName, vQty) ->
-                        applyStockDelta(dao, l.itemId, vName, sign * stockDir * (vQty * unitFactor))
+                        applyStockDelta(dao, l.itemId, vName, sign * stockDir * (vQty * unitFactor), txnGodown, defaultGodown)
                     }
                     if (freeBase > 0.0) {
-                        applyStockDelta(dao, l.itemId, activeVMap.keys.first(), sign * stockDir * freeBase)
+                        val freeVar = resolveFreeQtyVariant(l.freeVariantName, activeVMap.keys)
+                        applyStockDelta(dao, l.itemId, freeVar, sign * stockDir * freeBase, txnGodown, defaultGodown)
                     }
                 } else {
-                    applyStockDelta(dao, l.itemId, l.variantName, sign * stockDir * (qBase + freeBase))
+                    val paidVar = l.variantName
+                    val freeVar = l.freeVariantName?.trim().orEmpty()
+                    if (freeBase > 0.0 && freeVar.isNotEmpty() && !freeVar.equals(paidVar.trim(), ignoreCase = true)) {
+                        applyStockDelta(dao, l.itemId, paidVar, sign * stockDir * qBase, txnGodown, defaultGodown)
+                        applyStockDelta(dao, l.itemId, freeVar, sign * stockDir * freeBase, txnGodown, defaultGodown)
+                    } else {
+                        applyStockDelta(dao, l.itemId, paidVar, sign * stockDir * (qBase + freeBase), txnGodown, defaultGodown)
+                    }
                 }
             }
         }
 
-        // 3. Stock Adjust audit row
+        // 3. Stock Adjust audit row (+ Godown Sync)
         if (txn.type == "Stock Adjust") {
             parseStockAdjLink(txn.note)?.let { adj ->
-                applyStockDelta(dao, adj.itemId, adj.variantName, sign * adj.signedDelta)
+                applyStockDelta(dao, adj.itemId, adj.variantName, sign * adj.signedDelta, txnGodown, defaultGodown)
             }
         }
 
@@ -1899,17 +1990,25 @@ object AccountingEngine {
         return changes
     }
 
+    private val STOCK_VOUCHER_TYPES = setOf("Sale", "Purchase", "Sale Return", "Purchase Return", "Delivery Challan")
+
     suspend fun saveNewTransaction(
         db: AppDatabase,
         rawTxn: TxnEntity,
         openingRates: Map<Long, Double> = emptyMap()
     ): TxnEntity {
         val dao = db.dao()
-        val norm = normalizeTxn(rawTxn)
+        var norm = normalizeTxn(rawTxn)
         db.withTransaction {
             val existing = if (norm.id != 0L) dao.getTxnById(norm.id) else null
             if (existing != null) {
                 return@withTransaction
+            }
+            if (norm.type in STOCK_VOUCHER_TYPES && parseGodownName(norm.note).isBlank()) {
+                val defGdn = dao.getGodownsForFirm(norm.firmId).firstOrNull()?.name.orEmpty()
+                if (defGdn.isNotBlank()) {
+                    norm = norm.copy(note = encodeGodownTag(norm.note, defGdn))
+                }
             }
             dao.insertTxn(norm)
             applyEffects(dao, norm, reverse = false)
@@ -2007,17 +2106,24 @@ object AccountingEngine {
                 note = cleanNote
             )
         )
+        var savedConverted = converted
         db.withTransaction {
             val latestOld = dao.getTxnById(target.id) ?: target
+            if (latestOld.type in NON_POSTING_TYPES && savedConverted.type in STOCK_VOUCHER_TYPES && parseGodownName(savedConverted.note).isBlank()) {
+                val defGdn = dao.getGodownsForFirm(firm.id).firstOrNull()?.name.orEmpty()
+                if (defGdn.isNotBlank()) {
+                    savedConverted = savedConverted.copy(note = encodeGodownTag(savedConverted.note, defGdn))
+                }
+            }
             applyEffects(dao, latestOld, reverse = true) // No-op for Quotation/SO/PO; reverses DC cleanly before re-applying as Sale!
-            dao.insertTxn(converted)
-            applyEffects(dao, converted, reverse = false)
-            if (latestOld.type in COST_AFFECTING_TXN_TYPES || converted.type in COST_AFFECTING_TXN_TYPES) {
-                val affected = extractCostItemIdsFromTxn(latestOld) + extractCostItemIdsFromTxn(converted)
+            dao.insertTxn(savedConverted)
+            applyEffects(dao, savedConverted, reverse = false)
+            if (latestOld.type in COST_AFFECTING_TXN_TYPES || savedConverted.type in COST_AFFECTING_TXN_TYPES) {
+                val affected = extractCostItemIdsFromTxn(latestOld) + extractCostItemIdsFromTxn(savedConverted)
                 syncItemsMovingAvgCost(dao, firm.id, affected, openingRates)
             }
         }
-        return converted
+        return savedConverted
     }
 
     // ---------- MANUAL STOCK ADJUSTMENT & SIZE MATRIX (WITH AUDIT ENTRY) ----------
@@ -2029,26 +2135,29 @@ object AccountingEngine {
         variantName: String,
         signedDelta: Double,
         date: String,
-        reason: String
+        reason: String,
+        godownName: String = ""
     ) {
         if (signedDelta == 0.0) return
         val dao = db.dao()
-        val noteClean = (reason.ifBlank { "Manual Stock Adjust" } + " " + encodeStockAdjTag(item.id, variantName, signedDelta)).trim()
-        val adjTxn = TxnEntity(
-            id = nextId(),
-            firmId = firmId,
-            type = "Stock Adjust",
-            no = "ADJ",
-            date = date,
-            partyId = 0L,
-            partyName = "${item.name}${if (variantName.isNotBlank()) " ($variantName)" else ""} (${if (signedDelta > 0) "+" else ""}$signedDelta)",
-            total = abs(signedDelta) * itemCostRate(item),
-            paidAmt = 0.0,
-            balDue = 0.0,
-            payMode = "Stock",
-            note = noteClean
-        )
         db.withTransaction {
+            val effGdn = godownName.trim().ifBlank { dao.getGodownsForFirm(firmId).firstOrNull()?.name.orEmpty() }
+            val baseNote = (reason.ifBlank { "Manual Stock Adjust" } + " " + encodeStockAdjTag(item.id, variantName, signedDelta)).trim()
+            val noteClean = if (effGdn.isNotBlank()) encodeGodownTag(baseNote, effGdn) else baseNote
+            val adjTxn = TxnEntity(
+                id = nextId(),
+                firmId = firmId,
+                type = "Stock Adjust",
+                no = "ADJ",
+                date = date,
+                partyId = 0L,
+                partyName = "${item.name}${if (variantName.isNotBlank()) " ($variantName)" else ""} (${if (signedDelta > 0) "+" else ""}$signedDelta)",
+                total = abs(signedDelta) * itemCostRate(item),
+                paidAmt = 0.0,
+                balDue = 0.0,
+                payMode = "Stock",
+                note = noteClean
+            )
             dao.insertTxn(adjTxn)
             applyEffects(dao, adjTxn, reverse = false)
         }
@@ -2092,12 +2201,17 @@ object AccountingEngine {
         firmId: Long,
         originalItem: ItemEntity,
         newVariants: List<SizeVariant>,
-        date: String
+        date: String,
+        godownName: String = ""
     ) {
         val dao = db.dao()
         val oldVars = parseVariants(originalItem.variantsJson)
         db.withTransaction {
-            newVariants.forEachIndexed { idx, nv ->
+            val defaultGdn = dao.getGodownsForFirm(firmId).firstOrNull()?.name.orEmpty()
+            val effGdn = godownName.trim().ifBlank { defaultGdn }
+            var runningStock = originalItem.stock
+            var runningGdnJson = originalItem.godownStocksJson
+            newVariants.forEach { nv ->
                 val ov = oldVars.find { it.name.equals(nv.name, true) }
                 val baseOldStock = when {
                     ov != null -> ov.stock
@@ -2106,6 +2220,8 @@ object AccountingEngine {
                 }
                 val delta = nv.stock - baseOldStock
                 if (abs(delta) > 0.0001) {
+                    val baseNote = "Size Matrix Update " + encodeStockAdjTag(originalItem.id, nv.name, delta)
+                    val finalNote = if (effGdn.isNotBlank()) encodeGodownTag(baseNote, effGdn) else baseNote
                     val adjTxn = TxnEntity(
                         id = nextId(),
                         firmId = firmId,
@@ -2115,15 +2231,19 @@ object AccountingEngine {
                         partyName = "${originalItem.name} (${nv.name}) (${if (delta > 0) "+" else ""}$delta)",
                         total = abs(delta) * itemCostRate(originalItem),
                         payMode = "Stock",
-                        note = "Size Matrix Update " + encodeStockAdjTag(originalItem.id, nv.name, delta)
+                        note = finalNote
                     )
                     dao.insertTxn(adjTxn)
+                    if (effGdn.isNotBlank()) {
+                        runningGdnJson = applyGodownStockDeltaJson(runningGdnJson, runningStock, effGdn, delta, defaultGdn)
+                    }
+                    runningStock += delta
                 }
             }
             val updatedTotal = newVariants.sumOf { it.stock }
             val json = if (oldVars.isNotEmpty() || newVariants.size > 1 || newVariants.firstOrNull()?.name != "Standard")
                 variantsToJson(newVariants) else originalItem.variantsJson
-            dao.insertItem(originalItem.copy(stock = updatedTotal, variantsJson = json))
+            dao.insertItem(originalItem.copy(stock = updatedTotal, variantsJson = json, godownStocksJson = runningGdnJson))
         }
     }
 
@@ -2228,14 +2348,15 @@ object AccountingEngine {
         bankName: String = "",
         productionIdOverride: Long? = null,
         userNote: String = "",
-        openingRates: Map<Long, Double> = emptyMap()
+        openingRates: Map<Long, Double> = emptyMap(),
+        godownName: String = ""
     ) {
         val dao = db.dao()
         db.withTransaction {
             applyBomProductionInternal(
                 dao, firmId, bom, qtyToProduce, mats, extraOverheadBatch, date,
                 variantNameOverride, extraCosts, alreadyScaledForBatch, payMode, bankName,
-                productionIdOverride, userNote, openingRates
+                productionIdOverride, userNote, openingRates, godownName, allowDefaultGodown = true
             )
         }
     }
@@ -2255,7 +2376,9 @@ object AccountingEngine {
         bankName: String = "",
         productionIdOverride: Long? = null,
         userNote: String = "",
-        openingRates: Map<Long, Double> = emptyMap()
+        openingRates: Map<Long, Double> = emptyMap(),
+        godownName: String = "",
+        allowDefaultGodown: Boolean = true
     ) {
         val chosenVariant = (variantNameOverride ?: bom.variantName).trim()
         val factor = if (alreadyScaledForBatch) 1.0 else if (bom.outQty > 0.0) qtyToProduce / bom.outQty else 1.0
@@ -2292,21 +2415,45 @@ object AccountingEngine {
         val prodId = productionIdOverride ?: nextId()
 
         run {
+            val defaultGdn = dao.getGodownsForFirm(firmId).firstOrNull()?.name.orEmpty()
+            val effGdn = godownName.trim().ifBlank { if (allowDefaultGodown) defaultGdn else "" }
             val usedSnapshot = mutableListOf<ProdUsedItem>()
             batchMats.forEach { m ->
                 if (m.qty > 0.0 && m.itemId != 0L) {
-                    val appliedRmVar = applyStockDelta(dao, m.itemId, m.variantName.orEmpty(), -m.qty)
-                    usedSnapshot.add(ProdUsedItem(itemId = m.itemId, qty = m.qty, isFg = false, variantName = appliedRmVar, appliedRate = m.rate))
+                    val appliedRmVar = applyStockDelta(dao, m.itemId, m.variantName.orEmpty(), -m.qty, effGdn, defaultGdn)
+                    usedSnapshot.add(
+                        ProdUsedItem(
+                            itemId = m.itemId,
+                            qty = m.qty,
+                            isFg = false,
+                            variantName = appliedRmVar,
+                            appliedRate = m.rate,
+                            godownName = effGdn.takeIf { it.isNotBlank() }
+                        )
+                    )
                 }
             }
             val fgFresh = dao.getItemById(bom.fgId)
             val prevRate = fgFresh?.purchRate ?: 0.0
             if (fgFresh != null) {
+                val preFgStock = fgFresh.stock
                 val (updFg, appliedFgVar) = applyVariantStockDeltaHelper(fgFresh, chosenVariant, qtyToProduce)
-                dao.insertItem(updFg.copy(purchRate = unitCost))
-                usedSnapshot.add(ProdUsedItem(itemId = bom.fgId, qty = qtyToProduce, isFg = true, variantName = appliedFgVar, prevPurchRate = prevRate))
+                val finalFgGdnJson = if (effGdn.isNotBlank()) {
+                    applyGodownStockDeltaJson(updFg.godownStocksJson, preFgStock, effGdn, qtyToProduce, defaultGdn)
+                } else updFg.godownStocksJson
+                dao.insertItem(updFg.copy(purchRate = unitCost, godownStocksJson = finalFgGdnJson))
+                usedSnapshot.add(
+                    ProdUsedItem(
+                        itemId = bom.fgId,
+                        qty = qtyToProduce,
+                        isFg = true,
+                        variantName = appliedFgVar,
+                        prevPurchRate = prevRate,
+                        godownName = effGdn.takeIf { it.isNotBlank() }
+                    )
+                )
             }
-            val prodNote = encodeProdFullNote(
+            val rawProdNote = encodeProdFullNote(
                 baseNote = userNote,
                 used = usedSnapshot,
                 extraOverhead = exCost,
@@ -2316,6 +2463,7 @@ object AccountingEngine {
                 matsUsedForBatch = batchMats,
                 extrasForBatch = batchExtras
             )
+            val prodNote = if (effGdn.isNotBlank()) encodeGodownTag(rawProdNote, effGdn) else rawProdNote
             dao.insertProduction(
                 ProductionEntity(
                     id = prodId,
@@ -2382,10 +2530,13 @@ object AccountingEngine {
 
     private suspend fun rollbackProductionInternal(dao: AppDao, prod: ProductionEntity): Set<Long> {
         val latest = dao.getProductionById(prod.id) ?: prod
+        val defaultGdn = dao.getGodownsForFirm(latest.firmId).firstOrNull()?.name.orEmpty()
+        val prodFallbackGdn = parseProdGodownName(latest.note)
         val used = parseProdUsedList(latest.note)
         if (used.isNotEmpty()) {
             used.filter { it.isFg }.forEach { fg ->
-                applyStockDelta(dao, fg.itemId, fg.variantName, -fg.qty)
+                val fgGdn = fg.godownName.orEmpty().ifBlank { prodFallbackGdn }
+                applyStockDelta(dao, fg.itemId, fg.variantName, -fg.qty, fgGdn, defaultGdn)
                 if (fg.prevPurchRate > 0.0) {
                     dao.getItemById(fg.itemId)?.let { itm ->
                         dao.insertItem(itm.copy(purchRate = fg.prevPurchRate))
@@ -2393,16 +2544,17 @@ object AccountingEngine {
                 }
             }
             used.filter { !it.isFg }.forEach { rm ->
-                applyStockDelta(dao, rm.itemId, rm.variantName, rm.qty)
+                val rmGdn = rm.godownName.orEmpty().ifBlank { prodFallbackGdn }
+                applyStockDelta(dao, rm.itemId, rm.variantName, rm.qty, rmGdn, defaultGdn)
             }
         } else {
             val bom = dao.getBomById(latest.bomId)
             val vName = parseProdVariant(latest).ifBlank { bom?.variantName ?: "" }
-            applyStockDelta(dao, latest.fgId, vName, -latest.qtyProduced)
+            applyStockDelta(dao, latest.fgId, vName, -latest.qtyProduced, prodFallbackGdn, defaultGdn)
             if (bom != null && bom.outQty > 0.0) {
                 val factor = latest.qtyProduced / bom.outQty
                 com.salab.accounting.ui.parseBomMaterials(bom.materialsJson).forEach { m ->
-                    applyStockDelta(dao, m.itemId, m.variantName.orEmpty(), m.qty * factor)
+                    applyStockDelta(dao, m.itemId, m.variantName.orEmpty(), m.qty * factor, prodFallbackGdn, defaultGdn)
                 }
             }
         }
@@ -2431,11 +2583,15 @@ object AccountingEngine {
         payMode: String,
         bankName: String,
         userNote: String = "",
-        openingRates: Map<Long, Double> = emptyMap()
+        openingRates: Map<Long, Double> = emptyMap(),
+        godownName: String = ""
     ) {
         val dao = db.dao()
         db.withTransaction {
-            val oldAffected = rollbackProductionInternal(dao, oldProd)
+            val latestOld = dao.getProductionById(oldProd.id) ?: oldProd
+            val oldGdn = parseProdGodownName(latestOld.note)
+            val effNewGdn = godownName.trim().ifBlank { oldGdn }
+            val oldAffected = rollbackProductionInternal(dao, latestOld)
             applyBomProductionInternal(
                 dao = dao,
                 firmId = firmId,
@@ -2449,9 +2605,11 @@ object AccountingEngine {
                 alreadyScaledForBatch = true,
                 payMode = payMode,
                 bankName = bankName,
-                productionIdOverride = oldProd.id,
+                productionIdOverride = latestOld.id,
                 userNote = userNote,
-                openingRates = openingRates
+                openingRates = openingRates,
+                godownName = effNewGdn,
+                allowDefaultGodown = false
             )
             val newAffected = buildSet {
                 if (bom.fgId > 0L) add(bom.fgId)
@@ -2470,7 +2628,8 @@ object AccountingEngine {
         originalItem: ItemEntity?,
         updatedItem: ItemEntity,
         date: String,
-        renamedVariantMap: Map<String, String> = emptyMap() // oldName -> newName
+        renamedVariantMap: Map<String, String> = emptyMap(), // oldName -> newName
+        godownName: String = ""
     ) {
         val dao = db.dao()
         db.withTransaction {
@@ -2506,18 +2665,22 @@ object AccountingEngine {
                         }
                     }
                 }
-                // Record Stock Adjust audit entries for changed stock
+                // Record Stock Adjust audit entries (+ Godown Sync) for changed stock
+                val defaultGdn = dao.getGodownsForFirm(firmId).firstOrNull()?.name.orEmpty()
+                val effGdn = godownName.trim().ifBlank { defaultGdn }
+                var runningStock = originalItem.stock
+                var runningGdnJson = syncedItem.godownStocksJson
                 val oldVars = parseVariants(originalItem.variantsJson)
                 if (newVars.isNotEmpty() || oldVars.isNotEmpty()) {
                     val revMap = renamedVariantMap.entries.associate { it.value.lowercase() to it.key }
-                    var seq = 0L
                     newVars.forEach { nv ->
                         val matchOldKey = revMap[nv.name.lowercase()] ?: nv.name
                         val ov = oldVars.find { it.name.equals(matchOldKey, true) }
                         val prevStk = ov?.stock ?: 0.0
                         val delta = nv.stock - prevStk
                         if (abs(delta) > 0.0001) {
-                            seq += 1L
+                            val baseNote = "Variant Edit " + encodeStockAdjTag(syncedItem.id, nv.name, delta)
+                            val finalNote = if (effGdn.isNotBlank()) encodeGodownTag(baseNote, effGdn) else baseNote
                             dao.insertTxn(
                                 TxnEntity(
                                     id = nextId(),
@@ -2528,9 +2691,13 @@ object AccountingEngine {
                                     partyName = "${syncedItem.name} (${nv.name}) (${if (delta > 0) "+" else ""}$delta)",
                                     total = abs(delta) * itemCostRate(syncedItem),
                                     payMode = "Stock",
-                                    note = "Variant Edit " + encodeStockAdjTag(syncedItem.id, nv.name, delta)
+                                    note = finalNote
                                 )
                             )
+                            if (effGdn.isNotBlank()) {
+                                runningGdnJson = applyGodownStockDeltaJson(runningGdnJson, runningStock, effGdn, delta, defaultGdn)
+                            }
+                            runningStock += delta
                         }
                     }
                     // Any removed variant with stock > 0 -> audit out
@@ -2538,7 +2705,9 @@ object AccountingEngine {
                         val renamedTo = renamedVariantMap.entries.find { it.key.equals(ov.name, true) }?.value
                         val stillPresent = newVars.any { it.name.equals(renamedTo ?: ov.name, true) }
                         if (!stillPresent && abs(ov.stock) > 0.0001) {
-                            seq += 1L
+                            val remDelta = -ov.stock
+                            val baseNote = "Variant Removed " + encodeStockAdjTag(syncedItem.id, ov.name, remDelta)
+                            val finalNote = if (effGdn.isNotBlank()) encodeGodownTag(baseNote, effGdn) else baseNote
                             dao.insertTxn(
                                 TxnEntity(
                                     id = nextId(),
@@ -2549,14 +2718,20 @@ object AccountingEngine {
                                     partyName = "${syncedItem.name} (${ov.name}) (-${ov.stock})",
                                     total = abs(ov.stock) * itemCostRate(syncedItem),
                                     payMode = "Stock",
-                                    note = "Variant Removed " + encodeStockAdjTag(syncedItem.id, ov.name, -ov.stock)
+                                    note = finalNote
                                 )
                             )
+                            if (effGdn.isNotBlank()) {
+                                runningGdnJson = applyGodownStockDeltaJson(runningGdnJson, runningStock, effGdn, remDelta, defaultGdn)
+                            }
+                            runningStock += remDelta
                         }
                     }
                 } else {
                     val delta = syncedItem.stock - originalItem.stock
                     if (abs(delta) > 0.0001) {
+                        val baseNote = "Item Edit " + encodeStockAdjTag(syncedItem.id, "", delta)
+                        val finalNote = if (effGdn.isNotBlank()) encodeGodownTag(baseNote, effGdn) else baseNote
                         dao.insertTxn(
                             TxnEntity(
                                 id = nextId(),
@@ -2567,10 +2742,16 @@ object AccountingEngine {
                                 partyName = "${syncedItem.name} (${if (delta > 0) "+" else ""}$delta)",
                                 total = abs(delta) * itemCostRate(syncedItem),
                                 payMode = "Stock",
-                                note = "Item Edit " + encodeStockAdjTag(syncedItem.id, "", delta)
+                                note = finalNote
                             )
                         )
+                        if (effGdn.isNotBlank()) {
+                            runningGdnJson = applyGodownStockDeltaJson(runningGdnJson, runningStock, effGdn, delta, defaultGdn)
+                        }
                     }
+                }
+                if (runningGdnJson != syncedItem.godownStocksJson) {
+                    dao.insertItem(syncedItem.copy(godownStocksJson = runningGdnJson))
                 }
             }
         }
@@ -2863,6 +3044,42 @@ object AccountingEngine {
                 dao.getChequesForFirm(bank.firmId).forEach { c ->
                     if (c.bankName.equals(oldName, true)) dao.insertCheque(c.copy(bankName = bank.name))
                 }
+                val oldTrim = oldName.trim()
+                dao.getBomsForFirm(bank.firmId).forEach { b ->
+                    val extras = com.salab.accounting.ui.parseBomExtras(b.extraListJson)
+                    var changed = false
+                    val updExtras = extras.map { ex ->
+                        if (ex.bankName?.trim().equals(oldTrim, ignoreCase = true)) {
+                            changed = true
+                            ex.copy(bankName = bank.name)
+                        } else ex
+                    }
+                    if (changed) dao.insertBom(b.copy(extraListJson = gson.toJson(updExtras)))
+                }
+                dao.getProductionsForFirm(bank.firmId).forEach { p ->
+                    var updNote = p.note
+                    var changed = false
+                    val curBankTag = readTag(updNote, "BANK")
+                    if (curBankTag != null && b64Dec(curBankTag).trim().equals(oldTrim, ignoreCase = true)) {
+                        updNote = encodeTag(updNote, "BANK", b64Enc(bank.name))
+                        changed = true
+                    }
+                    val snapExtras = parseProdExtrasSnapshot(p)
+                    if (snapExtras.isNotEmpty()) {
+                        var exChanged = false
+                        val updExtras = snapExtras.map { ex ->
+                            if (ex.bankName?.trim().equals(oldTrim, ignoreCase = true)) {
+                                exChanged = true
+                                ex.copy(bankName = bank.name)
+                            } else ex
+                        }
+                        if (exChanged) {
+                            updNote = encodeTag(updNote, "EX", b64Enc(gson.toJson(updExtras)))
+                            changed = true
+                        }
+                    }
+                    if (changed) dao.insertProduction(p.copy(note = updNote))
+                }
             }
         }
     }
@@ -2873,10 +3090,50 @@ object AccountingEngine {
             dao.insertItem(item)
             if (!oldName.isNullOrBlank() && oldName != item.name) {
                 dao.getBomsForFirm(item.firmId).forEach { b ->
-                    if (b.fgId == item.id && b.fgName != item.name) dao.insertBom(b.copy(fgName = item.name))
+                    var updBom = b
+                    var changed = false
+                    if (b.fgId == item.id && b.fgName != item.name) {
+                        updBom = updBom.copy(fgName = item.name)
+                        changed = true
+                    }
+                    val mats = com.salab.accounting.ui.parseBomMaterials(b.materialsJson)
+                    if (mats.isNotEmpty()) {
+                        var matsChanged = false
+                        val updMats = mats.map { m ->
+                            if (m.itemId == item.id && m.name != item.name) {
+                                matsChanged = true
+                                m.copy(name = item.name)
+                            } else m
+                        }
+                        if (matsChanged) {
+                            updBom = updBom.copy(materialsJson = gson.toJson(updMats))
+                            changed = true
+                        }
+                    }
+                    if (changed) dao.insertBom(updBom)
                 }
                 dao.getProductionsForFirm(item.firmId).forEach { p ->
-                    if (p.fgId == item.id && p.fgName != item.name) dao.insertProduction(p.copy(fgName = item.name))
+                    var updProd = p
+                    var changed = false
+                    if (p.fgId == item.id && p.fgName != item.name) {
+                        updProd = updProd.copy(fgName = item.name)
+                        changed = true
+                    }
+                    val snapMats = parseProdMatsSnapshot(p)
+                    if (snapMats.isNotEmpty()) {
+                        var matsChanged = false
+                        val updMats = snapMats.map { m ->
+                            if (m.itemId == item.id && m.name != item.name) {
+                                matsChanged = true
+                                m.copy(name = item.name)
+                            } else m
+                        }
+                        if (matsChanged) {
+                            updProd = updProd.copy(note = encodeTag(updProd.note, "MATS", b64Enc(gson.toJson(updMats))))
+                            changed = true
+                        }
+                    }
+                    if (changed) dao.insertProduction(updProd)
                 }
             }
         }

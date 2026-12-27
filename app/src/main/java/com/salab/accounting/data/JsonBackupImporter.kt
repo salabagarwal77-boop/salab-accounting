@@ -634,16 +634,42 @@ object JsonBackupImporter {
             }
             if (root.has("taxGstSettings") && root.get("taxGstSettings").isJsonObject) {
                 try {
-                    val backedTax = Gson().fromJson(root.getAsJsonObject("taxGstSettings"), com.salab.accounting.ui.TaxGstSettings::class.java)
-                    if (backedTax != null && backedTax.taxSlabs.isNotEmpty()) {
-                        val curTax = AppPrefs.getTaxGstSettings(context)
-                        val mergedSlabs = (curTax.taxSlabs + backedTax.taxSlabs)
+                    val txObj = root.getAsJsonObject("taxGstSettings")
+                    val backedTax = gSettings.fromJson(txObj, com.salab.accounting.ui.TaxGstSettings::class.java)
+                    val curTax = AppPrefs.getTaxGstSettings(context)
+                    fun optTaxBool(key: String, fallback: Boolean): Boolean =
+                        if (txObj.has(key) && !txObj.get(key).isJsonNull) try { txObj.get(key).asBoolean } catch (_: Exception) { fallback } else fallback
+                    fun optTaxPct(key: String, fallback: Double): Double =
+                        if (txObj.has(key) && !txObj.get(key).isJsonNull) {
+                            try {
+                                val v = txObj.get(key).asDouble
+                                if (v.isFinite()) AccountingEngine.round2(v).coerceIn(0.0, 50.0) else fallback
+                            } catch (_: Exception) { fallback }
+                        } else fallback
+                    val incomingSlabs = (backedTax?.taxSlabs ?: emptyList())
+                        .filter { it.isFinite() }
+                        .map { AccountingEngine.round2(it) }
+                        .filter { it in 0.0..100.0 }
+                    val mergedSlabs = if (incomingSlabs.isNotEmpty()) {
+                        (curTax.taxSlabs + incomingSlabs)
                             .map { AccountingEngine.round2(it) }
                             .filter { it in 0.0..100.0 }
                             .distinct()
                             .sorted()
-                        AppPrefs.setTaxGstSettings(context, curTax.copy(taxSlabs = mergedSlabs))
-                    }
+                    } else curTax.taxSlabs
+                    AppPrefs.setTaxGstSettings(
+                        context,
+                        curTax.copy(
+                            gstEnabled = optTaxBool("gstEnabled", curTax.gstEnabled),
+                            hsnSacEnabled = optTaxBool("hsnSacEnabled", curTax.hsnSacEnabled),
+                            compositeScheme = optTaxBool("compositeScheme", curTax.compositeScheme),
+                            tcsEnabled = optTaxBool("tcsEnabled", curTax.tcsEnabled),
+                            tcsDefaultPct = optTaxPct("tcsDefaultPct", curTax.tcsDefaultPct),
+                            tdsEnabled = optTaxBool("tdsEnabled", curTax.tdsEnabled),
+                            tdsDefaultPct = optTaxPct("tdsDefaultPct", curTax.tdsDefaultPct),
+                            taxSlabs = mergedSlabs.ifEmpty { listOf(0.0, 5.0, 12.0, 18.0, 28.0) }
+                        )
+                    )
                 } catch (_: Exception) {}
             }
             val rcObj = if (root.has("rateCardHiddenItems") && root.get("rateCardHiddenItems").isJsonObject) root.getAsJsonObject("rateCardHiddenItems") else null
