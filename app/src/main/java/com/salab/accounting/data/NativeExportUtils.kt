@@ -80,6 +80,78 @@ data class FyBackupResult(
 
 object NativeExportUtils {
 
+    private val sharedGson by lazy { GsonBuilder().create() }
+    private val sharedPrettyGson by lazy { GsonBuilder().setPrettyPrinting().create() }
+    private val billLineListType by lazy { object : TypeToken<List<BillLine>>() {}.type }
+
+    private fun parseBillLines(itemsJson: String): List<BillLine> = try {
+        sharedGson.fromJson<List<BillLine>>(itemsJson, billLineListType) ?: emptyList()
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    private fun sanitizePdfFileName(prefix: String, txnType: String, txnNo: String, suffix: String = ""): String {
+        val raw = buildString {
+            if (prefix.isNotBlank()) append(prefix).append('_')
+            append(txnType.trim().ifBlank { "Invoice" })
+            append('_')
+            append(txnNo.trim().ifBlank { "Bill" })
+            if (suffix.isNotBlank()) append('_').append(suffix)
+        }
+        val safe = raw
+            .replace("..", "_").replace(Regex("[^a-zA-Z0-9._-]+"), "_")
+            .replace(Regex("_+"), "_")
+            .trim('_', '.')
+            .take(86)
+            .ifBlank { "Salab_Invoice" }
+        return "$safe.pdf"
+    }
+
+    private data class HsnSummaryRow(
+        val label: String,
+        val taxable: Double?, // null for Bill Tax row so Taxable Total is never double-counted
+        val ratePct: Double?, // null for aggregated "Others" row
+        val tax: Double
+    )
+
+    private fun buildHsnSummaryRows(
+        lines: List<BillLine>,
+        discFactor: Double,
+        billTaxExtra: Double,
+        billTaxPct: Double
+    ): List<HsnSummaryRow> {
+        val grouped = lines.groupBy { it.hsn.ifBlank { "NA" } to it.gst }.entries.toList()
+        val rows = mutableListOf<HsnSummaryRow>()
+        val limit = if (grouped.size > 10) 9 else grouped.size
+        grouped.take(limit).forEach { (key, grp) ->
+            val gTx = AccountingEngine.round2(grp.sumOf { it.taxable } * discFactor)
+            val gTax = AccountingEngine.round2(grp.sumOf { it.tax } * discFactor)
+            rows.add(HsnSummaryRow(key.first.take(14), gTx, key.second, gTax))
+        }
+        if (grouped.size > 10) {
+            val rest = grouped.drop(9).flatMap { it.value }
+            val rTx = AccountingEngine.round2(rest.sumOf { it.taxable } * discFactor)
+            val rTax = AccountingEngine.round2(rest.sumOf { it.tax } * discFactor)
+            rows.add(HsnSummaryRow("Others", rTx, null, rTax))
+        }
+        if (billTaxExtra > 0.009) {
+            val btLbl = "Bill Tax ${formatGstRateClean(billTaxPct)}"
+            rows.add(HsnSummaryRow(btLbl, null, billTaxPct, AccountingEngine.round2(billTaxExtra)))
+        }
+        return rows
+    }
+
+    private fun formatFreeQtyTag(line: BillLine, grouping: Boolean, shortThermal: Boolean = false): String {
+        if (line.freeQty <= 0.0) return ""
+        val qStr = formatIndianNumber(line.freeQty, 2, true, grouping)
+        val fVar = line.freeVariantName?.trim().orEmpty()
+        return if (shortThermal) {
+            if (fVar.isNotBlank()) " +${qStr}F($fVar)" else " +${qStr}F"
+        } else {
+            if (fVar.isNotBlank()) "Free: $qStr ($fVar)" else "Free: $qStr"
+        }
+    }
+
     // Real system sans-serif Typefaces so Android PdfDocument (SkPDF) embeds true bold glyph widths & clean spacing.
     private val pdfNormalTf: Typeface? by lazy {
         try { Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL) } catch (_: Exception) { null }
@@ -563,7 +635,7 @@ object NativeExportUtils {
                 "note" to data.summaryNote
             )
         }
-        val json = GsonBuilder().setPrettyPrinting().create().toJson(payload)
+        val json = sharedPrettyGson.toJson(payload)
         val fileName = "${sanitizeFileSlug(data.title, data.dateRangeLabel)}.json"
         saveBytesToDownloadsOrShare(
             context, fileName, "application/json",
@@ -738,6 +810,7 @@ object NativeExportUtils {
         orientation: String = "Auto",
         saveToDownloads: Boolean = false
     ) {
+        var pdfDocRef: PdfDocument? = null
         try {
             val useLandscape = when (orientation) {
                 "Landscape" -> true
@@ -892,6 +965,7 @@ object NativeExportUtils {
             val totalPages = pages.size
             val generatedAt = SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.US).format(Date())
             val pdf = PdfDocument()
+            pdfDocRef = pdf
 
             fun drawTableHeaders(canvas: Canvas, topY: Float): Float {
                 canvas.drawRect(margin, topY, margin + contentW, topY + tableHeaderH, headerBgPaint)
@@ -1047,6 +1121,8 @@ object NativeExportUtils {
             )
         } catch (e: Exception) {
             showToastSafe(context, "PDF export error: ${e.message}", Toast.LENGTH_LONG)
+        } finally {
+            try { pdfDocRef?.close() } catch (_: Exception) {}
         }
     }
 
@@ -1178,7 +1254,7 @@ object NativeExportUtils {
                 "partyMeta" to partyMetaMap,
                 "itemMeta" to itemMetaMap
             )
-            val json = GsonBuilder().setPrettyPrinting().create().toJson(payload)
+            val json = sharedPrettyGson.toJson(payload)
             val bytes = json.toByteArray(Charsets.UTF_8)
             val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
             val fileName = if (selectedFirms.size == 1) {
@@ -1413,7 +1489,7 @@ object NativeExportUtils {
                 "partyMeta" to partiesAll.associate { p -> p.id.toString() to AppPrefs.getPartyMeta(context, p.id) },
                 "itemMeta" to itemsAll.associate { itm -> itm.id.toString() to AppPrefs.getItemMeta(context, itm.id) }
             )
-            val json = GsonBuilder().setPrettyPrinting().create().toJson(payload)
+            val json = sharedPrettyGson.toJson(payload)
             val bytes = json.toByteArray(Charsets.UTF_8)
             if (bytes.isEmpty()) {
                 return FyBackupResult(ok = false, error = "Generated backup JSON is empty")
@@ -1560,7 +1636,7 @@ object NativeExportUtils {
             "partyMeta" to parties.associate { p -> p.id.toString() to AppPrefs.getPartyMeta(context, p.id) },
             "itemMeta" to items.associate { itm -> itm.id.toString() to AppPrefs.getItemMeta(context, itm.id) }
         )
-        val json = GsonBuilder().setPrettyPrinting().create().toJson(payload)
+        val json = sharedPrettyGson.toJson(payload)
         val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
         val file = File(context.cacheDir, "Salab_Accounting_Backup_$ts.json")
         file.writeText(json, Charsets.UTF_8)
@@ -1747,11 +1823,13 @@ object NativeExportUtils {
         if (ptyCfg.field2Enabled && ptyCfg.field2ShowInPrint && pMeta.pan.isNotBlank() && pMeta.showPanOnInv) {
             add(ptyCfg.field2Label.ifBlank { "PAN" } to pMeta.pan)
         }
-        if (ptyCfg.field3Enabled && ptyCfg.field3ShowInPrint && !pMeta.extraField3.isNullOrBlank() && pMeta.showExtra3OnInv) {
-            add(ptyCfg.field3Label.ifBlank { "Field 3" } to pMeta.extraField3!!)
+        val f3 = pMeta.extraField3
+        if (ptyCfg.field3Enabled && ptyCfg.field3ShowInPrint && !f3.isNullOrBlank() && pMeta.showExtra3OnInv) {
+            add(ptyCfg.field3Label.ifBlank { "Field 3" } to f3)
         }
-        if (ptyCfg.dateFieldEnabled && ptyCfg.dateFieldShowInPrint && !pMeta.extraDate.isNullOrBlank() && pMeta.showExtraDateOnInv) {
-            add(ptyCfg.dateFieldLabel.ifBlank { "Date" } to formatDateDashDdMmYyyy(pMeta.extraDate!!))
+        val extraDt = pMeta.extraDate
+        if (ptyCfg.dateFieldEnabled && ptyCfg.dateFieldShowInPrint && !extraDt.isNullOrBlank() && pMeta.showExtraDateOnInv) {
+            add(ptyCfg.dateFieldLabel.ifBlank { "Date" } to formatDateDashDdMmYyyy(extraDt))
         }
     }
 
@@ -1810,10 +1888,13 @@ object NativeExportUtils {
         sb.appendLine("*${resolveInvoiceTitle(txn, ps)} #${txn.no.ifBlank { "-" }}*")
         sb.appendLine("Date: ${formatDateDashDdMmYyyy(txn.date)}")
         sb.appendLine("Party: ${txn.partyName}")
+        val gdnName = AccountingEngine.parseGodownName(txn.note)
+        if (gdnName.isNotBlank() && gs.godownManagement) sb.appendLine("Dispatch From: $gdnName")
         sb.appendLine("-------------------")
         lines.forEachIndexed { idx, l ->
             val amtPart = if (hideAmt) "" else " = $cur ${formatIndianNumber(l.total, dec, !ps.amountWithDecimal, ps.amountGrouping)}"
-            val freePart = if (l.freeQty > 0.0) " (+${formatIndianNumber(l.freeQty, 2, true)} Free)" else ""
+            val fVarTag = l.freeVariantName?.trim()?.takeIf { it.isNotBlank() }?.let { " [$it]" }.orEmpty()
+            val freePart = if (l.freeQty > 0.0) " (+${formatIndianNumber(l.freeQty, 2, true)}$fVarTag Free)" else ""
             sb.appendLine("${idx + 1}. ${l.name} — ${formatIndianNumber(l.qty, 2, true)} ${l.unit}$freePart$amtPart")
         }
         if (!hideAmt) {
@@ -1955,10 +2036,7 @@ object NativeExportUtils {
 
         val meta = parseTxnMeta(txn.note, if (txn.isInterState) "" else firm.state)
         val trans = parseTransportDetails(txn.transport)
-        val lines: List<BillLine> = try {
-            val type = object : TypeToken<List<BillLine>>() {}.type
-            GsonBuilder().create().fromJson(txn.itemsJson, type) ?: emptyList()
-        } catch (_: Exception) { emptyList() }
+        val lines: List<BillLine> = parseBillLines(txn.itemsJson)
 
         val copyLabels = resolveInvoiceCopyTokens(txn.note, ps).map { c ->
             when {
@@ -2034,7 +2112,7 @@ object NativeExportUtils {
 
         val taxBd = AccountingEngine.effectiveBillTaxBreakdown(txn)
         val discFactor = taxBd.discFactor
-        val hsnGroups = lines.groupBy { it.hsn.ifBlank { "NA" } to it.gst }.entries.take(10)
+        val hsnRows = buildHsnSummaryRows(lines, discFactor, taxBd.billTaxExtra, meta.billTaxPct)
         val totalQty = lines.sumOf { it.qty }
         val totalLinesAmt = lines.sumOf { it.total }
 
@@ -2054,7 +2132,7 @@ object NativeExportUtils {
             val dClean = l.description.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")
             val dParts = mutableListOf<String>()
             if (ps.showColItemDesc && dClean.isNotBlank()) dParts.add(dClean)
-            if (ps.showColFreeQty && l.freeQty > 0.0) dParts.add("Free: ${formatIndianNumber(l.freeQty, 2, true, grp)}")
+            if (ps.showColFreeQty && l.freeQty > 0.0) dParts.add(formatFreeQtyTag(l, grp))
             if (ps.showColCount && l.countVal.isNotBlank()) dParts.add("${ts.countLabel.ifBlank { "Count" }}: ${l.countVal}")
             val dL = if (dParts.isNotEmpty()) wrapTextToWidth(dParts.joinToString(" | "), descP, (xHsn - xItem) - 10f, maxLines = 4) else emptyList()
             val bStr = if (ps.showColBatchMfg) buildString {
@@ -2109,11 +2187,11 @@ object NativeExportUtils {
             (if (boxedLeftExtraLines.isNotEmpty()) 6f * fs + boxedLeftExtraLines.size * leftExtraStep else 0f) + 6f * fs
         val rightAmtNeededH = 16f * fs + amtRowList.size * amtStep + 20f * fs
         val wordsBoxH = if (hideAmt) 0f else maxOf(leftWordsNeededH, rightAmtNeededH, 72f * fs)
-        val showHsnTbl = ps.showTaxDetails && taxCfg.gstEnabled && !isComp && !hideAmt && hsnGroups.isNotEmpty()
+        val showHsnTbl = ps.showTaxDetails && taxCfg.gstEnabled && !isComp && !hideAmt && hsnRows.isNotEmpty()
         val hsnHdrH = 26f * fs
         val hsnRowH = 16.5f * fs
         val hsnTotH = 18.0f * fs
-        val hsnTableH = if (showHsnTbl) (hsnHdrH + hsnGroups.size * hsnRowH + hsnTotH) else 0f
+        val hsnTableH = if (showHsnTbl) (hsnHdrH + hsnRows.size * hsnRowH + hsnTotH) else 0f
         val extraHandoverH = if (ps.printReceivedBy || ps.printDeliveredBy) 20f * fs else 0f
         val ackH = if (ps.printAcknowledgement) 26f * fs else 0f
         val bankSignH = (if (effBankSign) 86f * fs else 64f * fs) + (if (effectiveTerms.isNotBlank() && effBankSign) 14f * fs else 0f)
@@ -2301,15 +2379,13 @@ object NativeExportUtils {
                     canvas.drawText("Total Tax Amount", (hx4 + rightX) / 2f, hTop + hsnHdrH * 0.58f, tblHdrC)
 
                     var ry = hTop + hhHdr
-                    hsnGroups.forEach { (key, grp) ->
-                        val gTx = AccountingEngine.round2(grp.sumOf { it.taxable } * discFactor)
-                        val gTax = AccountingEngine.round2(grp.sumOf { it.tax } * discFactor)
+                    hsnRows.forEach { hRow ->
                         canvas.drawLine(leftX, ry + hsnRowH, rightX, ry + hsnRowH, gridThinP)
-                        canvas.drawText(key.first.take(12), hx0 + 5f, ry + hsnRowH * 0.70f, bodyP)
-                        canvas.drawText("₹ ${formatIndianNumber(gTx, 2)}", hx2 - 5f, ry + hsnRowH * 0.70f, cellR)
-                        canvas.drawText(formatGstRateClean(key.second), (hx2 + hx3) / 2f, ry + hsnRowH * 0.70f, cellC)
-                        canvas.drawText("₹ ${formatIndianNumber(gTax, 2)}", hx4 - 5f, ry + hsnRowH * 0.70f, cellR)
-                        canvas.drawText("₹ ${formatIndianNumber(gTax, 2)}", rightX - 5f, ry + hsnRowH * 0.70f, cellR)
+                        canvas.drawText(hRow.label.take(14), hx0 + 5f, ry + hsnRowH * 0.70f, bodyP)
+                        canvas.drawText(if (hRow.taxable != null) "₹ ${formatIndianNumber(hRow.taxable, 2)}" else "-", hx2 - 5f, ry + hsnRowH * 0.70f, cellR)
+                        canvas.drawText(if (hRow.ratePct != null) formatGstRateClean(hRow.ratePct) else "-", (hx2 + hx3) / 2f, ry + hsnRowH * 0.70f, cellC)
+                        canvas.drawText("₹ ${formatIndianNumber(hRow.tax, 2)}", hx4 - 5f, ry + hsnRowH * 0.70f, cellR)
+                        canvas.drawText("₹ ${formatIndianNumber(hRow.tax, 2)}", rightX - 5f, ry + hsnRowH * 0.70f, cellR)
                         ry += hsnRowH
                     }
                     canvas.drawRect(leftX, ry, rightX, ry + hsnTotH, borderP)
@@ -2340,14 +2416,13 @@ object NativeExportUtils {
                     canvas.drawText("Total Tax Amount", (hx6 + rightX) / 2f, hTop + hsnHdrH * 0.58f, tblHdrC)
 
                     var ry = hTop + hhHdr
-                    hsnGroups.forEach { (key, grp) ->
-                        val gTx = AccountingEngine.round2(grp.sumOf { it.taxable } * discFactor)
-                        val gTax = AccountingEngine.round2(grp.sumOf { it.tax } * discFactor)
+                    hsnRows.forEach { hRow ->
+                        val gTax = hRow.tax
                         val halfTax = AccountingEngine.round2(gTax / 2.0)
-                        val halfRate = formatGstRateClean(key.second / 2.0)
+                        val halfRate = if (hRow.ratePct != null) formatGstRateClean(hRow.ratePct / 2.0) else "-"
                         canvas.drawLine(leftX, ry + hsnRowH, rightX, ry + hsnRowH, gridThinP)
-                        canvas.drawText(key.first.take(12), hx0 + 5f, ry + hsnRowH * 0.70f, bodyP)
-                        canvas.drawText("₹ ${formatIndianNumber(gTx, 2)}", hx2 - 5f, ry + hsnRowH * 0.70f, cellR)
+                        canvas.drawText(hRow.label.take(14), hx0 + 5f, ry + hsnRowH * 0.70f, bodyP)
+                        canvas.drawText(if (hRow.taxable != null) "₹ ${formatIndianNumber(hRow.taxable, 2)}" else "-", hx2 - 5f, ry + hsnRowH * 0.70f, cellR)
                         canvas.drawText(halfRate, (hx2 + hx3) / 2f, ry + hsnRowH * 0.70f, cellC)
                         canvas.drawText("₹ ${formatIndianNumber(halfTax, 2)}", hx4 - 5f, ry + hsnRowH * 0.70f, cellR)
                         canvas.drawText(halfRate, (hx4 + hx5) / 2f, ry + hsnRowH * 0.70f, cellC)
@@ -2524,10 +2599,12 @@ object NativeExportUtils {
             }
         }
 
-        val file = File(context.cacheDir, "${txn.type}_${txn.no.ifBlank { "Bill" }}.pdf")
+        val file = File(context.cacheDir, sanitizePdfFileName("", txn.type, txn.no))
         FileOutputStream(file).use { pdf.writeTo(it) }
         pdf.close()
         shareFile(context, file, "application/pdf", "Save / Share Invoice PDF")
+        } catch (e: Exception) {
+            showToastSafe(context, "Invoice PDF error: ${e.message}", Toast.LENGTH_LONG)
         } finally {
             logoBmp?.takeIf { !it.isRecycled }?.recycle()
             signBmp?.takeIf { !it.isRecycled }?.recycle()
@@ -2661,10 +2738,7 @@ object NativeExportUtils {
 
         val omPaint = Paint().apply { color = goldDeep; textSize = 15.5f; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER; isAntiAlias = true }
         val invocationPaint = Paint().apply { color = maroonDark; textSize = 15.5f; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER; isAntiAlias = true }
-        val lineCountForFit = try {
-            val type = object : TypeToken<List<BillLine>>() {}.type
-            (GsonBuilder().create().fromJson<List<BillLine>>(txn.itemsJson, type) ?: emptyList()).size
-        } catch (_: Exception) { 1 }
+        val lineCountForFit = parseBillLines(txn.itemsJson).size.coerceAtLeast(1)
         val autoFitFs = when {
             !fitSinglePage -> 1.0f
             lineCountForFit <= 4 -> 1.05f
@@ -2698,10 +2772,7 @@ object NativeExportUtils {
 
         val meta = parseTxnMeta(txn.note, if (txn.isInterState) "" else firm.state)
         val trans = parseTransportDetails(txn.transport)
-        val lines: List<BillLine> = try {
-            val type = object : TypeToken<List<BillLine>>() {}.type
-            GsonBuilder().create().fromJson(txn.itemsJson, type) ?: emptyList()
-        } catch (_: Exception) { emptyList() }
+        val lines: List<BillLine> = parseBillLines(txn.itemsJson)
 
         val copyLabels = resolveInvoiceCopyTokens(txn.note, ps).map { c ->
             when {
@@ -2764,7 +2835,7 @@ object NativeExportUtils {
             val subParts = mutableListOf<String>()
             val dClean = l.description.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")
             if (ps.showColItemDesc && dClean.isNotBlank()) subParts.add(dClean)
-            if (ps.showColFreeQty && l.freeQty > 0.0) subParts.add("Free: ${formatIndianNumber(l.freeQty, 2, true, grp)}")
+            if (ps.showColFreeQty && l.freeQty > 0.0) subParts.add(formatFreeQtyTag(l, grp))
             if (ps.showColBatchMfg && l.batchNo.isNotBlank()) subParts.add("Batch: ${l.batchNo}")
             val subS = if (subParts.isNotEmpty()) wrapTextToWidth(subParts.joinToString(" | "), mutedPaint, descMaxW, maxLines = 1).firstOrNull().orEmpty() else ""
             val rowH = (nL.size * (12.6f * fs) + (if (subS.isNotBlank()) 10.8f * fs else 0f) + 12f * fs).coerceAtLeast(27f * fs)
@@ -2778,16 +2849,21 @@ object NativeExportUtils {
             if (exemptedVal > 0.001 || (taxCfg.gstEnabled && !isComp)) {
                 totRows.add("Exempted Value:" to "$cur ${formatIndianNumber(exemptedVal, dec, !ps.amountWithDecimal, grp)}")
             }
-            if (taxCfg.gstEnabled && !isComp && taxBd.netTax > 0.001) {
+            val tradLineGst = AccountingEngine.round2((taxBd.netTax - taxBd.billTaxExtra).coerceAtLeast(0.0))
+            if (taxCfg.gstEnabled && !isComp && tradLineGst > 0.001) {
                 if (txn.isInterState) {
                     val igstLbl = if (activeFullRatesLabel.isNotBlank()) "IGST ($activeFullRatesLabel):" else "IGST:"
-                    totRows.add(igstLbl to "$cur ${formatIndianNumber(taxBd.igst, dec, !ps.amountWithDecimal, grp)}")
+                    totRows.add(igstLbl to "$cur ${formatIndianNumber(tradLineGst, dec, !ps.amountWithDecimal, grp)}")
                 } else {
+                    val tradHalf = AccountingEngine.round2(tradLineGst / 2.0)
                     val cgstLbl = if (activeHalfRatesLabel.isNotBlank()) "CGST ($activeHalfRatesLabel):" else "CGST:"
                     val sgstLbl = if (activeHalfRatesLabel.isNotBlank()) "SGST ($activeHalfRatesLabel):" else "SGST:"
-                    totRows.add(cgstLbl to "$cur ${formatIndianNumber(taxBd.cgst, dec, !ps.amountWithDecimal, grp)}")
-                    totRows.add(sgstLbl to "$cur ${formatIndianNumber(taxBd.sgst, dec, !ps.amountWithDecimal, grp)}")
+                    totRows.add(cgstLbl to "$cur ${formatIndianNumber(tradHalf, dec, !ps.amountWithDecimal, grp)}")
+                    totRows.add(sgstLbl to "$cur ${formatIndianNumber(AccountingEngine.round2(tradLineGst - tradHalf), dec, !ps.amountWithDecimal, grp)}")
                 }
+            }
+            if (taxCfg.gstEnabled && !isComp && taxBd.billTaxExtra > 0.009) {
+                totRows.add("Bill Tax (${AccountingEngine.formatGstPct(meta.billTaxPct)}):" to "$cur ${formatIndianNumber(taxBd.billTaxExtra, dec, !ps.amountWithDecimal, grp)}")
             }
             if (txn.extraCharge != 0.0) {
                 totRows.add("${meta.extraChargeLabel.ifBlank { ts.additionalChargeLabel.ifBlank { "Extra Charge" } }}:" to "$cur ${formatIndianNumber(txn.extraCharge, dec, !ps.amountWithDecimal, grp)}")
@@ -3275,10 +3351,12 @@ object NativeExportUtils {
             }
         }
 
-        val file = File(context.cacheDir, "${txn.type}_${txn.no.ifBlank { "Bill" }}_Traditional.pdf")
+        val file = File(context.cacheDir, sanitizePdfFileName("", txn.type, txn.no, "Traditional"))
         FileOutputStream(file).use { pdf.writeTo(it) }
         pdf.close()
         shareFile(context, file, "application/pdf", "Save / Share Invoice PDF")
+        } catch (e: Exception) {
+            showToastSafe(context, "Invoice PDF error: ${e.message}", Toast.LENGTH_LONG)
         } finally {
             logoBmp?.takeIf { !it.isRecycled }?.recycle()
             signBmp?.takeIf { !it.isRecycled }?.recycle()
@@ -3317,10 +3395,7 @@ object NativeExportUtils {
 
         val meta = parseTxnMeta(txn.note, if (txn.isInterState) "" else firm.state)
         val trans = parseTransportDetails(txn.transport)
-        val lines: List<BillLine> = try {
-            val type = object : TypeToken<List<BillLine>>() {}.type
-            GsonBuilder().create().fromJson(txn.itemsJson, type) ?: emptyList()
-        } catch (_: Exception) { emptyList() }
+        val lines: List<BillLine> = parseBillLines(txn.itemsJson)
 
         val copyLabels = resolveInvoiceCopyTokens(txn.note, ps).map { c ->
             when {
@@ -3375,7 +3450,7 @@ object NativeExportUtils {
         val taxBd = AccountingEngine.effectiveBillTaxBreakdown(txn)
         val discFactor = taxBd.discFactor
         val taxableDiscAmt = (taxBd.grossLinesTaxable - taxBd.netTaxable).coerceAtLeast(0.0)
-        val hsnGroups = lines.groupBy { it.hsn.ifBlank { "NA" } to it.gst }.entries.take(10)
+        val hsnRows = buildHsnSummaryRows(lines, discFactor, taxBd.billTaxExtra, meta.billTaxPct)
         val totalQty = lines.sumOf { it.qty }
         val commonUnit = lines.map { it.unit.trim() }.filter { it.isNotEmpty() }.distinct().singleOrNull().orEmpty()
         val bName = printingBank?.name?.takeIf { it.isNotBlank() } ?: firm.bank
@@ -3413,7 +3488,7 @@ object NativeExportUtils {
             val dParts = mutableListOf<String>()
             val dRaw = l.description.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")
             if (ps.showColItemDesc && dRaw.isNotBlank()) dParts.add(dRaw)
-            if (ps.showColFreeQty && l.freeQty > 0.0) dParts.add("Free: ${formatIndianNumber(l.freeQty, 2, true, grp)}")
+            if (ps.showColFreeQty && l.freeQty > 0.0) dParts.add(formatFreeQtyTag(l, grp))
             if (ps.showColCount && l.countVal.isNotBlank()) dParts.add("${ts.countLabel.ifBlank { "Count" }}: ${l.countVal}")
             if (ps.showColDiscount && l.discountPct > 0.0) dParts.add("Disc: ${formatIndianNumber(l.discountPct, 1, true, grp)}%")
             if (ps.showColBatchMfg && l.batchNo.isNotBlank()) dParts.add("Batch: ${l.batchNo}")
@@ -3425,8 +3500,8 @@ object NativeExportUtils {
 
         // Bottom blocks height (Amount in words + HSN table + Tax in words + Declaration/Sign)
         val amtWordsH = 30f
-        val showTallyHsn = ps.showTaxDetails && taxCfg.gstEnabled && !isComp && !hideAmt && hsnGroups.isNotEmpty()
-        val hsnTableH = if (showTallyHsn) (24f + hsnGroups.size * 14f + 16f) else 0f
+        val showTallyHsn = ps.showTaxDetails && taxCfg.gstEnabled && !isComp && !hideAmt && hsnRows.isNotEmpty()
+        val hsnTableH = if (showTallyHsn) (24f + hsnRows.size * 14f + 16f) else 0f
         val taxWordsText = amountToIndianWordsExact(taxBd.netTax, useIndianRupeesPrefix = true, lowercaseOnly = false, international = ps.amountInWordsFormat == "International")
         val taxWordsLines = wrapTextToWidth(taxWordsText, bodyBoldP, contentW - 115f, maxLines = 2)
         val taxWordsH = 8f + taxWordsLines.size * 10.5f + 6f
@@ -3623,15 +3698,13 @@ object NativeExportUtils {
                     canvas.drawText("Tax Amount", (hx4 + rightX) / 2f, hTop + 20f, tblHdrC)
 
                     var ry = hTop + hh
-                    hsnGroups.forEach { (key, grp) ->
-                        val gTx = AccountingEngine.round2(grp.sumOf { it.taxable } * discFactor)
-                        val gTax = AccountingEngine.round2(grp.sumOf { it.tax } * discFactor)
+                    hsnRows.forEach { hRow ->
                         canvas.drawLine(leftX, ry + 14f, rightX, ry + 14f, thinP)
-                        canvas.drawText(key.first.take(14), hx0 + 5f, ry + 10f, bodyP)
-                        canvas.drawText(formatIndianNumber(gTx, 2), hx2 - 4f, ry + 10f, cellR)
-                        canvas.drawText(formatGstRateClean(key.second), (hx2 + hx3) / 2f, ry + 10f, cellC)
-                        canvas.drawText(formatIndianNumber(gTax, 2), hx4 - 4f, ry + 10f, cellR)
-                        canvas.drawText(formatIndianNumber(gTax, 2), rightX - 4f, ry + 10f, cellR)
+                        canvas.drawText(hRow.label.take(16), hx0 + 5f, ry + 10f, bodyP)
+                        canvas.drawText(if (hRow.taxable != null) formatIndianNumber(hRow.taxable, 2) else "-", hx2 - 4f, ry + 10f, cellR)
+                        canvas.drawText(if (hRow.ratePct != null) formatGstRateClean(hRow.ratePct) else "-", (hx2 + hx3) / 2f, ry + 10f, cellC)
+                        canvas.drawText(formatIndianNumber(hRow.tax, 2), hx4 - 4f, ry + 10f, cellR)
+                        canvas.drawText(formatIndianNumber(hRow.tax, 2), rightX - 4f, ry + 10f, cellR)
                         ry += 14f
                     }
                     canvas.drawText("Total", hx1 - 5f, ry + 10.5f, cellBoldR)
@@ -3663,14 +3736,13 @@ object NativeExportUtils {
                     canvas.drawText("Tax Amount", (hx6 + rightX) / 2f, hTop + 20f, tblHdrC)
 
                     var ry = hTop + hh
-                    hsnGroups.forEach { (key, grp) ->
-                        val gTx = AccountingEngine.round2(grp.sumOf { it.taxable } * discFactor)
-                        val gTax = AccountingEngine.round2(grp.sumOf { it.tax } * discFactor)
+                    hsnRows.forEach { hRow ->
+                        val gTax = hRow.tax
                         val halfTax = AccountingEngine.round2(gTax / 2.0)
-                        val halfRate = formatGstRateClean(key.second / 2.0)
+                        val halfRate = if (hRow.ratePct != null) formatGstRateClean(hRow.ratePct / 2.0) else "-"
                         canvas.drawLine(leftX, ry + 14f, rightX, ry + 14f, thinP)
-                        canvas.drawText(key.first.take(14), hx0 + 5f, ry + 10f, bodyP)
-                        canvas.drawText(formatIndianNumber(gTx, 2), hx2 - 4f, ry + 10f, cellR)
+                        canvas.drawText(hRow.label.take(16), hx0 + 5f, ry + 10f, bodyP)
+                        canvas.drawText(if (hRow.taxable != null) formatIndianNumber(hRow.taxable, 2) else "-", hx2 - 4f, ry + 10f, cellR)
                         canvas.drawText(halfRate, (hx2 + hx3) / 2f, ry + 10f, cellC)
                         canvas.drawText(formatIndianNumber(halfTax, 2), hx4 - 4f, ry + 10f, cellR)
                         canvas.drawText(halfRate, (hx4 + hx5) / 2f, ry + 10f, cellC)
@@ -3850,10 +3922,12 @@ object NativeExportUtils {
             }
         }
 
-        val file = File(context.cacheDir, "${txn.type}_${txn.no.ifBlank { "Bill" }}.pdf")
+        val file = File(context.cacheDir, sanitizePdfFileName("", txn.type, txn.no))
         FileOutputStream(file).use { pdf.writeTo(it) }
         pdf.close()
         shareFile(context, file, "application/pdf", "Save / Share Invoice PDF")
+        } catch (e: Exception) {
+            showToastSafe(context, "Invoice PDF error: ${e.message}", Toast.LENGTH_LONG)
         } finally {
             logoBmp?.takeIf { !it.isRecycled }?.recycle()
             signBmp?.takeIf { !it.isRecycled }?.recycle()
@@ -3881,10 +3955,7 @@ object NativeExportUtils {
 
         val meta = parseTxnMeta(txn.note, if (txn.isInterState) "" else firm.state)
         val trans = parseTransportDetails(txn.transport)
-        val lines: List<BillLine> = try {
-            val type = object : TypeToken<List<BillLine>>() {}.type
-            GsonBuilder().create().fromJson(txn.itemsJson, type) ?: emptyList()
-        } catch (_: Exception) { emptyList() }
+        val lines: List<BillLine> = parseBillLines(txn.itemsJson)
 
         val ps = AppPrefs.getInvoicePrintSettings(context)
         val ts = AppPrefs.getTransactionSettings(context)
@@ -3946,7 +4017,7 @@ object NativeExportUtils {
         val totalTaxable = taxBd.netTaxable
         val totalTax = taxBd.netTax
         val discFactor = taxBd.discFactor
-        val hsnGroups = lines.groupBy { it.hsn.ifBlank { "NA" } to it.gst }.entries.take(10)
+        val hsnRows = buildHsnSummaryRows(lines, discFactor, taxBd.billTaxExtra, meta.billTaxPct)
         val bName = printingBank?.name?.takeIf { it.isNotBlank() } ?: firm.bank
         val bAc = printingBank?.ac?.takeIf { it.isNotBlank() } ?: firm.ac
         val bIfsc = printingBank?.ifsc?.takeIf { it.isNotBlank() } ?: firm.ifsc
@@ -4024,7 +4095,10 @@ object NativeExportUtils {
             return lines.map { l ->
                 val nameLines = wrapTextToWidth(l.name, m.boldP, colItemMaxW, maxLines = 2)
                 val cleanDesc = l.description.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" | ")
-                val descLines = if (cleanDesc.isNotBlank()) wrapTextToWidth(cleanDesc, m.descP, colItemMaxW - 6f, maxLines = 2) else emptyList()
+                val cDescParts = mutableListOf<String>()
+                if (cleanDesc.isNotBlank()) cDescParts.add(cleanDesc)
+                if (ps.showColFreeQty && l.freeQty > 0.0) cDescParts.add(formatFreeQtyTag(l, ps.amountGrouping))
+                val descLines = if (cDescParts.isNotEmpty()) wrapTextToWidth(cDescParts.joinToString(" | "), m.descP, colItemMaxW - 6f, maxLines = 2) else emptyList()
                 val batchStr = buildString {
                     if (l.batchNo.isNotBlank()) append("Batch: ${l.batchNo}")
                     if (l.batchNo.isNotBlank() && l.mfgDate.isNotBlank()) append("  |  ")
@@ -4074,8 +4148,8 @@ object NativeExportUtils {
                 (ps.showYouSaved && (lines.sumOf { it.discountAmt } + meta.billDiscAmt) > 0.01)
             if (hasPayOrSaveLine) h += 12f * m.s
             h += 11f * m.s // Amount in words
-            if (ps.showTaxDetails && taxCfg.gstEnabled && !isComp && hsnGroups.isNotEmpty()) {
-                h += 12f * m.s + 8.5f * m.s + hsnGroups.size * (10.2f * m.s) + 3f * m.s
+            if (ps.showTaxDetails && taxCfg.gstEnabled && !isComp && hsnRows.isNotEmpty()) {
+                h += 12f * m.s + 8.5f * m.s + hsnRows.size * (10.2f * m.s) + 3f * m.s
             }
             if (meta.addField1.isNotBlank() || meta.addField2.isNotBlank()) h += 10.5f * m.s
             if (ps.printDescription && meta.userNote.isNotBlank()) h += 11f * m.s
@@ -4254,7 +4328,7 @@ object NativeExportUtils {
             canvas.drawText(wrapTextToWidth(wordsLine, m.boldP, contentW, maxLines = 1).firstOrNull() ?: wordsLine, leftX, y, m.boldP)
             y += 11f * m.s
 
-            if (ps.showTaxDetails && taxCfg.gstEnabled && !isComp && hsnGroups.isNotEmpty()) {
+            if (ps.showTaxDetails && taxCfg.gstEnabled && !isComp && hsnRows.isNotEmpty()) {
                 val hRowH = 12f * m.s
                 canvas.drawRect(leftX, y, rightX, y + hRowH, m.softBgP)
                 val hBase = y + hRowH * 0.72f
@@ -4269,12 +4343,11 @@ object NativeExportUtils {
                 }
                 canvas.drawText("Total Tax", rightX - 4f, hBase, m.smallRightP)
                 y += hRowH + 8.5f * m.s
-                hsnGroups.forEach { (key, grp) ->
-                    val grpTaxable = AccountingEngine.round2(grp.sumOf { it.taxable } * discFactor)
-                    val grpTax = AccountingEngine.round2(grp.sumOf { it.tax } * discFactor)
-                    canvas.drawText(key.first.take(12), leftX + 4f, y, m.smallP)
-                    canvas.drawText("%.2f".format(grpTaxable), 200f, y, m.smallRightP)
-                    canvas.drawText(AccountingEngine.formatGstPct(key.second), 268f, y, m.smallRightP)
+                hsnRows.forEach { hRow ->
+                    val grpTax = hRow.tax
+                    canvas.drawText(hRow.label.take(14), leftX + 4f, y, m.smallP)
+                    canvas.drawText(if (hRow.taxable != null) "%.2f".format(hRow.taxable) else "-", 200f, y, m.smallRightP)
+                    canvas.drawText(if (hRow.ratePct != null) AccountingEngine.formatGstPct(hRow.ratePct) else "-", 268f, y, m.smallRightP)
                     if (txn.isInterState) {
                         canvas.drawText("%.2f".format(grpTax), 390f, y, m.smallRightP)
                     } else {
@@ -4401,10 +4474,12 @@ object NativeExportUtils {
             endScaledInvoicePage(pdf, page)
         }
 
-        val file = File(context.cacheDir, "${txn.type}_${txn.no.ifBlank { "Bill" }}.pdf")
+        val file = File(context.cacheDir, sanitizePdfFileName("", txn.type, txn.no))
         FileOutputStream(file).use { pdf.writeTo(it) }
         pdf.close()
         shareFile(context, file, "application/pdf", "Save / Share Invoice PDF")
+        } catch (e: Exception) {
+            showToastSafe(context, "Invoice PDF error: ${e.message}", Toast.LENGTH_LONG)
         } finally {
             logoBmp?.takeIf { !it.isRecycled }?.recycle()
             signBmp?.takeIf { !it.isRecycled }?.recycle()
@@ -4415,10 +4490,7 @@ object NativeExportUtils {
     fun generateThermalReceiptPdf(context: Context, firm: FirmEntity, txn: TxnEntity, printingBank: BankEntity? = null, party: PartyEntity? = null) {
         val meta = parseTxnMeta(txn.note, "")
         val trans = parseTransportDetails(txn.transport)
-        val lines: List<BillLine> = try {
-            val type = object : TypeToken<List<BillLine>>() {}.type
-            GsonBuilder().create().fromJson(txn.itemsJson, type) ?: emptyList()
-        } catch (_: Exception) { emptyList() }
+        val lines: List<BillLine> = parseBillLines(txn.itemsJson)
 
         val ps = AppPrefs.getInvoicePrintSettings(context)
         val gs = AppPrefs.getGeneralSettings(context)
@@ -4523,30 +4595,35 @@ object NativeExportUtils {
                 canvas.drawText("Batch:${l.batchNo} Mfg:${l.mfgDate}".take(34), 12f, y, leftText)
                 y += 10f
             }
-            val freeS = if (l.freeQty > 0.0) " +${formatIndianNumber(l.freeQty, 2, true, false)}F" else ""
+            val freeS = formatFreeQtyTag(l, grouping = false, shortThermal = true)
             val sub = if (hideAmt) "${l.qty} ${l.unit}$freeS" else "${l.qty} ${l.unit}$freeS x ${"%.2f".format(Locale.US, l.rate)} (GST ${AccountingEngine.formatGstPct(l.gst)})"
             canvas.drawText(sub, 10f, y, leftText)
             y += 12f
         }
 
         val thTaxBd = AccountingEngine.effectiveBillTaxBreakdown(txn)
-        val totalTax = thTaxBd.netTax
+        val thLineGst = AccountingEngine.round2((thTaxBd.netTax - thTaxBd.billTaxExtra).coerceAtLeast(0.0))
         canvas.drawLine(8f, y, width - 8f, y, linePaint)
         y += 12f
-        if (!hideAmt && taxCfg.gstEnabled && !isComp) {
+        if (!hideAmt && taxCfg.gstEnabled && !isComp && thLineGst > 0.005) {
             if (txn.isInterState) {
                 canvas.drawText("IGST", 10f, y, leftText)
-                canvas.drawText("%.2f".format(totalTax), width - 10f, y, rightText)
+                canvas.drawText("%.2f".format(thLineGst), width - 10f, y, rightText)
                 y += 11f
             } else {
                 canvas.drawText("CGST + SGST", 10f, y, leftText)
-                canvas.drawText("%.2f".format(totalTax), width - 10f, y, rightText)
+                canvas.drawText("%.2f".format(thLineGst), width - 10f, y, rightText)
                 y += 11f
             }
         }
         if (!hideAmt && meta.billDiscAmt > 0.0) {
             canvas.drawText("Bill Disc", 10f, y, leftText)
             canvas.drawText("-%.2f".format(meta.billDiscAmt), width - 10f, y, rightText)
+            y += 11f
+        }
+        if (!hideAmt && taxCfg.gstEnabled && !isComp && thTaxBd.billTaxExtra > 0.009) {
+            canvas.drawText("Bill Tax (${AccountingEngine.formatGstPct(meta.billTaxPct)})", 10f, y, leftText)
+            canvas.drawText("%.2f".format(thTaxBd.billTaxExtra), width - 10f, y, rightText)
             y += 11f
         }
         if (!hideAmt && txn.extraCharge != 0.0) {
@@ -4600,10 +4677,12 @@ object NativeExportUtils {
         canvas.drawText(ps.thermalFooterText.ifBlank { "Thank You! Visit Again" }, width / 2f, y, centerSmall)
 
         pdfDoc.finishPage(page)
-        val file = File(context.cacheDir, "Thermal_${txn.type}_${txn.no.ifBlank { "Bill" }}.pdf")
+        val file = File(context.cacheDir, sanitizePdfFileName("Thermal", txn.type, txn.no))
         FileOutputStream(file).use { pdfDoc.writeTo(it) }
         pdfDoc.close()
         shareFile(context, file, "application/pdf", "Share Thermal 80mm Receipt")
+        } catch (e: Exception) {
+            showToastSafe(context, "Thermal PDF error: ${e.message}", Toast.LENGTH_LONG)
         } finally {
             thLogo?.takeIf { !it.isRecycled }?.recycle()
             thSign?.takeIf { !it.isRecycled }?.recycle()
@@ -4808,6 +4887,7 @@ object NativeExportUtils {
 
     fun generateRateCardPdf(context: Context, firm: FirmEntity, items: List<ItemEntity>, isWholesale: Boolean) {
         var logoBmp: Bitmap? = null
+        var pdfDocRef: PdfDocument? = null
         try {
             val hiddenIds = com.salab.accounting.ui.AppPrefs.getRateCardHiddenItemIds(context, firm.id)
             val printableItems = items.filterNot { it.id in hiddenIds }
@@ -4991,6 +5071,7 @@ object NativeExportUtils {
 
             val totalPages = pages.size
             val pdf = PdfDocument()
+            pdfDocRef = pdf
 
             pages.forEachIndexed { pIdx, pItems ->
                 val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW.toInt(), pageH.toInt(), pIdx + 1).create())
@@ -5086,7 +5167,7 @@ object NativeExportUtils {
                                 // Subtle vertical column separators matching clean table grid
                                 canvas.drawLine(colPackX - 6f, y, colPackX - 6f, y + el.height, hairline)
                                 canvas.drawLine(colRemX - 6f, y, colRemX - 6f, y + el.height, hairline)
-                                val rObj = el.row!!
+                                val rObj = el.row ?: return@forEach
                                 val rateStr = "₹${fmtRateCardNum(rObj.rate)}"
                                 el.sizeLines.forEachIndexed { i, t ->
                                     canvas.drawText(t, colSizeX, y + rowPadV + (i + 1) * lineH - 2.4f, cellSizePaint)
@@ -5126,6 +5207,7 @@ object NativeExportUtils {
             showToastSafe(context, "Rate Card PDF error: ${e.message}", Toast.LENGTH_LONG)
         } finally {
             logoBmp?.takeIf { !it.isRecycled }?.recycle()
+            try { pdfDocRef?.close() } catch (_: Exception) {}
         }
     }
 
@@ -5159,7 +5241,7 @@ object NativeExportUtils {
                 append(t.type)
                 if (t.no.isNotBlank()) append(" #${t.no}")
                 if (t.type == "Transfer") append(" (${t.partyName})")
-                else if (cleanNote.isNotBlank() && t.type in setOf("Sale Return", "Purchase Return")) append(" • ${cleanNote.take(18)}")
+                else if (cleanNote.isNotBlank() && t.type in setOf("Sale Return", "Purchase Return", "Opening Adj")) append(" • ${cleanNote.take(24)}")
             }.trim()
             rows.add(listOf(
                 t.date,
@@ -5307,6 +5389,7 @@ object NativeExportUtils {
     ) {
         var logoBmp: Bitmap? = null
         var signBmp: Bitmap? = null
+        var pdfDocRef: PdfDocument? = null
         try {
             val gs = AppPrefs.getGeneralSettings(context)
             val ps = AppPrefs.getInvoicePrintSettings(context)
@@ -5362,6 +5445,7 @@ object NativeExportUtils {
             signBmp = if (effBankSign) FirmMediaStore.loadBitmap(context, firm.id, "sign") else null
 
             val pdf = PdfDocument()
+            pdfDocRef = pdf
             val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, 1).create())
             val canvas = page.canvas
             var y = 30f
@@ -5592,6 +5676,7 @@ object NativeExportUtils {
         } finally {
             logoBmp?.takeIf { !it.isRecycled }?.recycle()
             signBmp?.takeIf { !it.isRecycled }?.recycle()
+            try { pdfDocRef?.close() } catch (_: Exception) {}
         }
     }
 
@@ -5637,6 +5722,7 @@ object NativeExportUtils {
         val variant = AccountingEngine.parseProdVariant(prod)
         val payMode = AccountingEngine.parseProdPayMode(prod)
         val bankName = AccountingEngine.parseProdBankName(prod)
+        val godownName = AccountingEngine.parseProdGodownName(prod.note)
         val cleanNote = AccountingEngine.stripInternalTags(prod.note).trim()
         val (mats, extras) = resolveProductionSlipData(prod, bom)
         val rmTotal = AccountingEngine.round2(mats.sumOf { it.qty * it.rate })
@@ -5648,6 +5734,7 @@ object NativeExportUtils {
         sb.appendLine("Date: ${formatDateDashDdMmYyyy(prod.date)}")
         sb.appendLine("Product: ${prod.fgName}${if (variant.isNotBlank()) " ($variant)" else ""}")
         sb.appendLine("Qty Produced: ${fmtProdQty(prod.qtyProduced)} $unitLbl")
+        if (godownName.isNotBlank()) sb.appendLine("Godown: $godownName")
         sb.appendLine("Overhead Mode: $payMode${if (bankName.isNotBlank()) " ($bankName)" else ""}")
         if (mats.isNotEmpty()) {
             sb.appendLine("-------------------")
@@ -5697,6 +5784,7 @@ object NativeExportUtils {
     ) {
         var logoBmp: Bitmap? = null
         var signBmp: Bitmap? = null
+        var pdfDocRef: PdfDocument? = null
         try {
             val gs = AppPrefs.getGeneralSettings(context)
             val ps = AppPrefs.getInvoicePrintSettings(context)
@@ -5707,6 +5795,7 @@ object NativeExportUtils {
             val variant = AccountingEngine.parseProdVariant(prod)
             val payMode = AccountingEngine.parseProdPayMode(prod)
             val bankName = AccountingEngine.parseProdBankName(prod)
+            val godownName = AccountingEngine.parseProdGodownName(prod.note)
             val cleanNote = AccountingEngine.stripInternalTags(prod.note).trim()
             val (mats, extras) = resolveProductionSlipData(prod, bom)
             val rmTotal = AccountingEngine.round2(mats.sumOf { it.qty * it.rate })
@@ -5770,6 +5859,7 @@ object NativeExportUtils {
             val cAmt = tRight
 
             val pdf = PdfDocument()
+            pdfDocRef = pdf
             var pageNo = 1
             var page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNo).create())
             var canvas = page.canvas
@@ -5883,8 +5973,9 @@ object NativeExportUtils {
                 add("Qty Produced: ${fmtProdQty(prod.qtyProduced)} $unitLbl")
                 if (fgItem != null && fgItem.hsn.isNotBlank()) add("HSN: ${fgItem.hsn}")
                 if (variant.isNotBlank()) add("Variant: $variant")
-            }.joinToString("   |   ")
-            canvas.drawText(subFg, tLeft + 12f, y + 49f, bodyP)
+                if (godownName.isNotBlank()) add("Godown: $godownName")
+            }.joinToString("  |  ")
+            canvas.drawText(wrapTextToWidth(subFg, bodyP, tW - 180f, maxLines = 1).firstOrNull().orEmpty(), tLeft + 12f, y + 49f, bodyP)
 
             canvas.drawText("UNIT COST / $unitLbl", tRight - 12f, y + 16f, Paint(lblP).apply { textAlign = Paint.Align.RIGHT; color = tealColor; typeface = pdfBoldTf })
             canvas.drawText(
@@ -6046,6 +6137,7 @@ object NativeExportUtils {
         } finally {
             logoBmp?.takeIf { !it.isRecycled }?.recycle()
             signBmp?.takeIf { !it.isRecycled }?.recycle()
+            try { pdfDocRef?.close() } catch (_: Exception) {}
         }
     }
 }

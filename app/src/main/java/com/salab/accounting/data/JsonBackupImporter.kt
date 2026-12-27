@@ -98,15 +98,41 @@ object JsonBackupImporter {
      * ALWAYS restores backup into brand-new separate firm(s) with fresh unique IDs and remapped
      * foreign keys so existing active firms are NEVER overwritten or disturbed.
      */
+    private data class InternalImportResult(
+        val summary: ImportSummary,
+        val applyPrefsAndMedia: () -> Unit
+    )
+
     suspend fun importAsNewFirms(
         jsonString: String,
         dao: AppDao,
         context: Context? = null,
-        customFirmNameOverride: String? = null
+        customFirmNameOverride: String? = null,
+        restoreGlobalSettings: Boolean = true
     ): ImportSummary {
+        val res = importAsNewFirmsInternal(
+            jsonString = jsonString,
+            dao = dao,
+            context = context,
+            customFirmNameOverride = customFirmNameOverride,
+            restoreGlobalSettings = restoreGlobalSettings
+        )
+        res.applyPrefsAndMedia()
+        return res.summary
+    }
+
+    private suspend fun importAsNewFirmsInternal(
+        jsonString: String,
+        dao: AppDao,
+        context: Context? = null,
+        customFirmNameOverride: String? = null,
+        restoreGlobalSettings: Boolean = true
+    ): InternalImportResult {
         val root = JsonParser.parseString(jsonString).asJsonObject
-        val firmsArr = root.getAsJsonArray("firms") ?: return ImportSummary(0, 0, 0, 0, 0, 0, null)
-        if (firmsArr.size() == 0) return ImportSummary(0, 0, 0, 0, 0, 0, null)
+        val emptySummary = ImportSummary(0, 0, 0, 0, 0, 0, null)
+        val firmsArr = root.getAsJsonArray("firms") ?: return InternalImportResult(emptySummary) {}
+        if (firmsArr.size() == 0) return InternalImportResult(emptySummary) {}
+        val pendingSideEffects = mutableListOf<() -> Unit>()
 
         val existingFirms = dao.getAllFirms()
         val existingMaxId = existingFirms.maxOfOrNull { it.id } ?: 0L
@@ -170,13 +196,18 @@ object JsonBackupImporter {
             val printBankName = mObj?.optString("printingBankName", "") ?: ""
             if (printBankName.isNotBlank()) printingBankNameByNewFirm[newFirmId] = printBankName
             if (context != null) {
-                if (logoB64.isNotBlank()) FirmMediaStore.saveImageFromBase64(context, logoB64, newFirmId, "logo")
-                if (signB64.isNotBlank()) FirmMediaStore.saveImageFromBase64(context, signB64, newFirmId, "sign")
-                if (root.has("firmPrefixes") && root.get("firmPrefixes").isJsonObject) {
+                val fpJson = if (root.has("firmPrefixes") && root.get("firmPrefixes").isJsonObject) {
                     val fpObj = root.getAsJsonObject("firmPrefixes")
                     if (fpObj.has(oldFirmId.toString()) && fpObj.get(oldFirmId.toString()).isJsonObject) {
+                        fpObj.getAsJsonObject(oldFirmId.toString())
+                    } else null
+                } else null
+                pendingSideEffects.add {
+                    if (logoB64.isNotBlank()) FirmMediaStore.saveImageFromBase64(context, logoB64, newFirmId, "logo")
+                    if (signB64.isNotBlank()) FirmMediaStore.saveImageFromBase64(context, signB64, newFirmId, "sign")
+                    if (fpJson != null) {
                         try {
-                            val fp = Gson().fromJson(fpObj.getAsJsonObject(oldFirmId.toString()), FirmPrefixes::class.java)
+                            val fp = Gson().fromJson(fpJson, FirmPrefixes::class.java)
                             if (fp != null) AppPrefs.setFirmPrefixes(context, newFirmId, fp)
                         } catch (_: Exception) {}
                     }
@@ -223,7 +254,7 @@ object JsonBackupImporter {
                 if (el.isJsonObject) {
                     try {
                         val meta = mg.fromJson(el, PartyExtraMeta::class.java)
-                        if (meta != null) AppPrefs.setPartyMeta(context, newPid, meta)
+                        if (meta != null) pendingSideEffects.add { AppPrefs.setPartyMeta(context, newPid, meta) }
                     } catch (_: Exception) {}
                 }
             }
@@ -270,7 +301,7 @@ object JsonBackupImporter {
                 if (el.isJsonObject) {
                     try {
                         val meta = mg.fromJson(el, ItemExtraMeta::class.java)
-                        if (meta != null) AppPrefs.setItemMeta(context, newIid, meta)
+                        if (meta != null) pendingSideEffects.add { AppPrefs.setItemMeta(context, newIid, meta) }
                     } catch (_: Exception) {}
                 }
             }
@@ -286,8 +317,9 @@ object JsonBackupImporter {
                     if (el.isJsonObject) {
                         val obj = el.asJsonObject
                         val oldIid = obj.optLong("itemId", 0L)
-                        if (oldIid != 0L && itemIdMap.containsKey(oldIid)) {
-                            obj.addProperty("itemId", itemIdMap[oldIid]!!)
+                        val mappedIid = if (oldIid != 0L) itemIdMap[oldIid] else null
+                        if (mappedIid != null) {
+                            obj.addProperty("itemId", mappedIid)
                         }
                     }
                 }
@@ -418,7 +450,7 @@ object JsonBackupImporter {
             if (context != null) {
                 val targetPrintName = printingBankNameByNewFirm[newFirmId]
                 if (targetPrintName != null && targetPrintName.equals(bankName, ignoreCase = true)) {
-                    AppPrefs.setPrintingBankId(context, newFirmId, newBankId)
+                    pendingSideEffects.add { AppPrefs.setPrintingBankId(context, newFirmId, newBankId) }
                 }
             }
         }
@@ -520,8 +552,10 @@ object JsonBackupImporter {
 
         // 12. Restore app settings (except PIN) & per-firm extended preferences (custom GST slabs, Rate Card hidden list, FY lock date, reconciled txns, opening audit log, edit/delete audit trail)
         if (context != null) {
-            val gSettings = Gson()
-            if (root.has("generalSettings") && root.get("generalSettings").isJsonObject) {
+            val applySettingsAndPerFirmPrefs: () -> Unit = {
+                if (restoreGlobalSettings) {
+                    val gSettings = Gson()
+                    if (root.has("generalSettings") && root.get("generalSettings").isJsonObject) {
                 try {
                     val gs = gSettings.fromJson(root.getAsJsonObject("generalSettings"), com.salab.accounting.ui.GeneralSettings::class.java)
                     if (gs != null) {
@@ -672,7 +706,8 @@ object JsonBackupImporter {
                     )
                 } catch (_: Exception) {}
             }
-            val rcObj = if (root.has("rateCardHiddenItems") && root.get("rateCardHiddenItems").isJsonObject) root.getAsJsonObject("rateCardHiddenItems") else null
+                }
+                val rcObj = if (root.has("rateCardHiddenItems") && root.get("rateCardHiddenItems").isJsonObject) root.getAsJsonObject("rateCardHiddenItems") else null
             val lockObj = if (root.has("firmLockDates") && root.get("firmLockDates").isJsonObject) root.getAsJsonObject("firmLockDates") else null
             val recObj = if (root.has("reconciledTxnIds") && root.get("reconciledTxnIds").isJsonObject) root.getAsJsonObject("reconciledTxnIds") else null
             val auditObj = if (root.has("openingAuditLogs") && root.get("openingAuditLogs").isJsonObject) root.getAsJsonObject("openingAuditLogs") else null
@@ -716,9 +751,11 @@ object JsonBackupImporter {
                     if (mappedEditAudits.isNotEmpty()) AppPrefs.setAuditLogs(context, newFid, mappedEditAudits)
                 }
             }
+            }
+            pendingSideEffects.add(applySettingsAndPerFirmPrefs)
         }
 
-        return ImportSummary(
+        val summary = ImportSummary(
             firms = newFirms.size,
             parties = parties.size,
             items = items.size,
@@ -727,6 +764,12 @@ object JsonBackupImporter {
             banks = banks.size,
             firstFirmId = newFirms.firstOrNull()?.id,
             restoredFirmNames = restoredNames
+        )
+        return InternalImportResult(
+            summary = summary,
+            applyPrefsAndMedia = {
+                pendingSideEffects.forEach { it() }
+            }
         )
     }
 
@@ -800,19 +843,23 @@ object JsonBackupImporter {
             }
             val openingBanksTotal = updatedBanks.sumOf { it.opening } + carriedUnassignedViaOpeningTxn
 
-            // STEP 3: Optional in-app archive copy (separate firm so active firm starts fresh)
+            // STEP 3..9: Archive copy (if enabled) + FY rollover run atomically inside one DB transaction;
+            // Archive media & per-firm prefs are written ONLY after the DB transaction commits.
+            var archiveResult: InternalImportResult? = null
             var archivedName = ""
-            if (keepArchiveCopy) {
-                val archSum = importAsNewFirms(
-                    jsonString = backupRes.jsonString,
-                    dao = dao,
-                    context = context,
-                    customFirmNameOverride = "${firm.name} ($cleanClosing Archive)"
-                )
-                archivedName = archSum.restoredFirmNames.firstOrNull() ?: ""
-            }
 
             val applyRollover: suspend () -> Unit = {
+                if (keepArchiveCopy) {
+                    val archRes = importAsNewFirmsInternal(
+                        jsonString = backupRes.jsonString,
+                        dao = dao,
+                        context = context,
+                        customFirmNameOverride = "${firm.name} ($cleanClosing Archive)",
+                        restoreGlobalSettings = false
+                    )
+                    archiveResult = archRes
+                    archivedName = archRes.summary.restoredFirmNames.firstOrNull() ?: ""
+                }
                 // STEP 4: Bake live closing bank balances into opening balances
                 if (updatedBanks.isNotEmpty()) {
                     dao.insertBanks(updatedBanks)
@@ -874,6 +921,7 @@ object JsonBackupImporter {
                 dao.insertFirm(firm.copy(invStart = 1))
             }
             if (db != null) db.withTransaction { applyRollover() } else applyRollover()
+            archiveResult?.applyPrefsAndMedia?.invoke()
             AppPrefs.setReconciledTxnIds(context, firm.id, emptySet())
             AppPrefs.setFirmActiveFy(context, firm.id, cleanNext)
             AppPrefs.resetOpeningPurchRatesForItems(context, dao.getItemsForFirm(firm.id))

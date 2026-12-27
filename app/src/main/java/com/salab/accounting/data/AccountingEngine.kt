@@ -3,6 +3,8 @@ package com.salab.accounting.data
 import java.util.Locale
 import java.security.SecureRandom
 import java.security.MessageDigest
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 import androidx.room.withTransaction
 import com.google.gson.Gson
@@ -42,9 +44,14 @@ object AccountingEngine {
 
     fun round2(value: Double): Double = round(value * 100.0) / 100.0
 
-    // ---------- APP PIN SECURITY (PURE JVM SALTED SHA-256 + ESCALATING LOCKOUT) ----------
+    // ---------- APP PIN SECURITY (PURE JVM SALTED PBKDF2-HMAC-SHA1 v3$ + v2$ COMPAT + ESCALATING LOCKOUT) ----------
 
-    private const val PIN_HASH_PREFIX = "v2$"
+    private const val PIN_HASH_PREFIX_V2 = "v2$"
+    private const val PIN_HASH_PREFIX_V3 = "v3$"
+    const val PIN_PBKDF2_ITERATIONS = 100_000
+    private const val PIN_PBKDF2_MIN_ITERATIONS = 10_000
+    private const val PIN_PBKDF2_MAX_ITERATIONS = 1_000_000
+    private const val PIN_PBKDF2_KEY_BITS = 256
     private val secureRng = SecureRandom()
 
     data class PinLockoutState(
@@ -55,14 +62,39 @@ object AccountingEngine {
     fun isValidFourDigitPin(pin: String): Boolean =
         pin.length == 4 && pin.all { it in '0'..'9' }
 
-    fun isHashedPinToken(token: String): Boolean {
+    private fun isLowerHex(s: String): Boolean =
+        s.isNotEmpty() && s.all { it.isDigit() || it in 'a'..'f' }
+
+    fun isV2HashedPinToken(token: String): Boolean {
         val parts = token.split("$")
         return parts.size == 3 &&
-            token.startsWith(PIN_HASH_PREFIX) &&
+            token.startsWith(PIN_HASH_PREFIX_V2) &&
             parts[1].length >= 16 &&
             parts[2].length == 64 &&
-            parts[1].all { it.isDigit() || it in 'a'..'f' } &&
-            parts[2].all { it.isDigit() || it in 'a'..'f' }
+            isLowerHex(parts[1]) &&
+            isLowerHex(parts[2])
+    }
+
+    fun isV3HashedPinToken(token: String): Boolean {
+        val parts = token.split("$")
+        if (parts.size != 4 || !token.startsWith(PIN_HASH_PREFIX_V3)) return false
+        val iters = parts[1].toIntOrNull() ?: return false
+        return iters in PIN_PBKDF2_MIN_ITERATIONS..PIN_PBKDF2_MAX_ITERATIONS &&
+            parts[2].length >= 32 &&
+            parts[2].length % 2 == 0 &&
+            parts[3].length == 64 &&
+            isLowerHex(parts[2]) &&
+            isLowerHex(parts[3])
+    }
+
+    fun isHashedPinToken(token: String): Boolean =
+        isV3HashedPinToken(token) || isV2HashedPinToken(token)
+
+    fun needsPinHashUpgrade(token: String): Boolean {
+        if (token.isBlank()) return false
+        if (!isV3HashedPinToken(token)) return true
+        val iters = token.split("$").getOrNull(1)?.toIntOrNull() ?: return true
+        return iters < PIN_PBKDF2_ITERATIONS
     }
 
     fun constantTimeEquals(a: String, b: String): Boolean {
@@ -82,6 +114,18 @@ object AccountingEngine {
         return String(out)
     }
 
+    private fun hexToBytes(hex: String): ByteArray {
+        val clean = hex.lowercase(Locale.US)
+        require(clean.length % 2 == 0 && isLowerHex(clean)) { "Invalid hex salt" }
+        val out = ByteArray(clean.length / 2)
+        for (i in out.indices) {
+            val hi = clean[i * 2].digitToInt(16)
+            val lo = clean[i * 2 + 1].digitToInt(16)
+            out[i] = ((hi shl 4) or lo).toByte()
+        }
+        return out
+    }
+
     private fun sha256PinHex(saltHex: String, pin: String): String {
         val md = MessageDigest.getInstance("SHA-256")
         md.update(saltHex.toByteArray(Charsets.UTF_8))
@@ -90,7 +134,18 @@ object AccountingEngine {
         return bytesToHexLower(md.digest())
     }
 
-    fun hashPin(pin: String, saltHexOverride: String? = null): String {
+    private fun pbkdf2PinHex(saltHex: String, pin: String, iterations: Int): String {
+        val saltBytes = hexToBytes(saltHex)
+        val spec = PBEKeySpec(pin.toCharArray(), saltBytes, iterations, PIN_PBKDF2_KEY_BITS)
+        return try {
+            val skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1")
+            bytesToHexLower(skf.generateSecret(spec).encoded)
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    fun hashPinV2Legacy(pin: String, saltHexOverride: String? = null): String {
         require(isValidFourDigitPin(pin)) { "PIN must be 4 digits" }
         val saltHex = if (!saltHexOverride.isNullOrBlank()) {
             saltHexOverride.lowercase(Locale.US)
@@ -99,20 +154,48 @@ object AccountingEngine {
             secureRng.nextBytes(salt)
             bytesToHexLower(salt)
         }
-        return PIN_HASH_PREFIX + saltHex + "$" + sha256PinHex(saltHex, pin)
+        return PIN_HASH_PREFIX_V2 + saltHex + "$" + sha256PinHex(saltHex, pin)
+    }
+
+    fun hashPin(pin: String, saltHexOverride: String? = null, iterations: Int = PIN_PBKDF2_ITERATIONS): String {
+        require(isValidFourDigitPin(pin)) { "PIN must be 4 digits" }
+        require(iterations in PIN_PBKDF2_MIN_ITERATIONS..PIN_PBKDF2_MAX_ITERATIONS) { "Invalid PBKDF2 iterations" }
+        val saltHex = if (!saltHexOverride.isNullOrBlank()) {
+            saltHexOverride.lowercase(Locale.US)
+        } else {
+            val salt = ByteArray(16)
+            secureRng.nextBytes(salt)
+            bytesToHexLower(salt)
+        }
+        return PIN_HASH_PREFIX_V3 + iterations + "$" + saltHex + "$" + pbkdf2PinHex(saltHex, pin, iterations)
     }
 
     fun verifyPinToken(enteredPin: String, storedToken: String): Boolean {
         if (enteredPin.isEmpty() || storedToken.isBlank()) return false
-        return if (isHashedPinToken(storedToken)) {
-            if (!isValidFourDigitPin(enteredPin)) return false
-            val parts = storedToken.split("$")
-            val saltHex = parts[1]
-            val expectedHex = parts[2]
-            constantTimeEquals(sha256PinHex(saltHex, enteredPin), expectedHex)
-        } else {
-            // Legacy plaintext fallback (migrated on first read by AppPrefs.getPin)
-            constantTimeEquals(enteredPin, storedToken)
+        return when {
+            isV3HashedPinToken(storedToken) -> {
+                if (!isValidFourDigitPin(enteredPin)) return false
+                val parts = storedToken.split("$")
+                val iters = parts[1].toIntOrNull() ?: return false
+                val saltHex = parts[2]
+                val expectedHex = parts[3]
+                try {
+                    constantTimeEquals(pbkdf2PinHex(saltHex, enteredPin, iters), expectedHex)
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            isV2HashedPinToken(storedToken) -> {
+                if (!isValidFourDigitPin(enteredPin)) return false
+                val parts = storedToken.split("$")
+                val saltHex = parts[1]
+                val expectedHex = parts[2]
+                constantTimeEquals(sha256PinHex(saltHex, enteredPin), expectedHex)
+            }
+            else -> {
+                // Legacy plaintext fallback (migrated on first read by AppPrefs.getPin)
+                constantTimeEquals(enteredPin, storedToken)
+            }
         }
     }
 
@@ -1821,6 +1904,16 @@ object AccountingEngine {
         return gson.toJson(gMap)
     }
 
+    fun findGodownActiveStockItems(items: List<ItemEntity>, godownName: String): List<Pair<ItemEntity, Double>> {
+        val clean = godownName.trim()
+        if (clean.isEmpty()) return emptyList()
+        return items.mapNotNull { itm ->
+            val gMap = parseGodownMap(itm.godownStocksJson)
+            val qty = gMap.entries.firstOrNull { it.key.trim().equals(clean, ignoreCase = true) }?.value ?: 0.0
+            if (abs(qty) > 0.0001) itm to round2(qty) else null
+        }
+    }
+
     fun resolveFreeQtyVariant(freeVariantName: String?, activeVariantKeys: Collection<String>): String {
         val explicit = freeVariantName?.trim().orEmpty()
         if (explicit.isNotEmpty()) return explicit
@@ -2383,7 +2476,7 @@ object AccountingEngine {
             .values
             .forEach { grp ->
                 if (grp.size > 1) {
-                    val keep = grp.maxByOrNull { it.id }!!
+                    val keep = grp.maxByOrNull { it.id } ?: return@forEach
                     grp.filter { it.id != keep.id }.forEach { duplicates.add(it) }
                 }
             }
@@ -2400,9 +2493,10 @@ object AccountingEngine {
             val sameSlot = existingForFirm.filter {
                 it.fgId == rawBom.fgId && it.variantName.trim().equals(cleanVar, ignoreCase = true)
             }
+            val maxSlotId = sameSlot.maxByOrNull { it.id }?.id
             val canonicalId = when {
                 rawBom.id != 0L && sameSlot.any { it.id == rawBom.id } -> rawBom.id
-                sameSlot.isNotEmpty() -> sameSlot.maxByOrNull { it.id }!!.id
+                maxSlotId != null -> maxSlotId
                 rawBom.id != 0L -> rawBom.id
                 else -> nextId()
             }
@@ -2664,6 +2758,61 @@ object AccountingEngine {
         }
         dao.deleteProduction(latest)
         return affectedIds
+    }
+
+    suspend fun restoreProductionBatch(
+        db: AppDatabase,
+        prod: ProductionEntity,
+        linkedOverheadTxns: List<TxnEntity> = emptyList(),
+        openingRates: Map<Long, Double> = emptyMap()
+    ): Boolean {
+        val dao = db.dao()
+        var restored = false
+        db.withTransaction {
+            if (prod.id != 0L && dao.getProductionById(prod.id) != null) {
+                return@withTransaction
+            }
+            val defaultGdn = dao.getGodownsForFirm(prod.firmId).firstOrNull()?.name.orEmpty()
+            val prodFallbackGdn = parseProdGodownName(prod.note)
+            val used = parseProdUsedList(prod.note)
+            val legacyMatIds = mutableSetOf<Long>()
+            if (used.isNotEmpty()) {
+                used.filter { it.isFg }.forEach { fg ->
+                    val fgGdn = fg.godownName.orEmpty().ifBlank { prodFallbackGdn }
+                    applyStockDelta(dao, fg.itemId, fg.variantName, fg.qty, fgGdn, defaultGdn)
+                }
+                used.filter { !it.isFg }.forEach { rm ->
+                    val rmGdn = rm.godownName.orEmpty().ifBlank { prodFallbackGdn }
+                    applyStockDelta(dao, rm.itemId, rm.variantName, -rm.qty, rmGdn, defaultGdn)
+                }
+            } else {
+                val bom = dao.getBomById(prod.bomId)
+                val vName = parseProdVariant(prod).ifBlank { bom?.variantName ?: "" }
+                applyStockDelta(dao, prod.fgId, vName, prod.qtyProduced, prodFallbackGdn, defaultGdn)
+                if (bom != null && bom.outQty > 0.0) {
+                    val factor = prod.qtyProduced / bom.outQty
+                    com.salab.accounting.ui.parseBomMaterials(bom.materialsJson).forEach { m ->
+                        if (m.itemId > 0L) legacyMatIds.add(m.itemId)
+                        applyStockDelta(dao, m.itemId, m.variantName.orEmpty(), -m.qty * factor, prodFallbackGdn, defaultGdn)
+                    }
+                }
+            }
+            dao.insertProduction(prod)
+            linkedOverheadTxns.forEach { rawOh ->
+                val normOh = normalizeTxn(rawOh.copy(firmId = prod.firmId))
+                if (normOh.id == 0L || dao.getTxnById(normOh.id) == null) {
+                    dao.insertTxn(normOh)
+                }
+            }
+            val affectedIds = buildSet {
+                if (prod.fgId > 0L) add(prod.fgId)
+                used.forEach { if (it.itemId > 0L) add(it.itemId) }
+                addAll(legacyMatIds)
+            }
+            syncItemsMovingAvgCost(dao, prod.firmId, affectedIds, openingRates)
+            restored = true
+        }
+        return restored
     }
 
     suspend fun replaceProductionBatch(
