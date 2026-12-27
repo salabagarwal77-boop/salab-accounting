@@ -617,6 +617,70 @@ class AccountingEngineMathTest {
         assertTrue(AccountingEngine.isInterStateGst("", "09BRZPA7477E1Z5", "07-Delhi"))
         assertTrue(AccountingEngine.isInterStateGst("09-Uttar Pradesh", "", "", "27ABCDE1234F1Z5"))
         assertTrue(!AccountingEngine.isInterStateGst("09-Uttar Pradesh", "", "", ""))
-        assertEquals(36, AccountingEngine.GST_STATES_LIST.size)
+        assertEquals("97-Other Territory", AccountingEngine.resolveGstStateFromGstin("97ABCDE1234F1Z5"))
+        assertEquals("96-Foreign Country", AccountingEngine.normalizeGstState("Foreign Country", "09-Uttar Pradesh"))
+        assertTrue(AccountingEngine.isInterStateGst("09-Uttar Pradesh", "09BRZPA7477E1Z5", "96-Foreign Country"))
+        assertTrue(AccountingEngine.isInterStateGst("09-Uttar Pradesh", "09BRZPA7477E1Z5", "97-Other Territory"))
+        assertEquals(38, AccountingEngine.GST_STATES_LIST.size)
+    }
+
+    @Test
+    fun godownHelpers_seedTransferReverseAndCaseInsensitiveMerge() {
+        // Seed pre-delta stock on default godown when map is empty, then deduct from Shop
+        val seeded = AccountingEngine.applyGodownStockDeltaJson(
+            currentJson = "{}",
+            preDeltaStock = 50.0,
+            targetGodown = "Shop",
+            delta = -10.0,
+            defaultGodown = "Main"
+        )
+        val m1 = AccountingEngine.parseGodownMap(seeded)
+        assertEquals(50.0, m1["Main"] ?: 0.0, 0.001)
+        assertEquals(-10.0, m1["Shop"] ?: 0.0, 0.001)
+        assertEquals(40.0, m1.values.sum(), 0.001)
+
+        // Case-insensitive reverse merges into existing "Shop" key without duplicate
+        val reversed = AccountingEngine.applyGodownStockDeltaJson(
+            currentJson = seeded,
+            preDeltaStock = 40.0,
+            targetGodown = "shop",
+            delta = 10.0,
+            defaultGodown = "Main"
+        )
+        val m2 = AccountingEngine.parseGodownMap(reversed)
+        assertEquals(2, m2.size)
+        assertEquals(50.0, m2["Main"] ?: 0.0, 0.001)
+        assertEquals(0.0, m2["Shop"] ?: 0.0, 0.001)
+
+        // Empty stock seed does not add bogus zero entry for default godown
+        val freshIn = AccountingEngine.applyGodownStockDeltaJson("{}", 0.0, "Warehouse", 25.5, "Main")
+        val m3 = AccountingEngine.parseGodownMap(freshIn)
+        assertEquals(1, m3.size)
+        assertEquals(25.5, m3["Warehouse"] ?: 0.0, 0.001)
+    }
+
+    @Test
+    fun godownTag_roundTripAndStripInternalTags() {
+        val tagged = AccountingEngine.encodeGodownTag("Cash bill [PONO:42]", "Main Godown")
+        assertEquals("Main Godown", AccountingEngine.parseGodownName(tagged))
+        assertEquals("Main Godown", AccountingEngine.parseProdGodownName(tagged))
+        assertEquals("Cash bill", AccountingEngine.stripInternalTags(tagged))
+
+        // Re-encoding replaces previous tag cleanly; blank removes it
+        val replaced = AccountingEngine.encodeGodownTag(tagged, "Shop #2")
+        assertEquals("Shop #2", AccountingEngine.parseGodownName(replaced))
+        val cleared = AccountingEngine.encodeGodownTag(replaced, "")
+        assertEquals("", AccountingEngine.parseGodownName(cleared))
+        assertEquals("Cash bill [PONO:42]", cleared)
+    }
+
+    @Test
+    fun resolveFreeQtyVariant_prefersExplicitOrSingleAndProtectsMultiVariant() {
+        assertEquals("75", AccountingEngine.resolveFreeQtyVariant("75", listOf("70", "80")))
+        assertEquals("80", AccountingEngine.resolveFreeQtyVariant("", listOf("80")))
+        assertEquals("80", AccountingEngine.resolveFreeQtyVariant(null, listOf("80")))
+        // Multi-variant with blank freeVariantName must NOT mutate arbitrary first size
+        assertEquals("", AccountingEngine.resolveFreeQtyVariant("", listOf("70", "80")))
+        assertEquals("", AccountingEngine.resolveFreeQtyVariant(null, listOf("70", "80", "90")))
     }
 }
