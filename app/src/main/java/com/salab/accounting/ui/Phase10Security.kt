@@ -1,6 +1,11 @@
 package com.salab.accounting.ui
 
 import android.content.Context
+import kotlinx.coroutines.delay
+import com.salab.accounting.data.AccountingEngine
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -326,7 +331,10 @@ data class AuditLogEntry(
 
 object AppPrefs {
     private const val PREF_NAME = "salab_accounting_prefs"
+    private const val SECURITY_PREF_NAME = "salab_security_prefs"
     private const val KEY_PIN = "app_lock_pin"
+    private const val KEY_PIN_FAILED_ATTEMPTS = "pin_failed_attempts"
+    private const val KEY_PIN_LOCKOUT_UNTIL_MS = "pin_lockout_until_ms"
     private const val KEY_LAST_BACKUP = "last_backup_ts"
     private const val KEY_AUTO_BACKUP_MODE = "auto_backup_mode"
     private const val KEY_FAV_REPORTS = "fav_report_ids"
@@ -352,11 +360,93 @@ object AppPrefs {
     @Volatile var cachedQtyDecimalPlaces: Int = 4
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+    private fun securityPrefs(context: Context) = context.getSharedPreferences(SECURITY_PREF_NAME, Context.MODE_PRIVATE)
 
-    fun getPin(context: Context): String = prefs(context).getString(KEY_PIN, "") ?: ""
+    data class PinVerifyResult(
+        val ok: Boolean,
+        val remainingLockoutSeconds: Long,
+        val failedAttempts: Int
+    )
+
+    fun getPin(context: Context): String {
+        val sp = securityPrefs(context)
+        val stored = sp.getString(KEY_PIN, "") ?: ""
+        if (stored.isNotBlank()) {
+            return if (AccountingEngine.isHashedPinToken(stored)) {
+                stored
+            } else if (AccountingEngine.isValidFourDigitPin(stored)) {
+                val hashed = AccountingEngine.hashPin(stored)
+                sp.edit().putString(KEY_PIN, hashed).apply()
+                hashed
+            } else {
+                stored
+            }
+        }
+        // One-time migration of legacy plaintext PIN from backed-up prefs to excluded security prefs
+        val lp = prefs(context)
+        val legacy = lp.getString(KEY_PIN, "") ?: ""
+        if (legacy.isNotBlank()) {
+            val migrated = when {
+                AccountingEngine.isHashedPinToken(legacy) -> legacy
+                AccountingEngine.isValidFourDigitPin(legacy) -> AccountingEngine.hashPin(legacy)
+                else -> legacy
+            }
+            sp.edit().putString(KEY_PIN, migrated).apply()
+            lp.edit().remove(KEY_PIN).apply()
+            return migrated
+        }
+        return ""
+    }
 
     fun setPin(context: Context, pin: String) {
-        prefs(context).edit().putString(KEY_PIN, pin).apply()
+        val sp = securityPrefs(context)
+        prefs(context).edit().remove(KEY_PIN).apply()
+        if (pin.isBlank()) {
+            sp.edit()
+                .remove(KEY_PIN)
+                .putInt(KEY_PIN_FAILED_ATTEMPTS, 0)
+                .putLong(KEY_PIN_LOCKOUT_UNTIL_MS, 0L)
+                .apply()
+        } else {
+            val token = when {
+                AccountingEngine.isHashedPinToken(pin) -> pin
+                AccountingEngine.isValidFourDigitPin(pin) -> AccountingEngine.hashPin(pin)
+                else -> return
+            }
+            sp.edit()
+                .putString(KEY_PIN, token)
+                .putInt(KEY_PIN_FAILED_ATTEMPTS, 0)
+                .putLong(KEY_PIN_LOCKOUT_UNTIL_MS, 0L)
+                .apply()
+        }
+    }
+
+    fun getPinFailedAttempts(context: Context): Int =
+        securityPrefs(context).getInt(KEY_PIN_FAILED_ATTEMPTS, 0).coerceAtLeast(0)
+
+    fun getPinLockoutRemainingSeconds(context: Context): Long {
+        val untilMs = securityPrefs(context).getLong(KEY_PIN_LOCKOUT_UNTIL_MS, 0L)
+        return AccountingEngine.remainingPinLockoutSeconds(System.currentTimeMillis(), untilMs)
+    }
+
+    fun verifyPinWithLockout(context: Context, candidatePin: String, fallbackExpected: String = ""): PinVerifyResult {
+        val now = System.currentTimeMillis()
+        val sp = securityPrefs(context)
+        val curFails = sp.getInt(KEY_PIN_FAILED_ATTEMPTS, 0).coerceAtLeast(0)
+        val lockUntil = sp.getLong(KEY_PIN_LOCKOUT_UNTIL_MS, 0L)
+        val activeRem = AccountingEngine.remainingPinLockoutSeconds(now, lockUntil)
+        if (activeRem > 0L) {
+            return PinVerifyResult(ok = false, remainingLockoutSeconds = activeRem, failedAttempts = curFails)
+        }
+        val expectedToken = getPin(context).ifBlank { fallbackExpected }
+        val matched = AccountingEngine.verifyPinToken(candidatePin, expectedToken)
+        val next = AccountingEngine.nextPinLockoutState(curFails, matched, now)
+        sp.edit()
+            .putInt(KEY_PIN_FAILED_ATTEMPTS, next.failedAttempts)
+            .putLong(KEY_PIN_LOCKOUT_UNTIL_MS, next.lockoutUntilMs)
+            .apply()
+        val nextRem = AccountingEngine.remainingPinLockoutSeconds(now, next.lockoutUntilMs)
+        return PinVerifyResult(ok = matched, remainingLockoutSeconds = nextRem, failedAttempts = next.failedAttempts)
     }
 
     fun getActiveFirmId(context: Context): Long = prefs(context).getLong(KEY_ACTIVE_FIRM_ID, 0L)
@@ -607,7 +697,15 @@ object AppPrefs {
     fun getGeneralSettings(context: Context): GeneralSettings {
         val raw = prefs(context).getString(KEY_GENERAL_SETTINGS, "") ?: ""
         val parsed = if (raw.isBlank()) GeneralSettings() else try {
-            metaGson.fromJson(raw, GeneralSettings::class.java) ?: GeneralSettings()
+            val g = metaGson.fromJson(raw, GeneralSettings::class.java) ?: GeneralSettings()
+            @Suppress("USELESS_ELVIS")
+            g.copy(
+                appLanguage = (g.appLanguage ?: "").ifBlank { "English" },
+                businessCurrency = (g.businessCurrency ?: "").ifBlank { "₹" },
+                decimalPlaces = g.decimalPlaces.coerceIn(0, 4),
+                dateFormat = (g.dateFormat ?: "").ifBlank { "dd/MM/yyyy" },
+                appTheme = (g.appTheme ?: "").ifBlank { "Trending" }
+            )
         } catch (_: Exception) {
             GeneralSettings()
         }
@@ -633,7 +731,19 @@ object AppPrefs {
         val raw = prefs(context).getString(KEY_TRANSACTION_SETTINGS, "") ?: ""
         if (raw.isBlank()) return TransactionSettings()
         return try {
-            metaGson.fromJson(raw, TransactionSettings::class.java) ?: TransactionSettings()
+            val t = metaGson.fromJson(raw, TransactionSettings::class.java) ?: TransactionSettings()
+            @Suppress("USELESS_ELVIS")
+            t.copy(
+                countLabel = (t.countLabel ?: "").ifBlank { "Count" },
+                roundOffMethod = (t.roundOffMethod ?: "").ifBlank { "Nearest" },
+                roundOffTo = t.roundOffTo.coerceAtLeast(1),
+                shareTxnAs = (t.shareTxnAs ?: "").ifBlank { "Share as PDF" },
+                defaultPaymentTermsDays = t.defaultPaymentTermsDays.coerceAtLeast(0),
+                termsText = t.termsText ?: "Goods once sold will not be taken back.\nAll disputes subject to local jurisdiction.",
+                additionalField1Label = (t.additionalField1Label ?: "").ifBlank { "Broker Name" },
+                additionalField2Label = (t.additionalField2Label ?: "").ifBlank { "Salesman" },
+                additionalChargeLabel = (t.additionalChargeLabel ?: "").ifBlank { "Packing / Freight" }
+            )
         } catch (_: Exception) {
             TransactionSettings()
         }
@@ -647,7 +757,22 @@ object AppPrefs {
         val raw = prefs(context).getString("firm_prefixes_$firmId", "") ?: ""
         if (raw.isBlank()) return FirmPrefixes()
         return try {
-            metaGson.fromJson(raw, FirmPrefixes::class.java) ?: FirmPrefixes()
+            val p = metaGson.fromJson(raw, FirmPrefixes::class.java) ?: FirmPrefixes()
+            @Suppress("USELESS_ELVIS")
+            p.copy(
+                saleInvoice = p.saleInvoice ?: "",
+                creditNote = p.creditNote ?: "",
+                saleOrder = p.saleOrder ?: "",
+                purchaseOrder = p.purchaseOrder ?: "",
+                estimate = p.estimate ?: "",
+                deliveryChallan = p.deliveryChallan ?: "",
+                paymentIn = p.paymentIn ?: "",
+                saleFa = p.saleFa ?: "",
+                proformaInvoice = p.proformaInvoice ?: "",
+                purchase = p.purchase ?: "",
+                debitNote = p.debitNote ?: "",
+                paymentOut = p.paymentOut ?: ""
+            )
         } catch (_: Exception) {
             FirmPrefixes()
         }
@@ -662,7 +787,15 @@ object AppPrefs {
         if (raw.isBlank()) return TaxGstSettings()
         return try {
             val parsed = metaGson.fromJson(raw, TaxGstSettings::class.java) ?: TaxGstSettings()
-            if (parsed.taxSlabs.isEmpty()) parsed.copy(taxSlabs = listOf(0.0, 5.0, 12.0, 18.0, 28.0)) else parsed
+            @Suppress("USELESS_ELVIS")
+            val rawSlabs = parsed.taxSlabs ?: emptyList()
+            val cleanSlabs = rawSlabs.filter { it.isFinite() && it in 0.0..100.0 }.distinct().sorted()
+                .ifEmpty { listOf(0.0, 5.0, 12.0, 18.0, 28.0) }
+            parsed.copy(
+                taxSlabs = cleanSlabs,
+                tcsDefaultPct = if (parsed.tcsDefaultPct.isFinite()) parsed.tcsDefaultPct.coerceIn(0.0, 50.0) else 0.0,
+                tdsDefaultPct = if (parsed.tdsDefaultPct.isFinite()) parsed.tdsDefaultPct.coerceIn(0.0, 50.0) else 0.0
+            )
         } catch (_: Exception) {
             TaxGstSettings()
         }
@@ -693,7 +826,16 @@ object AppPrefs {
     fun getItemSettings(context: Context): ItemSettings {
         val raw = prefs(context).getString(KEY_ITEM_SETTINGS, "") ?: ""
         val parsed = if (raw.isBlank()) ItemSettings() else try {
-            metaGson.fromJson(raw, ItemSettings::class.java) ?: ItemSettings()
+            val s = metaGson.fromJson(raw, ItemSettings::class.java) ?: ItemSettings()
+            @Suppress("USELESS_ELVIS")
+            s.copy(
+                itemType = (s.itemType ?: "").ifBlank { "Products and Services" },
+                defaultUnit = (s.defaultUnit ?: "").trim().ifBlank { "Box" },
+                qtyDecimalPlaces = s.qtyDecimalPlaces.coerceIn(0, 4),
+                customField1Label = (s.customField1Label ?: "").trim().ifBlank { "Brand" },
+                customField2Label = (s.customField2Label ?: "").trim().ifBlank { "Material" },
+                descriptionLabel = (s.descriptionLabel ?: "").trim().ifBlank { "Description" }
+            )
         } catch (_: Exception) {
             ItemSettings()
         }
@@ -957,20 +1099,37 @@ fun PinLockScreen(
     expectedPin: String,
     onUnlocked: () -> Unit
 ) {
+    val context = LocalContext.current
     var entered by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf("") }
+    var lockoutSec by remember { mutableStateOf(AppPrefs.getPinLockoutRemainingSeconds(context)) }
+
+    LaunchedEffect(lockoutSec) {
+        if (lockoutSec > 0L) {
+            delay(1000L)
+            lockoutSec = AppPrefs.getPinLockoutRemainingSeconds(context)
+            if (lockoutSec == 0L) errorMsg = ""
+        }
+    }
 
     fun pushDigit(d: String) {
+        if (lockoutSec > 0L) return
         if (entered.length < 4) {
             val next = entered + d
             entered = next
             errorMsg = ""
             if (next.length == 4) {
-                if (next == expectedPin) {
+                val res = AppPrefs.verifyPinWithLockout(context, next, expectedPin)
+                if (res.ok) {
                     onUnlocked()
                 } else {
-                    errorMsg = "Galat PIN, dobara try karein"
                     entered = ""
+                    lockoutSec = res.remainingLockoutSeconds
+                    errorMsg = if (res.remainingLockoutSeconds > 0L) {
+                        "Bahut galat tries (${res.failedAttempts}). ${res.remainingLockoutSeconds}s baad try karein."
+                    } else {
+                        "Galat PIN, dobara try karein (${res.failedAttempts}/5)"
+                    }
                 }
             }
         }
@@ -1004,7 +1163,10 @@ fun PinLockScreen(
                 }
             }
 
-            if (errorMsg.isNotBlank()) {
+            if (lockoutSec > 0L) {
+                Spacer(Modifier.height(10.dp))
+                Text("Locked: ${lockoutSec}s baad dobara try karein", color = SaleRed, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            } else if (errorMsg.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
                 Text(errorMsg, color = SaleRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -1022,6 +1184,7 @@ fun PinLockScreen(
                         row.forEach { digit ->
                             Button(
                                 onClick = { pushDigit(digit) },
+                                enabled = lockoutSec == 0L,
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(containerColor = CardWhite, contentColor = TextDark),
                                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
@@ -1036,6 +1199,7 @@ fun PinLockScreen(
                     Spacer(Modifier.size(68.dp))
                     Button(
                         onClick = { pushDigit("0") },
+                        enabled = lockoutSec == 0L,
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = CardWhite, contentColor = TextDark),
                         elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
@@ -1062,8 +1226,38 @@ fun AppPinSettingsDialog(
     onSaved: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val hasExisting = currentPin.isNotBlank()
+    var currentInput by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
+    var errMsg by remember { mutableStateOf("") }
+    var lockoutSec by remember { mutableStateOf(AppPrefs.getPinLockoutRemainingSeconds(context)) }
+
+    LaunchedEffect(lockoutSec) {
+        if (lockoutSec > 0L) {
+            delay(1000L)
+            lockoutSec = AppPrefs.getPinLockoutRemainingSeconds(context)
+            if (lockoutSec == 0L) errMsg = ""
+        }
+    }
+
+    fun checkExistingPin(): Boolean {
+        if (!hasExisting) return true
+        if (currentInput.length != 4) {
+            errMsg = "Pehle current 4-digit PIN dalein"
+            return false
+        }
+        val res = AppPrefs.verifyPinWithLockout(context, currentInput, currentPin)
+        if (res.ok) return true
+        currentInput = ""
+        lockoutSec = res.remainingLockoutSeconds
+        errMsg = if (res.remainingLockoutSeconds > 0L) {
+            "Locked: ${res.remainingLockoutSeconds}s baad try karein"
+        } else {
+            "Current PIN galat hai (${res.failedAttempts}/5)"
+        }
+        return false
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1071,43 +1265,74 @@ fun AppPinSettingsDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    if (currentPin.isNotBlank()) "PIN Lock abhi ON hai." else "PIN Lock abhi OFF hai.",
+                    if (hasExisting) "PIN Lock abhi ON hai (salted SHA-256 protected)." else "PIN Lock abhi OFF hai.",
                     fontSize = 12.sp,
-                    color = if (currentPin.isNotBlank()) SuccessGreen else TextMuted
+                    color = if (hasExisting) SuccessGreen else TextMuted
                 )
+                if (hasExisting) {
+                    OutlinedTextField(
+                        value = currentInput,
+                        onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) { currentInput = it; errMsg = "" } },
+                        enabled = lockoutSec == 0L,
+                        label = { Text("Current 4-Digit PIN *") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 OutlinedTextField(
                     value = newPin,
-                    onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) newPin = it },
+                    onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) { newPin = it; errMsg = "" } },
+                    enabled = lockoutSec == 0L,
                     label = { Text("New 4-Digit PIN") },
                     singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = confirmPin,
-                    onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) confirmPin = it },
+                    onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) { confirmPin = it; errMsg = "" } },
+                    enabled = lockoutSec == 0L,
                     label = { Text("Confirm 4-Digit PIN") },
                     singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (lockoutSec > 0L) {
+                    Text("Locked: ${lockoutSec}s baad try karein", color = SaleRed, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                } else if (errMsg.isNotBlank()) {
+                    Text(errMsg, color = SaleRed, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (currentPin.isNotBlank()) {
-                    OutlinedButton(onClick = {
-                        AppPrefs.setPin(context, "")
-                        Toast.makeText(context, "PIN Lock Disabled", Toast.LENGTH_SHORT).show()
-                        onSaved("")
-                    }) { Text("Disable", color = SaleRed) }
+                if (hasExisting) {
+                    OutlinedButton(
+                        enabled = lockoutSec == 0L,
+                        onClick = {
+                            if (checkExistingPin()) {
+                                AppPrefs.setPin(context, "")
+                                Toast.makeText(context, "PIN Lock Disabled", Toast.LENGTH_SHORT).show()
+                                onSaved("")
+                            }
+                        }
+                    ) { Text("Disable", color = SaleRed) }
                 }
                 Button(
+                    enabled = lockoutSec == 0L,
                     onClick = {
-                        if (newPin.length == 4 && newPin == confirmPin) {
+                        if (!checkExistingPin()) return@Button
+                        if (AccountingEngine.isValidFourDigitPin(newPin) && newPin == confirmPin) {
                             AppPrefs.setPin(context, newPin)
+                            val savedToken = AppPrefs.getPin(context)
                             Toast.makeText(context, "PIN Lock Saved!", Toast.LENGTH_SHORT).show()
-                            onSaved(newPin)
+                            onSaved(savedToken)
                         } else {
-                            Toast.makeText(context, "4 digits match hone chahiye", Toast.LENGTH_SHORT).show()
+                            errMsg = "Naye 4 digits match hone chahiye"
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
@@ -1126,8 +1351,18 @@ fun PinVerifyDialog(
     onVerified: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     var input by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
+    var lockoutSec by remember { mutableStateOf(AppPrefs.getPinLockoutRemainingSeconds(context)) }
+
+    LaunchedEffect(lockoutSec) {
+        if (lockoutSec > 0L) {
+            delay(1000L)
+            lockoutSec = AppPrefs.getPinLockoutRemainingSeconds(context)
+            if (lockoutSec == 0L) err = ""
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1138,19 +1373,37 @@ fun PinVerifyDialog(
                 OutlinedTextField(
                     value = input,
                     onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) { input = it; err = "" } },
+                    enabled = lockoutSec == 0L,
                     label = { Text("4-Digit PIN") },
                     singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (err.isNotBlank()) Text(err, color = SaleRed, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                if (lockoutSec > 0L) {
+                    Text("Locked: ${lockoutSec}s baad dobara try karein", color = SaleRed, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                } else if (err.isNotBlank()) {
+                    Text(err, color = SaleRed, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         },
         confirmButton = {
             Button(
+                enabled = lockoutSec == 0L,
                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                 onClick = {
-                    if (input == expectedPin) onVerified()
-                    else { err = "Galat PIN"; input = "" }
+                    val res = AppPrefs.verifyPinWithLockout(context, input, expectedPin)
+                    if (res.ok) {
+                        onVerified()
+                    } else {
+                        input = ""
+                        lockoutSec = res.remainingLockoutSeconds
+                        err = if (res.remainingLockoutSeconds > 0L) {
+                            "Bahut galat tries (${res.failedAttempts}). ${res.remainingLockoutSeconds}s baad try karein."
+                        } else {
+                            "Galat PIN (${res.failedAttempts}/5)"
+                        }
+                    }
                 }
             ) { Text("Verify") }
         },

@@ -166,13 +166,13 @@ fun DeskCrudManagerSheet(
             )
         }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(padding).imePadding().fillMaxSize().padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("cheques" to "Cheques", "loans" to "Loans", "assets" to "Assets", "godowns" to "Godowns").forEach { (k, lbl) ->
                     FilterChip(selected = section == k, onClick = { section = k }, label = { Text(lbl, fontSize = 11.sp) })
                 }
             }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (section) {
                     "cheques" -> items(cheques, key = { it.id }) { c ->
                         Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), shadowElevation = 1.dp) {

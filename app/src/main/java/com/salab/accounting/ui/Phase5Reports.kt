@@ -171,8 +171,8 @@ fun ReportsAndExportsSheet(
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.padding(padding).fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(padding).imePadding().fillMaxSize(),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (favDefs.isNotEmpty()) {
@@ -593,8 +593,8 @@ private fun ReportDetailViewer(
                     .background(Brush.verticalGradient(listOf(Color(0xFFBFE0FA), Color(0xFFEAF4FD), Color(0xFFF3F8FD))))
             ) {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(12.dp),
+                    modifier = Modifier.imePadding().fillMaxSize(),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     // Party Selector (matches screenshots 1000179691 & 1000179692!)
@@ -842,6 +842,7 @@ private fun ReportDetailViewer(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 26.dp),
@@ -944,6 +945,8 @@ private fun ReportDetailViewer(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 26.dp),
@@ -1035,7 +1038,7 @@ private fun ReportDetailViewer(
         }.sortedBy { it.name.lowercase() }
         ModalBottomSheet(onDismissRequest = { showPartyPicker = false }, containerColor = Color.White) {
             Column(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).padding(horizontal = 16.dp).padding(bottom = 20.dp),
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().heightIn(max = 480.dp).padding(horizontal = 16.dp).padding(bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("Select Party", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextDark)

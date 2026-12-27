@@ -1,6 +1,7 @@
 package com.salab.accounting.ui
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import com.salab.accounting.data.GodownEntity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -78,6 +79,78 @@ private fun fmtMfgAmt(v: Double): String {
 }
 
 private val MfgPeachBg = Color(0xFFFFF4E6)
+
+private data class BomProductGroup(
+    val key: String,
+    val fgId: Long,
+    val fgName: String,
+    val unitLbl: String,
+    val saleRate: Double,
+    val boms: List<BomEntity>
+)
+
+private fun groupBomsByProduct(
+    boms: List<BomEntity>,
+    items: List<ItemEntity>,
+    query: String = "",
+    prioritizeFgId: Long? = null
+): List<BomProductGroup> {
+    if (boms.isEmpty()) return emptyList()
+    val itemById = items.associateBy { it.id }
+    val q = query.trim().lowercase(Locale.US)
+    val grouped = linkedMapOf<String, MutableList<BomEntity>>()
+    val names = mutableMapOf<String, String>()
+    val fgIds = mutableMapOf<String, Long>()
+
+    boms.forEach { b ->
+        val canonicalName = itemById[b.fgId]?.name?.takeIf { it.isNotBlank() } ?: b.fgName.ifBlank { "Unnamed Product" }
+        val key = if (b.fgId > 0L) "id_${b.fgId}" else "nm_${canonicalName.trim().lowercase(Locale.US)}"
+        val vLabel = b.variantName.trim().ifBlank { "Common" }
+        val matches = q.isEmpty() ||
+            canonicalName.lowercase(Locale.US).contains(q) ||
+            b.fgName.lowercase(Locale.US).contains(q) ||
+            vLabel.lowercase(Locale.US).contains(q)
+        if (matches) {
+            grouped.getOrPut(key) { mutableListOf() }.add(b)
+            names.putIfAbsent(key, canonicalName)
+            fgIds.putIfAbsent(key, b.fgId)
+        }
+    }
+
+    return grouped.entries.map { (key, list) ->
+        val fgId = fgIds[key] ?: 0L
+        val fgItm = itemById[fgId]
+        val sortedList = list.sortedWith { a, b ->
+            val va = a.variantName.trim()
+            val vb = b.variantName.trim()
+            when {
+                va.isEmpty() && vb.isEmpty() -> a.id.compareTo(b.id)
+                va.isEmpty() -> -1
+                vb.isEmpty() -> 1
+                else -> {
+                    val c = NativeExportUtils.compareSizeNames(va, vb)
+                    if (c != 0) c else a.id.compareTo(b.id)
+                }
+            }
+        }
+        BomProductGroup(
+            key = key,
+            fgId = fgId,
+            fgName = names[key] ?: "Unnamed Product",
+            unitLbl = fgItm?.unit?.ifBlank { "Unit" } ?: "Unit",
+            saleRate = fgItm?.saleRate ?: 0.0,
+            boms = sortedList
+        )
+    }.sortedWith { g1, g2 ->
+        val p1 = prioritizeFgId != null && prioritizeFgId > 0L && g1.fgId == prioritizeFgId
+        val p2 = prioritizeFgId != null && prioritizeFgId > 0L && g2.fgId == prioritizeFgId
+        when {
+            p1 && !p2 -> -1
+            !p1 && p2 -> 1
+            else -> g1.fgName.compareTo(g2.fgName, ignoreCase = true)
+        }
+    }
+}
 
 // ---------- MANUFACTURING HUB SHEET (BOM FORMULAS + HISTORY WITH EDIT & VARIANT!) ----------
 
@@ -303,7 +376,7 @@ fun ManufacturingSheet(
             }
         }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize().padding(12.dp)) {
+        Column(modifier = Modifier.padding(padding).imePadding().fillMaxSize().padding(12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TabPill("BOM Formulas (${boms.size})", selectedSubTab == "boms", Modifier.weight(1f)) { selectedSubTab = "boms" }
                 TabPill("History (${productions.size})", selectedSubTab == "history", Modifier.weight(1f)) { selectedSubTab = "history" }
@@ -312,167 +385,346 @@ fun ManufacturingSheet(
 
             if (selectedSubTab == "boms") {
                 val duplicateBoms = remember(boms) { AccountingEngine.findDuplicateBoms(boms) }
+                var bomSearch by remember { mutableStateOf("") }
+                val expandedGroups = remember { mutableStateMapOf<String, Boolean>() }
+                val bomGroups = remember(boms, items, bomSearch) {
+                    groupBomsByProduct(boms, items, bomSearch)
+                }
+                val isFiltering = bomSearch.isNotBlank()
+                val allExpanded = bomGroups.isNotEmpty() && bomGroups.all { g -> expandedGroups[g.key] == true }
+
                 if (boms.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("Koi BOM formula nahi hai. Upar '+ Formula' dabayein.", color = TextMuted, fontSize = 13.sp)
                     }
                 } else {
-                    LazyColumn(contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (duplicateBoms.isNotEmpty() && onDeduplicateBoms != null) {
-                            item(key = "dup_bom_banner") {
-                                Surface(
-                                    color = WarningOrange.copy(alpha = 0.12f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.45f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                    OutlinedTextField(
+                        value = bomSearch,
+                        onValueChange = { bomSearch = it },
+                        placeholder = { Text("Search product or size/variant...", fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = {
+                            if (bomSearch.isNotEmpty()) {
+                                IconButton(onClick = { bomSearch = "" }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color.White,
+                            unfocusedContainerColor = Color.White,
+                            focusedBorderColor = BrandBlue,
+                            unfocusedBorderColor = Color(0xFFCBD5E1)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val shownBomCount = bomGroups.sumOf { it.boms.size }
+                        Text(
+                            "${bomGroups.size} ${if (bomGroups.size == 1) "Product" else "Products"} • $shownBomCount ${if (shownBomCount == 1) "Formula" else "Formulas"}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextMuted
+                        )
+                        if (bomGroups.size > 1 && !isFiltering) {
+                            Text(
+                                if (allExpanded) "Collapse All" else "Expand All",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BrandBlue,
+                                modifier = Modifier
+                                    .clickable {
+                                        val nextVal = !allExpanded
+                                        bomGroups.forEach { g -> expandedGroups[g.key] = nextVal }
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+
+                    if (bomGroups.isEmpty()) {
+                        Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("\"$bomSearch\" se koi product ya variant BOM nahi mila.", fontSize = 12.5.sp, color = TextMuted)
+                                OutlinedButton(onClick = { bomSearch = "" }) { Text("Clear Search") }
+                            }
+                        }
+                    } else {
+                        LazyColumn(contentPadding = PaddingValues(bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (duplicateBoms.isNotEmpty() && onDeduplicateBoms != null) {
+                                item(key = "dup_bom_banner") {
+                                    Surface(
+                                        color = WarningOrange.copy(alpha = 0.12f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.45f)),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Text(
-                                            "${duplicateBoms.size} duplicate variant BOM mile",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = WarningOrange,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        TextButton(
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            onClick = onDeduplicateBoms
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text("Clean Duplicates", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = SaleRed)
+                                            Text(
+                                                "${duplicateBoms.size} duplicate variant BOM mile",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = WarningOrange,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                onClick = onDeduplicateBoms
+                                            ) {
+                                                Text("Clean Duplicates", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = SaleRed)
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                        items(boms, key = { it.id }) { b ->
-                            val mats = parseBomMaterials(b.materialsJson)
-                            val extras = parseBomExtras(b.extraListJson)
-                            val batchCost = mats.sumOf { it.qty * it.rate } + extras.sumOf { it.amount }
-                            val unitCost = if (b.outQty > 0) batchCost / b.outQty else batchCost
-                            val liveBatchCost = mats.sumOf { m ->
-                                val lr = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "WEIGHTED_AVG", liveRmRates)
-                                m.qty * lr
-                            } + extras.sumOf { it.amount }
-                            val liveUnitCost = if (b.outQty > 0) liveBatchCost / b.outQty else liveBatchCost
-                            val fgItm = items.find { it.id == b.fgId }
-                            val unitLbl = fgItm?.unit ?: "Unit"
-                            val saleR = fgItm?.saleRate ?: 0.0
-                            val marginStr = if (saleR > 0.0) " • Est. Margin: ${fmtMfgAmt(saleR - liveUnitCost)}" else ""
-                            Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Text(
-                                        b.fgName,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.5.sp,
-                                        color = TextDark,
-                                        lineHeight = 19.sp,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Surface(
-                                            color = if (b.variantName.isNotBlank()) BrandBlueLight else BgLight,
-                                            shape = RoundedCornerShape(6.dp)
+                            items(bomGroups, key = { it.key }) { grp ->
+                                val isExpanded = isFiltering || (bomGroups.size == 1 && expandedGroups[grp.key] != false) || (expandedGroups[grp.key] == true)
+                                val costPairs = remember(grp.boms, liveRmRates) {
+                                    grp.boms.map { b ->
+                                        val mats = parseBomMaterials(b.materialsJson)
+                                        val extras = parseBomExtras(b.extraListJson)
+                                        val savedBatch = mats.sumOf { it.qty * it.rate } + extras.sumOf { it.amount }
+                                        val savedUnit = if (b.outQty > 0) savedBatch / b.outQty else savedBatch
+                                        val liveBatch = mats.sumOf { m ->
+                                            val lr = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "WEIGHTED_AVG", liveRmRates)
+                                            m.qty * lr
+                                        } + extras.sumOf { it.amount }
+                                        val liveUnit = if (b.outQty > 0) liveBatch / b.outQty else liveBatch
+                                        Triple(b, Triple(mats.size, extras.size, savedUnit), liveBatch to liveUnit)
+                                    }
+                                }
+                                val minU = costPairs.minOf { it.third.second }
+                                val maxU = costPairs.maxOf { it.third.second }
+                                val rangeText = if (kotlin.math.abs(maxU - minU) < 0.01) {
+                                    "Unit: ${fmtMfgAmt(minU)} / ${grp.unitLbl}"
+                                } else {
+                                    "Unit: ${fmtMfgAmt(minU)} – ${fmtMfgAmt(maxU)} / ${grp.unitLbl}"
+                                }
+
+                                Surface(
+                                    color = CardWhite,
+                                    shape = RoundedCornerShape(12.dp),
+                                    shadowElevation = 1.dp,
+                                    border = BorderStroke(1.dp, if (isExpanded) BrandBlue.copy(alpha = 0.35f) else Color(0xFFE2E8F0)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        // Main Product Heading Header (tap to expand/collapse variants)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(if (isExpanded) Color(0xFFEFF6FF) else Color(0xFFF8FAFC))
+                                                .clickable {
+                                                    if (!isFiltering) {
+                                                        expandedGroups[grp.key] = !isExpanded
+                                                    }
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text(
-                                                if (b.variantName.isNotBlank()) b.variantName else "Common",
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (b.variantName.isNotBlank()) BrandBlue else TextMuted,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    grp.fgName.uppercase(Locale.US),
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp,
+                                                    color = if (isExpanded) BrandBlue else TextDark,
+                                                    lineHeight = 18.sp,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    rangeText,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = SuccessGreen,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Surface(
+                                                color = if (isExpanded) BrandBlue else BrandBlueLight,
+                                                shape = RoundedCornerShape(12.dp)
+                                            ) {
+                                                Text(
+                                                    "${grp.boms.size} ${if (grp.boms.size == 1) "Var" else "Vars"}",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isExpanded) Color.White else BrandBlue,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                            Icon(
+                                                if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                                contentDescription = if (isExpanded) "Collapse" else "Expand",
+                                                tint = if (isExpanded) BrandBlue else TextMuted,
+                                                modifier = Modifier.size(22.dp)
                                             )
                                         }
-                                        Text(
-                                            "Out: ${fmtMfgNum(b.outQty)} $unitLbl • ${mats.size} RM • ${extras.size} Add. Cost",
-                                            fontSize = 11.sp,
-                                            color = TextMuted,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            "Batch (Avg): ${fmtMfgAmt(liveBatchCost)}",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = SuccessGreen,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f).padding(end = 6.dp)
-                                        )
-                                        Text(
-                                            "Unit: ${fmtMfgAmt(liveUnitCost)} / $unitLbl",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = SuccessGreen,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                    if (kotlin.math.abs(liveUnitCost - unitCost) > 0.01) {
-                                        Text(
-                                            "Saved rate: ${fmtMfgAmt(unitCost)}$marginStr",
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = BrandBlue
-                                        )
-                                    } else if (marginStr.isNotBlank()) {
-                                        Text(
-                                            marginStr.removePrefix(" • "),
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = BrandBlue
-                                        )
-                                    }
-                                    HorizontalDivider(color = Color(0xFFF1F5F9), modifier = Modifier.padding(top = 2.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        TextButton(
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(30.dp),
-                                            onClick = {
-                                                producingBom = b
-                                                producePreselectFgId = b.fgId
-                                                producePreselectVariant = b.variantName
-                                                editingProd = null
-                                                showProduceScreen = true
-                                            }
-                                        ) {
-                                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(2.dp))
-                                            Text("Make", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
-                                        }
-                                        TextButton(
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(30.dp),
-                                            onClick = {
-                                                runWithPinGuard("Edit BOM Formula") {
-                                                    editingBom = b
-                                                    bomEditorPreselectFgId = b.fgId
-                                                    bomEditorPreselectVariant = b.variantName
-                                                    showBomEditor = true
+
+                                        // Variants under this Main Product Heading
+                                        AnimatedVisibility(visible = isExpanded) {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                costPairs.forEach { (b, metaTriple, livePair) ->
+                                                    val rmCount = metaTriple.first
+                                                    val exCount = metaTriple.second
+                                                    val savedUnitCost = metaTriple.third
+                                                    val liveBatchCost = livePair.first
+                                                    val liveUnitCost = livePair.second
+                                                    val marginStr = if (grp.saleRate > 0.0) " • Est. Margin: ${fmtMfgAmt(grp.saleRate - liveUnitCost)}" else ""
+
+                                                    HorizontalDivider(color = Color(0xFFE2E8F0))
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Surface(
+                                                                color = if (b.variantName.isNotBlank()) BrandBlueLight else BgLight,
+                                                                shape = RoundedCornerShape(6.dp)
+                                                            ) {
+                                                                Text(
+                                                                    if (b.variantName.isNotBlank()) b.variantName else "Common",
+                                                                    fontSize = 11.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = if (b.variantName.isNotBlank()) BrandBlue else TextMuted,
+                                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                                )
+                                                            }
+                                                            Text(
+                                                                "Out: ${fmtMfgNum(b.outQty)} ${grp.unitLbl} • $rmCount RM • $exCount Add. Cost",
+                                                                fontSize = 11.sp,
+                                                                color = TextMuted,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                        }
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                "Batch (Avg): ${fmtMfgAmt(liveBatchCost)}",
+                                                                fontSize = 11.5.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = SuccessGreen,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                                            )
+                                                            Text(
+                                                                "Unit: ${fmtMfgAmt(liveUnitCost)} / ${grp.unitLbl}",
+                                                                fontSize = 11.5.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = SuccessGreen,
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        }
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            val subRateLine = when {
+                                                                kotlin.math.abs(liveUnitCost - savedUnitCost) > 0.01 -> "Saved: ${fmtMfgAmt(savedUnitCost)}$marginStr"
+                                                                marginStr.isNotBlank() -> marginStr.removePrefix(" • ")
+                                                                else -> ""
+                                                            }
+                                                            Text(
+                                                                subRateLine,
+                                                                fontSize = 10.5.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = BrandBlue,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f).padding(end = 4.dp)
+                                                            )
+                                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                                TextButton(
+                                                                    contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
+                                                                    modifier = Modifier.height(28.dp),
+                                                                    onClick = {
+                                                                        producingBom = b
+                                                                        producePreselectFgId = b.fgId
+                                                                        producePreselectVariant = b.variantName
+                                                                        editingProd = null
+                                                                        showProduceScreen = true
+                                                                    }
+                                                                ) {
+                                                                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(15.dp))
+                                                                    Spacer(Modifier.width(2.dp))
+                                                                    Text("Make", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
+                                                                }
+                                                                TextButton(
+                                                                    contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
+                                                                    modifier = Modifier.height(28.dp),
+                                                                    onClick = {
+                                                                        runWithPinGuard("Edit BOM Formula") {
+                                                                            editingBom = b
+                                                                            bomEditorPreselectFgId = b.fgId
+                                                                            bomEditorPreselectVariant = b.variantName
+                                                                            showBomEditor = true
+                                                                        }
+                                                                    }
+                                                                ) {
+                                                                    Icon(Icons.Default.Edit, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(14.dp))
+                                                                    Spacer(Modifier.width(2.dp))
+                                                                    Text("Edit", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                                                                }
+                                                                IconButton(modifier = Modifier.size(28.dp), onClick = { runWithPinGuard("Delete BOM Formula") { deletingBom = b } }) {
+                                                                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SaleRed, modifier = Modifier.size(16.dp))
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if (grp.fgId > 0L) {
+                                                    HorizontalDivider(color = Color(0xFFE2E8F0))
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .background(Color(0xFFFAFCFF))
+                                                            .clickable {
+                                                                editingBom = null
+                                                                bomEditorPreselectFgId = grp.fgId
+                                                                bomEditorPreselectVariant = ""
+                                                                showBomEditor = true
+                                                            }
+                                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                        horizontalArrangement = Arrangement.Center,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(Icons.Default.Add, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(15.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("Add Variant BOM", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                                                    }
                                                 }
                                             }
-                                        ) {
-                                            Icon(Icons.Default.Edit, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(15.dp))
-                                            Spacer(Modifier.width(2.dp))
-                                            Text("Edit", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
-                                        }
-                                        IconButton(modifier = Modifier.size(30.dp), onClick = { runWithPinGuard("Delete BOM Formula") { deletingBom = b } }) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SaleRed, modifier = Modifier.size(17.dp))
                                         }
                                     }
                                 }
@@ -747,24 +999,8 @@ fun BomFormulaEditorScreen(
                 },
                 actions = {
                     if (allBoms.isNotEmpty()) {
-                        Box {
-                            TextButton(onClick = { showCopyFromMenu = true }) {
-                                Text("Copy BOM", color = BrandBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                            DropdownMenu(expanded = showCopyFromMenu, onDismissRequest = { showCopyFromMenu = false }) {
-                                allBoms.filter { it.id != existingBom?.id }.forEach { other ->
-                                    DropdownMenuItem(
-                                        text = { Text("${other.fgName}${if (other.variantName.isNotBlank()) " (${other.variantName})" else ""}") },
-                                        onClick = {
-                                            showCopyFromMenu = false
-                                            mats.clear(); mats.addAll(parseBomMaterials(other.materialsJson))
-                                            extras.clear(); extras.addAll(parseBomExtras(other.extraListJson))
-                                            outQtyText = fmtMfgNum(other.outQty)
-                                            Toast.makeText(context, "Copied formula!", Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                }
-                            }
+                        TextButton(onClick = { showCopyFromMenu = true }) {
+                            Text("Copy BOM", color = BrandBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1059,6 +1295,216 @@ fun BomFormulaEditorScreen(
                 }
             }
             Spacer(Modifier.height(16.dp))
+        }
+    }
+
+    if (showCopyFromMenu) {
+        val copySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var copySearch by remember { mutableStateOf("") }
+        val copyExpanded = remember { mutableStateMapOf<String, Boolean>() }
+        val copyCandidates = remember(allBoms, matchedExistingBom?.id) {
+            val skipId = matchedExistingBom?.id
+            if (skipId != null) allBoms.filter { it.id != skipId } else allBoms
+        }
+        val copyGroups = remember(copyCandidates, items, copySearch, selectedFg?.id) {
+            groupBomsByProduct(copyCandidates, items, copySearch, prioritizeFgId = selectedFg?.id)
+        }
+        val copyFiltering = copySearch.isNotBlank()
+
+        LaunchedEffect(selectedFg?.id, copyCandidates.size) {
+            val fid = selectedFg?.id
+            if (fid != null && fid > 0L) {
+                copyExpanded["id_$fid"] = true
+            }
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { showCopyFromMenu = false },
+            sheetState = copySheetState,
+            containerColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.82f)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 14.dp)
+                    .padding(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Copy BOM Formula", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                        Text("Product heading tap karke variant choose karein", fontSize = 11.5.sp, color = TextMuted)
+                    }
+                    IconButton(onClick = { showCopyFromMenu = false }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TextDark)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = copySearch,
+                    onValueChange = { copySearch = it },
+                    placeholder = { Text("Search product or size...", fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (copySearch.isNotEmpty()) {
+                            IconButton(onClick = { copySearch = "" }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (copyGroups.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        Text(
+                            if (copyCandidates.isEmpty()) "Copy karne ke liye koi doosra BOM formula nahi hai."
+                            else "\"$copySearch\" se koi BOM nahi mila.",
+                            fontSize = 13.sp,
+                            color = TextMuted
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(copyGroups, key = { it.key }) { grp ->
+                            val isCurrentProduct = selectedFg?.id != null && selectedFg?.id == grp.fgId
+                            val isExp = copyFiltering || copyGroups.size == 1 || (copyExpanded[grp.key] == true)
+                            Surface(
+                                color = Color.White,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (isExp || isCurrentProduct) BrandBlue.copy(alpha = 0.4f) else Color(0xFFE2E8F0)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(if (isExp) Color(0xFFEFF6FF) else Color(0xFFF8FAFC))
+                                            .clickable {
+                                                if (!copyFiltering) {
+                                                    copyExpanded[grp.key] = !isExp
+                                                }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                grp.fgName.uppercase(Locale.US),
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isExp) BrandBlue else TextDark,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (isCurrentProduct) {
+                                                Text("Same Product", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
+                                            }
+                                        }
+                                        Surface(
+                                            color = if (isExp) BrandBlue else BrandBlueLight,
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text(
+                                                "${grp.boms.size}",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isExp) Color.White else BrandBlue,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Icon(
+                                            if (isExp) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            contentDescription = null,
+                                            tint = if (isExp) BrandBlue else TextMuted,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    AnimatedVisibility(visible = isExp) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            grp.boms.forEach { other ->
+                                                val oMats = parseBomMaterials(other.materialsJson)
+                                                val oExtras = parseBomExtras(other.extraListJson)
+                                                val oLiveBatch = oMats.sumOf { m ->
+                                                    val lr = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "WEIGHTED_AVG", liveRmRates)
+                                                    m.qty * lr
+                                                } + oExtras.sumOf { it.amount }
+                                                HorizontalDivider(color = Color(0xFFE2E8F0))
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable {
+                                                            showCopyFromMenu = false
+                                                            val (syncedCopy, cntCopy) = withAutoMovingAvg(oMats)
+                                                            mats.clear(); mats.addAll(syncedCopy)
+                                                            extras.clear(); extras.addAll(oExtras)
+                                                            outQtyText = fmtMfgNum(other.outQty)
+                                                            activeRateMode = "WEIGHTED_AVG"
+                                                            autoUpdatedRmCount = cntCopy
+                                                            val vTag = if (other.variantName.isNotBlank()) " (${other.variantName})" else ""
+                                                            Toast.makeText(context, "Copied: ${grp.fgName}$vTag", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Surface(
+                                                            color = if (other.variantName.isNotBlank()) BrandBlueLight else BgLight,
+                                                            shape = RoundedCornerShape(6.dp)
+                                                        ) {
+                                                            Text(
+                                                                if (other.variantName.isNotBlank()) other.variantName else "Common",
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (other.variantName.isNotBlank()) BrandBlue else TextMuted,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                        Text(
+                                                            "Out ${fmtMfgNum(other.outQty)} ${grp.unitLbl} • ${oMats.size} RM • ${oExtras.size} Add.",
+                                                            fontSize = 11.sp,
+                                                            color = TextMuted,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    Text(
+                                                        fmtMfgAmt(oLiveBatch),
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = SuccessGreen,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

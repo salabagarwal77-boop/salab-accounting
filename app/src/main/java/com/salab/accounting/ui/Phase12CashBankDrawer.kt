@@ -59,16 +59,6 @@ fun isCashAdjustTxn(t: TxnEntity): Boolean {
 
 fun isBankAdjustTxn(t: TxnEntity): Boolean = t.type == "Bank Adjust"
 
-fun isCashIncrease(t: TxnEntity): Boolean {
-    return when (t.type) {
-        "Cash Adjust" -> !t.partyName.contains("(-)") && !t.note.startsWith("[-]")
-        "Payment-In" -> true
-        "Sale", "Delivery Challan", "Purchase Return" -> true
-        "Bank Transfer" -> t.partyName.endsWith("→ Cash")
-        else -> false
-    }
-}
-
 fun calcCashImpact(t: TxnEntity): Double = AccountingEngine.cashImpactOf(t)
 
 fun calcBankImpact(t: TxnEntity, bankName: String): Double = AccountingEngine.bankImpactOf(t, bankName)
@@ -373,7 +363,7 @@ fun SalabSideDrawerContent(
 
             Spacer(Modifier.height(14.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Version : 1.0.0-phase82.5", fontSize = 12.sp, color = TextMuted)
+                Text("Version : 1.0.0-phase84", fontSize = 12.sp, color = TextMuted)
                 Text("Offline SQLite • Multi-Firm Edition", fontSize = 11.sp, color = TextMuted.copy(alpha = 0.75f))
             }
         }
