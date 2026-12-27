@@ -695,9 +695,9 @@ fun PaymentEntryDialog(
                 if (pendingBillsForParty.isNotEmpty()) {
                     val allSelected = pendingBillsForParty.all { selectedBillAllocs.containsKey(it.txn.id) }
                     Surface(
-                        color = BgLight,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                        color = SurfaceTonal,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -764,7 +764,7 @@ fun PaymentEntryDialog(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(if (isChecked) Color(0xFFEFF6FF) else Color.Transparent, RoundedCornerShape(6.dp))
+                                            .background(if (isChecked) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, RoundedCornerShape(8.dp))
                                             .padding(horizontal = 2.dp, vertical = 2.dp),
                                         verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
@@ -1313,52 +1313,70 @@ fun AddItemToBillScreen(
         }
     }
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = BgLight,
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
-                },
-                title = {
-                    Text(
-                        if (existingLine != null) "Edit Item in $type" else "Add Items to $type",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                actions = {
-                    IconButton(onClick = { showExtraTaxFields = !showExtraTaxFields }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Toggle GST/HSN/Disc", tint = if (showExtraTaxFields) BrandBlue else TextMuted)
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
+                    },
+                    title = {
+                        Text(
+                            if (existingLine != null) "Edit Item in $type" else "Add Items to $type",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.5.sp,
+                            letterSpacing = (-0.2).sp,
+                            color = TextDark,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    actions = {
+                        IconButton(onClick = { showExtraTaxFields = !showExtraTaxFields }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Toggle GST/HSN/Disc", tint = if (showExtraTaxFields) primaryTone else TextMuted)
+                        }
                     }
-                }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         },
         bottomBar = {
             Surface(color = Color.White, shadowElevation = 10.dp) {
-                Row(modifier = Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp)) {
-                    Box(
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(Color.White)
-                            .clickable { buildAndCommit(addAnother = true) },
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Save & New", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextDark)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(if (type.startsWith("Sale")) SaleRed else BrandBlue)
-                            .clickable { buildAndCommit(addAnother = false) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Save", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
+                        OutlinedButton(
+                            onClick = { buildAndCommit(addAnother = true) },
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = primarySoft, contentColor = primaryTone),
+                            border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.25f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Text("Save & New", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = { buildAndCommit(addAnother = false) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (type.startsWith("Sale")) SaleRed else primaryTone,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Text("Save", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -1369,11 +1387,17 @@ fun AddItemToBillScreen(
                 .padding(padding)
                 .imePadding()
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top Form White Section (matches screenshot layout)
-            Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+            // Top Form White Card
+            Surface(
+                color = Color.White,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, BorderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1669,7 +1693,7 @@ fun AddItemToBillScreen(
 
                     // Live Line Calculation Preview
                     if (qVal > 0 && rVal > 0) {
-                        Surface(color = Color(0xFFEEF5FF), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Surface(color = primarySoft, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.22f)), modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1701,9 +1725,9 @@ fun AddItemToBillScreen(
 
                     // VARIANT-WISE QUANTITY PICKER (maintains exact stock per variant on Sale / Purchase / Returns!)
                     Surface(
-                        color = BgLight,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, if (totalVariantQty > 0.0) BrandBlue.copy(alpha = 0.55f) else Color(0xFFE2E8F0)),
+                        color = SurfaceTonal,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, if (totalVariantQty > 0.0) primaryTone.copy(alpha = 0.45f) else BorderSubtle),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1792,9 +1816,10 @@ fun AddItemToBillScreen(
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 val curRawTxt = variantQtyTextMap[sz] ?: if (curQ > 0.0) fmtVariantQty(curQ) else ""
                                                 Surface(
-                                                    color = BgLight,
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    modifier = Modifier.size(30.dp).clickable {
+                                                    color = SurfaceTonal,
+                                                    shape = RoundedCornerShape(9.dp),
+                                                    border = BorderStroke(1.dp, BorderSubtle),
+                                                    modifier = Modifier.size(36.dp).clickable {
                                                         val nextQ = (curQ - 1.0).coerceAtLeast(0.0)
                                                         if (nextQ > 0.0) variantQtyTextMap[sz] = fmtVariantQty(nextQ) else variantQtyTextMap.remove(sz)
                                                         setVariantQty(sz, nextQ)
@@ -1806,9 +1831,9 @@ fun AddItemToBillScreen(
                                                 }
                                                 Surface(
                                                     color = Color.White,
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                                                    modifier = Modifier.width(80.dp).height(34.dp)
+                                                    shape = RoundedCornerShape(9.dp),
+                                                    border = BorderStroke(1.dp, BorderSubtle),
+                                                    modifier = Modifier.width(78.dp).height(36.dp)
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
                                                         androidx.compose.foundation.text.BasicTextField(
@@ -1844,9 +1869,9 @@ fun AddItemToBillScreen(
                                                     }
                                                 }
                                                 Surface(
-                                                    color = BrandBlue,
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    modifier = Modifier.size(30.dp).clickable {
+                                                    color = primaryTone,
+                                                    shape = RoundedCornerShape(9.dp),
+                                                    modifier = Modifier.size(36.dp).clickable {
                                                         val nextQ = (curQ + 1.0).coerceAtLeast(0.0)
                                                         variantQtyTextMap[sz] = fmtVariantQty(nextQ)
                                                         setVariantQty(sz, nextQ)
@@ -1938,7 +1963,7 @@ fun AddItemToBillScreen(
                 }
             }
 
-            if (itemCfg.showBatchField) Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+            if (itemCfg.showBatchField) Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1995,20 +2020,25 @@ private fun TransportationDetailsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Transportation Details", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = TextDark)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Transportation Details", fontSize = 17.5.sp, fontWeight = FontWeight.ExtraBold, color = TextDark)
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted)
+                    }
                 }
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
             }
 
             OutlinedTextField(
@@ -2043,9 +2073,9 @@ private fun TransportationDetailsSheet(
             Spacer(Modifier.height(6.dp))
             Button(
                 onClick = { onSave(TransportDetails(tName.trim(), vehicle.trim(), nag.trim().ifBlank { "1" }, delLoc.trim())) },
-                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(50.dp)
             ) {
                 Text("Save", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
@@ -2420,18 +2450,22 @@ fun InvoiceEntrySheet(
         else -> type
     }
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = BgLight,
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = {
-                    IconButton(onClick = {
-                        if (!isViewMode && genSettings.warnUnsavedChanges && lines.isNotEmpty()) showUnsavedDialog = true
-                        else onBack()
-                    }) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
-                },
-                title = { Text(titleText, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = {
+                        IconButton(onClick = {
+                            if (!isViewMode && genSettings.warnUnsavedChanges && lines.isNotEmpty()) showUnsavedDialog = true
+                            else onBack()
+                        }) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
+                    },
+                    title = { Text(titleText, fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
                     if (isViewMode && editingTxn != null) {
                         IconButton(onClick = {
@@ -2488,70 +2522,93 @@ fun InvoiceEntrySheet(
                         }
                     }
                 }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         },
         bottomBar = {
             Surface(color = Color.White, shadowElevation = 10.dp) {
-                if (isViewMode) {
-                    Row(modifier = Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp)) {
-                        Box(
-                            modifier = Modifier.weight(1f).fillMaxHeight().background(Color.White)
-                                .clickable { if (txnSettings.passcodeForEditDelete && savedAppPin.isNotBlank()) showPinGuardFor = "delete" else confirmDelete = true },
-                            contentAlignment = Alignment.Center
-                        ) { Text("Delete", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextDark) }
-                        Box(
-                            modifier = Modifier.weight(1f).fillMaxHeight().background(BrandBlue)
-                                .clickable { if (txnSettings.passcodeForEditDelete && savedAppPin.isNotBlank()) showPinGuardFor = "edit" else isViewMode = false },
-                            contentAlignment = Alignment.Center
-                        ) { Text("Edit", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White) }
-                    }
-                } else {
-                    Row(modifier = Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+                    if (isViewMode) {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(Color.White)
-                                .clickable {
-                                    if (editingTxn != null) confirmDelete = true else onBack()
-                                },
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(if (editingTxn != null) "Delete" else "Cancel", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextDark)
+                            OutlinedButton(
+                                onClick = { if (txnSettings.passcodeForEditDelete && savedAppPin.isNotBlank()) showPinGuardFor = "delete" else confirmDelete = true },
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = SaleRedLight, contentColor = SaleRed),
+                                border = BorderStroke(1.dp, SaleRed.copy(alpha = 0.3f)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) { Text("Delete", fontWeight = FontWeight.Bold, fontSize = 14.sp) }
+                            Button(
+                                onClick = { if (txnSettings.passcodeForEditDelete && savedAppPin.isNotBlank()) showPinGuardFor = "edit" else isViewMode = false },
+                                colors = ButtonDefaults.buttonColors(containerColor = primaryTone, contentColor = Color.White),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) { Text("Edit", fontWeight = FontWeight.Bold, fontSize = 14.sp) }
                         }
-                        Box(
+                    } else {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(BrandBlue)
-                                .clickable { triggerSave(null) },
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Save", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
-                        }
-                        Box {
-                            IconButton(
-                                modifier = Modifier.width(44.dp).fillMaxHeight(),
-                                onClick = { showMoreMenu = true }
+                            OutlinedButton(
+                                onClick = { if (editingTxn != null) confirmDelete = true else onBack() },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (editingTxn != null) SaleRedLight else SurfaceTonal,
+                                    contentColor = if (editingTxn != null) SaleRed else TextDark
+                                ),
+                                border = BorderStroke(1.dp, if (editingTxn != null) SaleRed.copy(alpha = 0.3f) else BorderSubtle),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
                             ) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "Save Options", tint = BrandBlue)
+                                Text(if (editingTxn != null) "Delete" else "Cancel", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
-                            DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Save & Share A4 PDF") },
-                                    leadingIcon = { Icon(Icons.Default.PictureAsPdf, null, tint = BrandBlue) },
-                                    onClick = { showMoreMenu = false; triggerSave("A4") }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Save & Thermal 80mm") },
-                                    leadingIcon = { Icon(Icons.Default.Print, null, tint = SuccessGreen) },
-                                    onClick = { showMoreMenu = false; triggerSave("80mm") }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Bill & PDF Settings") },
-                                    leadingIcon = { Icon(Icons.Default.Settings, null, tint = TextMuted) },
-                                    onClick = { showMoreMenu = false; showSettingsDialog = true }
-                                )
+                            Button(
+                                onClick = { triggerSave(null) },
+                                colors = ButtonDefaults.buttonColors(containerColor = primaryTone, contentColor = Color.White),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1.2f).height(48.dp)
+                            ) {
+                                Text("Save", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+                            Box {
+                                Surface(
+                                    color = primarySoft,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.22f)),
+                                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).clickable { showMoreMenu = true }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "Save Options", tint = primaryTone)
+                                    }
+                                }
+                                DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Save & Share A4 PDF") },
+                                        leadingIcon = { Icon(Icons.Default.PictureAsPdf, null, tint = BrandBlue) },
+                                        onClick = { showMoreMenu = false; triggerSave("A4") }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Save & Thermal 80mm") },
+                                        leadingIcon = { Icon(Icons.Default.Print, null, tint = SuccessGreen) },
+                                        onClick = { showMoreMenu = false; triggerSave("80mm") }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Bill & PDF Settings") },
+                                        leadingIcon = { Icon(Icons.Default.Settings, null, tint = TextMuted) },
+                                        onClick = { showMoreMenu = false; showSettingsDialog = true }
+                                    )
+                                }
                             }
                         }
                     }
@@ -2561,12 +2618,12 @@ fun InvoiceEntrySheet(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.padding(padding).imePadding().fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 20.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. Invoice No. | Date White Header Bar
+            // 1. Invoice No. | Date Header Card
             item {
-                Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
@@ -2630,7 +2687,7 @@ fun InvoiceEntrySheet(
 
             // 2. Party Balance + Customer Name * + E-Way Bill No.
             item {
-                Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2690,14 +2747,21 @@ fun InvoiceEntrySheet(
                                 }
                             }
                             if (!isViewMode) {
-                                IconButton(onClick = { showQuickPartyDialog = true }) {
-                                    Icon(Icons.Default.PersonAdd, contentDescription = "Add Party", tint = BrandBlue)
+                                Surface(
+                                    color = primarySoft,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.2f)),
+                                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).clickable { showQuickPartyDialog = true }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.PersonAdd, contentDescription = "Add Party", tint = primaryTone, modifier = Modifier.size(20.dp))
+                                    }
                                 }
                             }
                         }
 
                         if (creditExceeded && !isViewMode) {
-                            Surface(color = Color(0xFFFEE2E2), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Surface(color = SaleRedLight, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, SaleRed.copy(alpha = 0.3f)), modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     selectedParty?.let { sp -> "Credit Limit Alert: New balance ₹%.0f exceeds limit ₹%.0f!".format(sp.bal + balDue, sp.creditLimit) } ?: "",
                                     color = SaleRed,
@@ -2739,17 +2803,18 @@ fun InvoiceEntrySheet(
                 }
             }
 
-            // 3. Soft Blue "Billed Items | Rate incl. tax v" Banner + Item Cards + "+ Add Items" Button
+            // 3. Executive "Billed Items | Rate incl. tax v" Banner + Item Cards + "+ Add Items" Button
             item {
-                Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Blue Banner
+                        // Tonal Executive Banner
                         Surface(
-                            color = Color(0xFF79B8F3),
-                            shape = RoundedCornerShape(8.dp),
+                            color = primarySoft,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.22f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -2762,38 +2827,45 @@ fun InvoiceEntrySheet(
                                     modifier = Modifier.clickable { billedItemsExpanded = !billedItemsExpanded }
                                 ) {
                                     Box(
-                                        modifier = Modifier.size(20.dp).clip(CircleShape).background(Color.White),
+                                        modifier = Modifier.size(22.dp).clip(CircleShape).background(primaryTone),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             if (billedItemsExpanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight,
                                             contentDescription = null,
-                                            tint = Color(0xFF2196F3),
-                                            modifier = Modifier.size(16.dp)
+                                            tint = Color.White,
+                                            modifier = Modifier.size(15.dp)
                                         )
                                     }
                                     Spacer(Modifier.width(8.dp))
                                     Text(
                                         "Billed Items${if (lines.isNotEmpty()) " (${lines.size})" else ""}",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
+                                        color = primaryTone,
+                                        fontWeight = FontWeight.ExtraBold,
                                         fontSize = 13.5.sp
                                     )
                                 }
 
                                 if (txnSettings.allowInclusiveTaxToggle) Box {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
+                                    Surface(
+                                        color = Color.White,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.25f)),
                                         modifier = Modifier.clickable(enabled = !isViewMode) { taxDropdownExpanded = true }
                                     ) {
-                                        Text(
-                                            if (isGstIncl) "Rate incl. tax" else "Rate excl. tax",
-                                            color = Color.White,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        if (!isViewMode) {
-                                            Icon(Icons.Default.ArrowDropDown, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                if (isGstIncl) "Rate incl. tax" else "Rate excl. tax",
+                                                color = primaryTone,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            if (!isViewMode) {
+                                                Icon(Icons.Default.ArrowDropDown, null, tint = primaryTone, modifier = Modifier.size(16.dp))
+                                            }
                                         }
                                     }
                                     DropdownMenu(
@@ -2945,18 +3017,19 @@ fun InvoiceEntrySheet(
                         if (!isViewMode) {
                             OutlinedButton(
                                 onClick = { editingLineIndex = null; showAddItemScreen = true },
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                                modifier = Modifier.fillMaxWidth().height(44.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = primarySoft, contentColor = primaryTone),
+                                border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.28f)),
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
                             ) {
                                 Box(
-                                    modifier = Modifier.size(18.dp).clip(CircleShape).background(BrandBlue),
+                                    modifier = Modifier.size(20.dp).clip(CircleShape).background(primaryTone),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                    Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(14.dp))
                                 }
                                 Spacer(Modifier.width(8.dp))
-                                Text("Add Items", color = BrandBlue, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                Text("Add Items", color = primaryTone, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
                         }
                     }
@@ -2970,7 +3043,7 @@ fun InvoiceEntrySheet(
                         val qBase = if (l.baseQty > 0.0) l.baseQty else l.qty
                         l.taxable - (cost * qBase)
                     } - billDiscAmtVal
-                    Surface(color = if (estProfit >= 0.0) Color(0xFFDCFCE7) else Color(0xFFFEE2E2), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    Surface(color = if (estProfit >= 0.0) SuccessLight else SaleRedLight, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, (if (estProfit >= 0.0) SuccessGreen else SaleRed).copy(alpha = 0.3f)), modifier = Modifier.fillMaxWidth()) {
                         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Est. Profit on this Sale", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (estProfit >= 0.0) SuccessGreen else SaleRed)
                             Text("₹ %.2f".format(estProfit), fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = if (estProfit >= 0.0) SuccessGreen else SaleRed)
@@ -2981,7 +3054,7 @@ fun InvoiceEntrySheet(
 
             // 4. Discount & Charges + Total Amount + Received + Balance Due Card
             item {
-                Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -3158,10 +3231,11 @@ fun InvoiceEntrySheet(
                         }
 
                         // Highlighted Total Amount + Received + Balance Due strip
+                        HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color(0xFFF1F5F9))
+                                .background(SurfaceTonal)
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -3210,9 +3284,20 @@ fun InvoiceEntrySheet(
                                     modifier = Modifier.width(140.dp)
                                 )
                             }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Balance Due", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = SuccessGreen)
-                                Text("₹ %.2f".format(balDue), fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp, color = SuccessGreen)
+                            Surface(
+                                color = if (balDue > 0.005) WarningLight else SuccessLight,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, (if (balDue > 0.005) WarningOrange else SuccessGreen).copy(alpha = 0.3f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Balance Due", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (balDue > 0.005) WarningOrange else SuccessGreen)
+                                    Text("₹ %.2f".format(balDue), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = if (balDue > 0.005) WarningOrange else SuccessGreen)
+                                }
                             }
                         }
                     }
@@ -3221,7 +3306,7 @@ fun InvoiceEntrySheet(
 
             // 5. Payment Type, No. of copies, State of Supply, Transportation Details
             item {
-                Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -3372,18 +3457,32 @@ fun InvoiceEntrySheet(
 
                         HorizontalDivider(color = Color(0xFFF1F5F9))
 
-                        if (txnSettings.transportationDetailsEnabled) Column(
+                        if (txnSettings.transportationDetailsEnabled) Surface(
+                            color = SurfaceTonal,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, BorderSubtle),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(enabled = !isViewMode) { showTransportSheet = true }
-                                .padding(vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text("Transportation Details", color = BrandBlue, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            val tSummary = formatTransportDetails(transportDetails)
-                            if (tSummary.isNotBlank()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(tSummary, fontSize = 11.sp, color = TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Default.LocalShipping, contentDescription = null, tint = primaryTone, modifier = Modifier.size(20.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Transportation Details", color = primaryTone, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    val tSummary = formatTransportDetails(transportDetails)
+                                    if (tSummary.isNotBlank()) {
+                                        Text(tSummary, fontSize = 11.sp, color = TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    } else if (!isViewMode) {
+                                        Text("Tap to add transport, vehicle, NAG or location", fontSize = 10.5.sp, color = TextMuted)
+                                    }
+                                }
+                                if (!isViewMode) {
+                                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
@@ -3392,7 +3491,7 @@ fun InvoiceEntrySheet(
 
             // 6. Optional Due Date & Note
             item {
-                Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = dueDate,

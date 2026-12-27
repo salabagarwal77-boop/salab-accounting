@@ -46,10 +46,6 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
-private val SoftCashMint = Color(0xFFDCFCE7)
-private val SoftBankBlue = Color(0xFFEAF4FD)
-private val SoftCardBlue = Color(0xFFECF4FC)
-
 // ---------- SHARED BALANCE HELPERS ----------
 
 fun isCashAdjustTxn(t: TxnEntity): Boolean {
@@ -157,6 +153,7 @@ fun SalabSideDrawerContent(
             ?.ifBlank { "SA" } ?: "SA"
     }
 
+    val primaryTone = MaterialTheme.colorScheme.primary
     ModalDrawerSheet(
         modifier = Modifier.width(300.dp),
         drawerContainerColor = Color.White
@@ -167,11 +164,11 @@ fun SalabSideDrawerContent(
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 24.dp)
         ) {
-            // Blue Firm Header with Logo/Initials Badge + Change Company >
+            // Executive Firm Header with Logo/Initials Squircle + Switcher Pill
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(BrandBlue)
+                    .background(primaryTone)
                     .clickable { onClose(); onChangeCompany() }
                     .padding(horizontal = 16.dp, vertical = 18.dp)
             ) {
@@ -179,30 +176,32 @@ fun SalabSideDrawerContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(50.dp)
-                            .clip(CircleShape)
-                            .background(Color.White),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        modifier = Modifier.size(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.5f))
                     ) {
-                        if (firmLogo != null) {
-                            Image(
-                                bitmap = firmLogo.asImageBitmap(),
-                                contentDescription = "Firm Logo",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Text(firmInitials, color = BrandBlue, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                        Box(contentAlignment = Alignment.Center) {
+                            if (firmLogo != null) {
+                                Image(
+                                    bitmap = firmLogo.asImageBitmap(),
+                                    contentDescription = "Firm Logo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text(firmInitials, color = primaryTone, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                            }
                         }
                     }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
                             text = activeFirm?.name?.uppercase() ?: "ADD YOUR FIRM",
                             color = Color.White,
-                            fontSize = 15.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.2).sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -212,28 +211,34 @@ fun SalabSideDrawerContent(
                                 val fy = AppPrefs.getFirmActiveFy(context, f.id)
                                 if (fy.isNotBlank()) "$baseSub • $fy" else baseSub
                             } ?: "Offline SQLite Accounting",
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = Color.White.copy(alpha = 0.85f),
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        Surface(
+                            color = Color.White.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.padding(top = 2.dp)
                         ) {
-                            Text(
-                                text = "Change Company ($firmsCount)",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
-                            Icon(
-                                Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = "Change Company ($firmsCount)",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                                Icon(
+                                    Icons.Default.ChevronRight,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -318,7 +323,7 @@ fun SalabSideDrawerContent(
                 }
             }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFFE2E8F0))
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = BorderSubtle, thickness = 0.8.dp)
 
             DrawerMainRow(Icons.Default.Settings, "Settings", subTitle = "Firm logo, signature & App Lock") {
                 onClose(); onAction("settings_hub")
@@ -394,21 +399,26 @@ private fun DrawerMainRow(
     onPlusClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 1.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (expanded) primarySoft.copy(alpha = 0.6f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 11.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = if (expanded) BrandBlue else TextMuted, modifier = Modifier.size(21.dp))
-        Spacer(Modifier.width(16.dp))
+        Icon(icon, contentDescription = null, tint = if (expanded) primaryTone else TextMuted, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
             Text(
                 title,
-                fontSize = 14.sp,
+                fontSize = 13.8.sp,
                 fontWeight = if (expanded) FontWeight.Bold else FontWeight.Medium,
-                color = if (expanded) BrandBlue else TextDark,
+                color = if (expanded) primaryTone else TextDark,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -428,7 +438,7 @@ private fun DrawerMainRow(
             Icon(
                 if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                 contentDescription = null,
-                tint = if (expanded) BrandBlue else TextMuted,
+                tint = if (expanded) primaryTone else TextMuted,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -466,14 +476,16 @@ private fun DrawerSubRow(
 
 @Composable
 private fun DrawerPlusCircle(onClick: () -> Unit) {
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
     Surface(
-        modifier = Modifier.size(26.dp).clickable(onClick = onClick),
-        shape = CircleShape,
-        color = Color.White,
-        border = BorderStroke(1.3.dp, TextMuted.copy(alpha = 0.7f))
+        modifier = Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).clickable(onClick = onClick),
+        shape = RoundedCornerShape(9.dp),
+        color = primarySoft,
+        border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.25f))
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.Add, contentDescription = "Add", tint = TextDark, modifier = Modifier.size(16.dp))
+            Icon(Icons.Default.Add, contentDescription = "Add", tint = primaryTone, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -872,14 +884,20 @@ fun BusinessDashboardSheet(
     val loanBal = loans.sumOf { it.balance }
     val assetsVal = assets.sumOf { it.value }
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = BgLight,
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-                title = { Text("Business Dashboard", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            )
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
+                    title = { Text("Business Dashboard", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         }
     ) { padding ->
         Column(
@@ -890,7 +908,20 @@ fun BusinessDashboardSheet(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(firm.name.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+            Surface(
+                color = primarySoft,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.2f))
+            ) {
+                Text(
+                    firm.name.uppercase(),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = primaryTone,
+                    letterSpacing = 0.3.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SummaryCard("Sale (Today)", "₹ %.0f".format(todaySale), "Month: ₹ %.0f".format(monthSale), SuccessGreen, Modifier.weight(1f))
@@ -917,12 +948,23 @@ fun BusinessDashboardSheet(
                 ReportRow("Total Items", "${items.size}", TextDark)
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onOpenReports, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)) {
-                    Text("Full Reports", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onOpenReports,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = primaryTone, contentColor = Color.White)
+                ) {
+                    Text("Full Reports", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                OutlinedButton(onClick = onOpenBom, modifier = Modifier.weight(1f)) {
-                    Text("Mfg / BOM", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                OutlinedButton(
+                    onClick = onOpenBom,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = primarySoft, contentColor = primaryTone),
+                    border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.25f)),
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Text("Mfg / BOM", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -980,69 +1022,78 @@ fun CashInHandSheet(
         }
     }
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = Color(0xFFF3F6FA),
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = TextDark) } },
-                title = {
-                    if (searchOpen) {
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = TextDark, fontSize = 15.sp),
-                            decorationBox = { inner ->
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    if (searchQuery.isEmpty()) Text("Search cash entries...", color = TextMuted, fontSize = 14.5.sp)
-                                    inner()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        Text("Cash In-Hand", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = TextDark)
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
+                    title = {
+                        if (searchOpen) {
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = TextDark, fontSize = 15.sp),
+                                decorationBox = { inner ->
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        if (searchQuery.isEmpty()) Text("Search cash entries...", color = TextMuted, fontSize = 14.5.sp)
+                                        inner()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            Text("Cash In-Hand", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark)
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            if (searchOpen && searchQuery.isNotEmpty()) searchQuery = "" else searchOpen = !searchOpen
+                        }) {
+                            Icon(if (searchOpen) Icons.Default.Close else Icons.Default.Search, contentDescription = "Search", tint = TextDark)
+                        }
                     }
-                },
-                actions = {
-                    IconButton(onClick = {
-                        if (searchOpen && searchQuery.isNotEmpty()) searchQuery = "" else searchOpen = !searchOpen
-                    }) {
-                        Icon(if (searchOpen) Icons.Default.Close else Icons.Default.Search, contentDescription = "Search", tint = TextDark)
-                    }
-                }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         },
         bottomBar = {
-            Surface(color = Color.White.copy(alpha = 0.96f), shadowElevation = 10.dp) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            if (banks.isNotEmpty()) {
-                                editingTransfer = null
-                                showTransfer = true
-                            } else {
-                                Toast.makeText(context, "Pehle ek Bank Account add karein", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        shape = RoundedCornerShape(26.dp),
-                        border = BorderStroke(1.5.dp, SaleRed),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = SaleRed),
-                        modifier = Modifier.weight(1f).height(46.dp)
+            Surface(color = Color.White, shadowElevation = 10.dp) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Bank Transfer", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, softWrap = false)
-                    }
-                    Button(
-                        onClick = { editingCashAdjust = null; showCashAdjust = true },
-                        shape = RoundedCornerShape(26.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
-                        modifier = Modifier.weight(1f).height(46.dp)
-                    ) {
-                        Text("Adjust Cash", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, softWrap = false)
+                        OutlinedButton(
+                            onClick = {
+                                if (banks.isNotEmpty()) {
+                                    editingTransfer = null
+                                    showTransfer = true
+                                } else {
+                                    Toast.makeText(context, "Pehle ek Bank Account add karein", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.25f)),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = primarySoft, contentColor = primaryTone),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Text("Bank Transfer", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, softWrap = false)
+                        }
+                        Button(
+                            onClick = { editingCashAdjust = null; showCashAdjust = true },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SaleRed, contentColor = Color.White),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Text("Adjust Cash", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }
@@ -1056,9 +1107,9 @@ fun CashInHandSheet(
             // Soft Mint Current Cash Balance Card (exact screenshot vibe!)
             item {
                 Surface(
-                    color = SoftCashMint,
-                    shape = RoundedCornerShape(14.dp),
-                    shadowElevation = 1.dp,
+                    color = SuccessLight,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.26f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -1083,8 +1134,17 @@ fun CashInHandSheet(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                        IconButton(onClick = { NativeExportUtils.generateCashStatementPdf(context, firm, cashEntries, cashBalance) }) {
-                            Icon(Icons.Default.PictureAsPdf, contentDescription = "Cash Statement PDF", tint = TextDark, modifier = Modifier.size(24.dp))
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.28f)),
+                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).clickable {
+                                NativeExportUtils.generateCashStatementPdf(context, firm, cashEntries, cashBalance)
+                            }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = "Cash Statement PDF", tint = SuccessGreen, modifier = Modifier.size(21.dp))
+                            }
                         }
                     }
                 }
@@ -1125,8 +1185,8 @@ fun CashInHandSheet(
                 items(shown, key = { it.first.id }) { (t, impact) ->
                     Surface(
                         color = Color.White,
-                        shape = RoundedCornerShape(10.dp),
-                        shadowElevation = 0.5.dp,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier.fillMaxWidth().clickable {
                             when {
                                 isCashAdjustTxn(t) -> { editingCashAdjust = t; showCashAdjust = true }
@@ -1389,69 +1449,78 @@ fun BankAccountsSheet(
             else banks.filter { it.name.contains(searchQuery, true) || it.ac.contains(searchQuery, true) }
         }
 
+        val primaryTone = MaterialTheme.colorScheme.primary
+        val primarySoft = MaterialTheme.colorScheme.primaryContainer
+        val canvasBg = MaterialTheme.colorScheme.background
         Scaffold(
-            containerColor = SoftBankBlue,
+            containerColor = canvasBg,
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = TextDark) } },
-                    title = {
-                        if (searchOpen) {
-                            BasicTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = TextDark, fontSize = 15.sp),
-                                decorationBox = { inner ->
-                                    Box(modifier = Modifier.fillMaxWidth()) {
-                                        if (searchQuery.isEmpty()) Text("Search banks...", color = TextMuted, fontSize = 14.5.sp)
-                                        inner()
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            Text("Bank Accounts List", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = TextDark)
+                Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
+                        title = {
+                            if (searchOpen) {
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(color = TextDark, fontSize = 15.sp),
+                                    decorationBox = { inner ->
+                                        Box(modifier = Modifier.fillMaxWidth()) {
+                                            if (searchQuery.isEmpty()) Text("Search banks...", color = TextMuted, fontSize = 14.5.sp)
+                                            inner()
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                Text("Bank Accounts", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark)
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = {
+                                if (searchOpen && searchQuery.isNotEmpty()) searchQuery = "" else searchOpen = !searchOpen
+                            }) {
+                                Icon(if (searchOpen) Icons.Default.Close else Icons.Default.Search, contentDescription = "Search", tint = TextDark)
+                            }
                         }
-                    },
-                    actions = {
-                        IconButton(onClick = {
-                            if (searchOpen && searchQuery.isNotEmpty()) searchQuery = "" else searchOpen = !searchOpen
-                        }) {
-                            Icon(if (searchOpen) Icons.Default.Close else Icons.Default.Search, contentDescription = "Search", tint = TextDark)
-                        }
-                    }
-                )
+                    )
+                    HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+                }
             },
             bottomBar = {
-                Surface(color = Color.White.copy(alpha = 0.96f), shadowElevation = 10.dp) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { editingBank = null; showAddEditBank = true },
-                            shape = RoundedCornerShape(26.dp),
-                            border = BorderStroke(1.5.dp, SaleRed),
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = SaleRed),
-                            modifier = Modifier.weight(1f).height(46.dp)
+                Surface(color = Color.White, shadowElevation = 10.dp) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Add Bank", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, softWrap = false)
-                        }
-                        Button(
-                            onClick = {
-                                if (banks.isNotEmpty()) {
-                                    actionTargetBank = banks.first()
-                                    showActionSheet = true
-                                } else {
-                                    Toast.makeText(context, "Pehle ek Bank Account add karein", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            shape = RoundedCornerShape(26.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
-                            modifier = Modifier.weight(1f).height(46.dp)
-                        ) {
-                            Text("Deposit / Withdraw", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            OutlinedButton(
+                                onClick = { editingBank = null; showAddEditBank = true },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.25f)),
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = primarySoft, contentColor = primaryTone),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Text("Add Bank", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, softWrap = false)
+                            }
+                            Button(
+                                onClick = {
+                                    if (banks.isNotEmpty()) {
+                                        actionTargetBank = banks.first()
+                                        showActionSheet = true
+                                    } else {
+                                        Toast.makeText(context, "Pehle ek Bank Account add karein", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = primaryTone, contentColor = Color.White),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Text("Deposit / Withdraw", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
@@ -1482,8 +1551,8 @@ fun BankAccountsSheet(
                         val isPrint = printingBankId == b.id
                         Surface(
                             color = Color.White,
-                            shape = RoundedCornerShape(14.dp),
-                            shadowElevation = 2.dp,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, BorderSubtle),
                             modifier = Modifier.fillMaxWidth().clickable { selectedBankId = b.id }
                         ) {
                             Column(
@@ -1741,28 +1810,31 @@ fun BankAccountsSheet(
 
 @Composable
 private fun PrintingBadgePill(isPrinting: Boolean, onClick: () -> Unit) {
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (isPrinting) Color(0xFFF1F5F9) else Color.White,
-        border = BorderStroke(1.dp, if (isPrinting) Color(0xFF94A3B8) else Color(0xFFCBD5E1)),
-        modifier = Modifier.clickable(onClick = onClick)
+        shape = RoundedCornerShape(10.dp),
+        color = if (isPrinting) primarySoft else SurfaceTonal,
+        border = BorderStroke(1.dp, if (isPrinting) primaryTone.copy(alpha = 0.35f) else BorderSubtle),
+        modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 if (isPrinting) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
                 contentDescription = null,
-                tint = if (isPrinting) Color(0xFF475569) else Color(0xFF94A3B8),
+                tint = if (isPrinting) primaryTone else TextMuted,
                 modifier = Modifier.size(14.dp)
             )
             Text(
                 if (isPrinting) "PRINTING" else "SET PRINT",
-                fontSize = 11.sp,
+                fontSize = 10.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (isPrinting) Color(0xFF475569) else Color(0xFF94A3B8)
+                letterSpacing = 0.2.sp,
+                color = if (isPrinting) primaryTone else TextMuted
             )
         }
     }
@@ -1778,6 +1850,8 @@ private fun DepositWithdrawBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)
@@ -1801,18 +1875,24 @@ private fun CircularSheetAction(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
     Column(
-        modifier = modifier.clickable(onClick = onClick).padding(vertical = 4.dp),
+        modifier = modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(vertical = 10.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(
-            modifier = Modifier.size(58.dp).clip(CircleShape).background(Color(0xFFF1F5F9)),
-            contentAlignment = Alignment.Center
+        Surface(
+            modifier = Modifier.size(58.dp),
+            shape = CircleShape,
+            color = primarySoft,
+            border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.2f))
         ) {
-            Icon(icon, contentDescription = label, tint = Color(0xFF1E3A5F), modifier = Modifier.size(28.dp))
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = label, tint = primaryTone, modifier = Modifier.size(26.dp))
+            }
         }
-        Text(label, fontSize = 13.sp, color = TextDark, textAlign = TextAlign.Center, lineHeight = 16.sp)
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = TextDark, textAlign = TextAlign.Center, lineHeight = 16.sp)
     }
 }
 
@@ -1863,33 +1943,39 @@ private fun BankDetailLedgerSheet(
         }
     }
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = SoftBankBlue,
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = TextDark) } },
-                title = { Text("Bank Details", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = TextDark) },
-                actions = {
-                    IconButton(onClick = onEditBank) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit Bank", tint = TextDark)
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
+                    title = { Text("Bank Details", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark) },
+                    actions = {
+                        IconButton(onClick = onEditBank) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit Bank", tint = primaryTone)
+                        }
+                        IconButton(onClick = { NativeExportUtils.generateBankStatementPdf(context, firm, bank, entries, liveBal) }) {
+                            Icon(Icons.Default.Share, contentDescription = "Share Statement PDF", tint = TextDark)
+                        }
                     }
-                    IconButton(onClick = { NativeExportUtils.generateBankStatementPdf(context, firm, bank, entries, liveBal) }) {
-                        Icon(Icons.Default.Share, contentDescription = "Share Statement PDF", tint = TextDark)
-                    }
-                }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         },
         floatingActionButtonPosition = FabPosition.Center,
         floatingActionButton = {
             Button(
                 onClick = onOpenDepositWithdraw,
-                shape = RoundedCornerShape(28.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = primaryTone, contentColor = Color.White),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
-                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 13.dp)
+                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp)
             ) {
-                Text("Deposit / Withdraw", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                Text("Deposit / Withdraw", fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
     ) { padding ->
@@ -1911,11 +1997,12 @@ private fun BankDetailLedgerSheet(
                 }
             }
 
-            // Soft Blue Balance Card with PRINTING Badge (exact screenshot!)
+            // Soft Tonal Balance Card with PRINTING Badge
             item {
                 Surface(
-                    color = SoftCardBlue,
-                    shape = RoundedCornerShape(14.dp),
+                    color = primarySoft,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.22f)),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     Column(
@@ -1994,8 +2081,8 @@ private fun BankDetailLedgerSheet(
                 items(shownEntries, key = { it.first.id }) { (t, imp) ->
                     Surface(
                         color = Color.White,
-                        shape = RoundedCornerShape(10.dp),
-                        shadowElevation = 0.5.dp,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp)
@@ -2711,65 +2798,76 @@ fun SettingsHubScreen(
     val q = searchQuery.trim().lowercase(Locale.US)
     fun matches(label: String): Boolean = q.isEmpty() || label.lowercase(Locale.US).contains(q)
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = Color.White,
+        containerColor = if (selectedEntry == null) canvasBg else Color.White,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFFEAF3FC)),
-                navigationIcon = {
-                    IconButton(onClick = {
-                        if (selectedEntry != null) {
-                            activeSection = null
-                            searchOpen = false
-                            searchQuery = ""
-                        } else onBack()
-                    }) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color(0xFF1F2937))
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = {
+                        IconButton(onClick = {
+                            if (selectedEntry != null) {
+                                activeSection = null
+                                searchOpen = false
+                                searchQuery = ""
+                            } else onBack()
+                        }) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark)
+                        }
+                    },
+                    title = {
+                        if (searchOpen) {
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = TextDark, fontSize = 15.5.sp),
+                                decorationBox = { inner ->
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        if (searchQuery.isEmpty()) Text("Search settings...", color = TextMuted, fontSize = 15.sp)
+                                        inner()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            Text(
+                                selectedEntry?.title ?: "Settings",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 17.5.sp,
+                                letterSpacing = (-0.2).sp,
+                                color = TextDark,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            if (searchOpen && searchQuery.isNotEmpty()) searchQuery = ""
+                            else searchOpen = !searchOpen
+                        }) {
+                            Icon(
+                                if (searchOpen) Icons.Default.Close else Icons.Default.Search,
+                                contentDescription = "Search Settings",
+                                tint = TextDark
+                            )
+                        }
                     }
-                },
-                title = {
-                    if (searchOpen) {
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = TextDark, fontSize = 16.sp),
-                            decorationBox = { inner ->
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    if (searchQuery.isEmpty()) Text("Search settings...", color = TextMuted, fontSize = 15.5.sp)
-                                    inner()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        Text(
-                            selectedEntry?.title ?: "Settings",
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 19.sp,
-                            color = Color(0xFF111827),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = {
-                        if (searchOpen && searchQuery.isNotEmpty()) searchQuery = ""
-                        else searchOpen = !searchOpen
-                    }) {
-                        Icon(
-                            if (searchOpen) Icons.Default.Close else Icons.Default.Search,
-                            contentDescription = "Search Settings",
-                            tint = Color(0xFF1F2937)
-                        )
-                    }
-                }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         }
     ) { padding ->
         if (selectedEntry == null) {
-            LazyColumn(modifier = Modifier.padding(padding).fillMaxSize().background(Color.White)) {
+            LazyColumn(
+                modifier = Modifier.padding(padding).fillMaxSize().background(canvasBg),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 if (filteredItems.isEmpty()) {
                     item {
                         Box(modifier = Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
@@ -2778,16 +2876,30 @@ fun SettingsHubScreen(
                     }
                 } else {
                     items(filteredItems, key = { it.key }) { entry ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { activeSection = entry.key; searchOpen = false; searchQuery = "" }.padding(horizontal = 20.dp, vertical = 18.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, BorderSubtle),
+                            modifier = Modifier.fillMaxWidth().clickable { activeSection = entry.key; searchOpen = false; searchQuery = "" }
                         ) {
-                            Icon(entry.icon, contentDescription = null, tint = Color(0xFF5F7482), modifier = Modifier.size(24.dp))
-                            Spacer(Modifier.width(20.dp))
-                            Text(entry.title, fontSize = 17.sp, color = Color(0xFF1F2937), modifier = Modifier.weight(1f))
-                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFF94A3B8), modifier = Modifier.size(22.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(primarySoft),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(entry.icon, contentDescription = null, tint = primaryTone, modifier = Modifier.size(21.dp))
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Text(entry.title, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = TextDark, modifier = Modifier.weight(1f))
+                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextMuted, modifier = Modifier.size(20.dp))
+                            }
                         }
-                        HorizontalDivider(color = Color(0xFFE5E7EB), thickness = 0.8.dp)
                     }
                 }
             }
@@ -3203,7 +3315,7 @@ fun SettingsHubScreen(
             onDismissRequest = { showAddFieldsDialog = false },
             title = { Text("Additional Invoice Fields", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = en, onCheckedChange = { en = it }); Text("Enable Additional Fields") }
                     OutlinedTextField(value = l1, onValueChange = { l1 = it }, label = { Text("Field 1 Name") }, singleLine = true)
                     OutlinedTextField(value = l2, onValueChange = { l2 = it }, label = { Text("Field 2 Name") }, singleLine = true)
@@ -3654,7 +3766,18 @@ fun SettingsHubScreen(
         AlertDialog(
             onDismissRequest = { showLoyaltyRateDialog = false },
             title = { Text("Loyalty Points Earn Rate", fontWeight = FontWeight.Bold) },
-            text = { OutlinedTextField(value = rText, onValueChange = { rText = it }, label = { Text("Points per ₹100 Sale") }, singleLine = true) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(
+                        value = rText,
+                        onValueChange = { rText = it },
+                        label = { Text("Points per ₹100 Sale") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
             confirmButton = {
                 Button(onClick = {
                     updPty(ptyCfg.copy(loyaltyPointsPer100 = (rText.toDoubleOrNull() ?: 1.0).coerceIn(0.0, 100.0)))
@@ -3668,14 +3791,16 @@ fun SettingsHubScreen(
 
 @Composable
 private fun SettingsSectionHeader(title: String, trailingEdit: (() -> Unit)? = null) {
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
     Row(
-        modifier = Modifier.fillMaxWidth().background(Color(0xFFEAF3FC)).padding(horizontal = 18.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().background(primarySoft.copy(alpha = 0.55f)).padding(horizontal = 18.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF334155))
+        Text(title.uppercase(Locale.US), fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.4.sp, color = primaryTone)
         if (trailingEdit != null) {
-            Icon(Icons.Default.Edit, contentDescription = "Edit Firm", tint = Color(0xFF334155), modifier = Modifier.size(18.dp).clickable { trailingEdit() })
+            Icon(Icons.Default.Edit, contentDescription = "Edit Firm", tint = primaryTone, modifier = Modifier.size(18.dp).clickable { trailingEdit() })
         }
     }
 }
@@ -3738,7 +3863,7 @@ private fun CompactInlineDropdown(current: String, options: List<String>, modifi
     var exp by remember { mutableStateOf(false) }
     Box(modifier = modifier) {
         Row(
-            modifier = Modifier.fillMaxWidth().clickable { exp = true }.border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(SurfaceTonal).clickable { exp = true }.border(1.dp, BorderSubtle, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -3760,12 +3885,26 @@ private fun SettingsStepperRow(label: String, value: Int, minVal: Int, maxVal: I
     ) {
         Text(label, fontSize = 15.sp, color = Color(0xFF111827), modifier = Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            IconButton(modifier = Modifier.size(30.dp), onClick = { if (value > minVal) onChange(value - 1) }) {
-                Icon(Icons.Default.Remove, contentDescription = "Decrease", tint = Color(0xFF334155))
+            Surface(
+                color = SurfaceTonal,
+                shape = RoundedCornerShape(9.dp),
+                border = BorderStroke(1.dp, BorderSubtle),
+                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).clickable { if (value > minVal) onChange(value - 1) }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Remove, contentDescription = "Decrease", tint = TextDark, modifier = Modifier.size(18.dp))
+                }
             }
-            Text(value.toString(), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextDark, modifier = Modifier.width(24.dp), textAlign = TextAlign.Center)
-            IconButton(modifier = Modifier.size(30.dp), onClick = { if (value < maxVal) onChange(value + 1) }) {
-                Icon(Icons.Default.Add, contentDescription = "Increase", tint = Color(0xFF334155))
+            Text(value.toString(), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = TextDark, modifier = Modifier.width(26.dp), textAlign = TextAlign.Center)
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(9.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).clickable { if (value < maxVal) onChange(value + 1) }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Add, contentDescription = "Increase", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                }
             }
         }
     }
@@ -3987,19 +4126,26 @@ fun CalculatorDialog(onDismiss: () -> Unit) {
         clearNext = true
     }
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("GST & Quick Calculator", fontWeight = FontWeight.Bold) },
+        title = { Text("GST & Quick Calculator", fontWeight = FontWeight.ExtraBold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(color = BgLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.End) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    color = primarySoft.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, BorderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp), horizontalAlignment = Alignment.End) {
                         val svDisp = storedVal
                         val poDisp = pendingOp
                         if (poDisp != null && svDisp != null) {
-                            Text("${fmt(svDisp)} $poDisp", fontSize = 11.sp, color = TextMuted)
+                            Text("${fmt(svDisp)} $poDisp", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = TextMuted)
                         }
-                        Text(display, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(display, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold, color = primaryTone, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -4048,13 +4194,22 @@ fun CalculatorDialog(onDismiss: () -> Unit) {
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (k in listOf("+", "-", "×", "÷", "=")) BrandBlue else BgLight,
-                                    contentColor = if (k in listOf("+", "-", "×", "÷", "=")) Color.White else TextDark
+                                    containerColor = when (k) {
+                                        "C" -> SaleRedLight
+                                        "+", "-", "×", "÷", "=" -> primaryTone
+                                        else -> SurfaceTonal
+                                    },
+                                    contentColor = when (k) {
+                                        "C" -> SaleRed
+                                        "+", "-", "×", "÷", "=" -> Color.White
+                                        else -> TextDark
+                                    }
                                 ),
-                                shape = RoundedCornerShape(10.dp),
+                                border = if (k in listOf("+", "-", "×", "÷", "=")) null else BorderStroke(0.8.dp, if (k == "C") SaleRed.copy(alpha = 0.25f) else BorderSubtle),
+                                shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(0.dp),
-                                modifier = Modifier.weight(1f).height(44.dp)
-                            ) { Text(k, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+                                modifier = Modifier.weight(1f).height(46.dp)
+                            ) { Text(k, fontWeight = FontWeight.Bold, fontSize = 15.5.sp) }
                         }
                     }
                 }
@@ -4504,7 +4659,7 @@ fun DateLockSettingsDialog(
         onDismissRequest = onDismiss,
         title = { Text("Date / FY Lock Guard", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(firm.name.uppercase(), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
                 Text(
                     if (currentLockDate.isBlank()) "Abhi koi date locked nahi hai."

@@ -22,6 +22,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -410,13 +411,16 @@ fun TransactionDetailEditSheet(
         onBack()
     }
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = BgLight,
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-                title = { Text("${txn.type} #${txn.no}", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
+                    title = { Text("${txn.type} #${txn.no}", fontWeight = FontWeight.ExtraBold, fontSize = 16.5.sp, letterSpacing = (-0.2).sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
                     if (txn.type in AccountingEngine.INVOICE_TYPES) {
                         IconButton(onClick = { NativeExportUtils.generateThermalReceiptPdf(context, firm, txn, printingBank, party) }) {
@@ -455,14 +459,16 @@ fun TransactionDetailEditSheet(
                         Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SaleRed)
                     }
                 }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         }
     ) { padding ->
         Column(
             modifier = Modifier.padding(padding).imePadding().fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), shadowElevation = 1.dp) {
+            Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Party / Title: ${txn.partyName.ifBlank { txn.type }}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     OutlinedTextField(value = no, onValueChange = { no = it }, label = { Text("Voucher / Bill No") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -724,10 +730,10 @@ fun TransactionDetailEditSheet(
                         if (AppPrefs.getTransactionSettings(context).passcodeForEditDelete && AppPrefs.getPin(context).isNotBlank()) { showPinGuard = "edit"; return@Button }
                         performSaveEdit()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Save Changes & Re-Apply Ledger", fontWeight = FontWeight.Bold) }
+                    colors = ButtonDefaults.buttonColors(containerColor = primaryTone, contentColor = Color.White),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                ) { Text("Save Changes & Re-Apply Ledger", fontWeight = FontWeight.Bold, fontSize = 14.5.sp) }
             }
         }
     }
@@ -878,19 +884,24 @@ fun RateCardEditorSheet(
         }.distinct().sorted()
     }
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = BgLight,
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-                title = { Text("Rate Card", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                actions = {
-                    IconButton(onClick = { NativeExportUtils.generateRateCardPdf(context, firm, filtered, wholesaleMode) }) {
-                        Icon(Icons.Default.PictureAsPdf, contentDescription = "Export Rate Card PDF", tint = RateCardCrimson)
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
+                    title = { Text("Rate Card", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    actions = {
+                        IconButton(onClick = { NativeExportUtils.generateRateCardPdf(context, firm, filtered, wholesaleMode) }) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = "Export Rate Card PDF", tint = RateCardCrimson)
+                        }
                     }
-                }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         }
     ) { padding ->
         Column(
@@ -918,9 +929,16 @@ fun RateCardEditorSheet(
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
-                placeholder = { Text("Search item, range, size or HSN...") },
-                leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue, modifier = Modifier.size(18.dp)) },
+                placeholder = { Text("Search item, range, size or HSN...", color = TextMuted) },
+                leadingIcon = { Icon(Icons.Default.Search, null, tint = primaryTone, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color.White,
+                    unfocusedContainerColor = SurfaceTonal,
+                    focusedBorderColor = primaryTone,
+                    unfocusedBorderColor = BorderSubtle
+                ),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -1388,36 +1406,65 @@ fun BankingCashDeskSheet(
 
     val cashBalance = calcTotalCashBalance(txns)
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = BgLight,
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-                title = { Text("Bank, Cash & Desk", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                actions = {
-                    TextButton(onClick = { showAddBank = true }) { Text("+ Bank", color = BrandBlue, fontWeight = FontWeight.Bold) }
-                }
-            )
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
+                    title = { Text("Bank, Cash & Desk", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    actions = {
+                        Surface(
+                            color = primarySoft,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.24f)),
+                            modifier = Modifier.padding(end = 10.dp).clip(RoundedCornerShape(10.dp)).clickable { showAddBank = true }
+                        ) {
+                            Text("+ Bank", color = primaryTone, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                        }
+                    }
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding).imePadding().fillMaxSize().padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp) {
+            Surface(color = SuccessLight, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.25f))) {
                 Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Cash in Hand (Est.)", fontSize = 12.sp, color = TextMuted, maxLines = 1)
-                        Text("₹ %.2f".format(cashBalance), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = SuccessGreen, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Cash in Hand (Est.)", fontSize = 11.5.sp, color = Color(0xFF334155), fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text("₹ %.2f".format(cashBalance), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = if (cashBalance >= 0) SuccessGreen else SaleRed, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(onClick = { showCashAdjust = true }) { Text("Adjust") }
-                        Button(onClick = { if (banks.isNotEmpty()) showBankTransfer = true else showTransfer = true }) { Text("Transfer") }
+                        OutlinedButton(
+                            onClick = { showCashAdjust = true },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = primaryTone),
+                            border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.28f))
+                        ) { Text("Adjust", fontWeight = FontWeight.Bold) }
+                        Button(
+                            onClick = { if (banks.isNotEmpty()) showBankTransfer = true else showTransfer = true },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = primaryTone, contentColor = Color.White)
+                        ) { Text("Transfer", fontWeight = FontWeight.Bold) }
                     }
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("banks" to "Banks", "cheques" to "Cheques", "loans" to "Loans", "godowns" to "Godowns").forEach { (k, lbl) ->
-                    FilterChip(selected = tab == k, onClick = { tab = k }, label = { Text(lbl, fontSize = 11.sp) })
+            Surface(
+                color = SurfaceTonal,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, BorderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(modifier = Modifier.fillMaxWidth().padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("banks" to "Banks", "cheques" to "Cheques", "loans" to "Loans", "godowns" to "Godowns").forEach { (k, lbl) ->
+                        TabPill(lbl, tab == k, Modifier.weight(1f)) { tab = k }
+                    }
                 }
             }
 
@@ -1580,7 +1627,7 @@ fun BankingCashDeskSheet(
             onDismissRequest = { showTransfer = false },
             title = { Text("Party-to-Party Balance Transfer") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ExposedDropdownMenuBox(expanded = fromExp, onExpandedChange = { fromExp = !fromExp }) {
                         OutlinedTextField(value = fromP.name, onValueChange = {}, readOnly = true, label = { Text("From Party (Credit)") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = fromExp) }, modifier = Modifier.menuAnchor().fillMaxWidth())
                         ExposedDropdownMenu(expanded = fromExp, onDismissRequest = { fromExp = false }) {

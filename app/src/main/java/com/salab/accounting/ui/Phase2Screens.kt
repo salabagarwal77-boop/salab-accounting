@@ -806,111 +806,132 @@ fun PartyDetailsSheet(
         }
     }
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
+    val canvasBg = MaterialTheme.colorScheme.background
+    val partyInitials = remember(party.name) {
+        val parts = party.name.trim().split(Regex("\\s+")).mapNotNull { w -> w.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() }
+        when {
+            parts.size >= 2 -> parts[0] + parts[1]
+            parts.size == 1 -> parts[0]
+            else -> "P"
+        }
+    }
     Scaffold(
-        containerColor = Color(0xFFF1F5F9),
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
-                },
-                title = {
-                    Text("Party Details", fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                },
-                actions = {
-                    IconButton(onClick = onEdit) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit Party", tint = TextDark)
-                    }
-                    Box {
-                        IconButton(onClick = { showTopMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "More", tint = TextDark)
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
+                    },
+                    title = {
+                        Text("Party Details", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    actions = {
+                        IconButton(onClick = onEdit) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit Party", tint = primaryTone)
                         }
-                        DropdownMenu(expanded = showTopMenu, onDismissRequest = { showTopMenu = false }) {
-                            if (firm != null) {
+                        Box {
+                            IconButton(onClick = { showTopMenu = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More", tint = TextDark)
+                            }
+                            DropdownMenu(expanded = showTopMenu, onDismissRequest = { showTopMenu = false }) {
+                                if (firm != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Share Ledger Statement PDF") },
+                                        leadingIcon = { Icon(Icons.Default.PictureAsPdf, null, tint = BrandBlue) },
+                                        onClick = {
+                                            showTopMenu = false
+                                            NativeExportUtils.generatePartyLedgerPdf(context, firm, party, partyTxns)
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
-                                    text = { Text("Share Ledger Statement PDF") },
-                                    leadingIcon = { Icon(Icons.Default.PictureAsPdf, null, tint = BrandBlue) },
-                                    onClick = {
-                                        showTopMenu = false
-                                        NativeExportUtils.generatePartyLedgerPdf(context, firm, party, partyTxns)
-                                    }
+                                    text = { Text("Edit Party Details") },
+                                    leadingIcon = { Icon(Icons.Default.Edit, null, tint = TextDark) },
+                                    onClick = { showTopMenu = false; onEdit() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Delete Party", color = SaleRed) },
+                                    leadingIcon = { Icon(Icons.Default.Delete, null, tint = SaleRed) },
+                                    onClick = { showTopMenu = false; confirmDelete = true }
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text("Edit Party Details") },
-                                leadingIcon = { Icon(Icons.Default.Edit, null, tint = TextDark) },
-                                onClick = { showTopMenu = false; onEdit() }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Delete Party", color = SaleRed) },
-                                leadingIcon = { Icon(Icons.Default.Delete, null, tint = SaleRed) },
-                                onClick = { showTopMenu = false; confirmDelete = true }
-                            )
                         }
                     }
-                }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         },
         bottomBar = {
             if (onTakePayment != null || onAddSale != null || onQuickVoucher != null) {
                 val isPayableParty = party.bal < 0.0
                 Surface(color = Color.White, shadowElevation = 10.dp) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Button(
-                            onClick = { openPartyVoucher(if (isPayableParty) "Payment-Out" else "Payment-In") },
-                            colors = ButtonDefaults.buttonColors(containerColor = if (isPayableParty) WarningOrange else BrandBlue),
-                            shape = RoundedCornerShape(24.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                if (isPayableParty) "Payment-Out" else "Take Payment",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Surface(
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+                        Row(
                             modifier = Modifier
-                                .height(42.dp)
-                                .clickable { showPartyQuickSheet = true },
-                            shape = RoundedCornerShape(24.dp),
-                            color = BrandBlueLight,
-                            border = BorderStroke(1.2.dp, BrandBlue)
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            OutlinedButton(
+                                onClick = { openPartyVoucher(if (isPayableParty) "Payment-Out" else "Payment-In") },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (isPayableParty) WarningLight else primarySoft,
+                                    contentColor = if (isPayableParty) WarningOrange else primaryTone
+                                ),
+                                border = BorderStroke(1.dp, (if (isPayableParty) WarningOrange else primaryTone).copy(alpha = 0.3f)),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f).height(46.dp)
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = "All Entries", tint = BrandBlue, modifier = Modifier.size(18.dp))
-                                Text("All", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = BrandBlue, maxLines = 1, softWrap = false)
+                                Text(
+                                    if (isPayableParty) "Payment-Out" else "Take Payment",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                        }
-                        Button(
-                            onClick = { openPartyVoucher(if (isPayableParty) "Purchase" else "Sale") },
-                            colors = ButtonDefaults.buttonColors(containerColor = if (isPayableParty) BrandBlue else SaleRed),
-                            shape = RoundedCornerShape(24.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                if (isPayableParty) "Add Purchase" else "Add Sale",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Surface(
+                                modifier = Modifier
+                                    .height(46.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { showPartyQuickSheet = true },
+                                shape = RoundedCornerShape(14.dp),
+                                color = primaryTone
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = "All Entries", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Text("All", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = Color.White, maxLines = 1, softWrap = false)
+                                }
+                            }
+                            Button(
+                                onClick = { openPartyVoucher(if (isPayableParty) "Purchase" else "Sale") },
+                                colors = ButtonDefaults.buttonColors(containerColor = if (isPayableParty) primaryTone else SaleRed, contentColor = Color.White),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f).height(46.dp)
+                            ) {
+                                Text(
+                                    if (isPayableParty) "Add Purchase" else "Add Sale",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -925,18 +946,28 @@ fun PartyDetailsSheet(
             item {
                 Surface(
                     color = Color.White,
-                    shape = RoundedCornerShape(14.dp),
-                    shadowElevation = 2.dp,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, BorderSubtle),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.Top
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(end = 10.dp, top = 2.dp)
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(primarySoft),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(partyInitials, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = primaryTone, maxLines = 1)
+                            }
                             Column(
                                 modifier = Modifier.weight(1f).padding(end = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -944,7 +975,7 @@ fun PartyDetailsSheet(
                                 Text(
                                     party.name.uppercase(),
                                     fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.ExtraBold,
                                     color = TextDark,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -995,23 +1026,32 @@ fun PartyDetailsSheet(
                                     Text("Loyalty Points: ${fmtItemNum(liveLoyaltyPts)} pts", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
                                 }
                             }
-                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        if (party.bal >= 0) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
-                                        contentDescription = null,
-                                        tint = if (party.bal >= 0) SuccessGreen else WarningOrange,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(Modifier.width(3.dp))
-                                    Text(
-                                        "${if (party.bal >= 0) "Receivable" else "Payable"}: ₹ %.0f".format(abs(party.bal)),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (party.bal >= 0) SuccessGreen else WarningOrange,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Surface(
+                                    color = if (party.bal >= 0) SuccessLight else WarningLight,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, (if (party.bal >= 0) SuccessGreen else WarningOrange).copy(alpha = 0.28f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            if (party.bal >= 0) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
+                                            contentDescription = null,
+                                            tint = if (party.bal >= 0) SuccessGreen else WarningOrange,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(Modifier.width(3.dp))
+                                        Text(
+                                            "${if (party.bal >= 0) "Get" else "Give"}: ₹ %.0f".format(abs(party.bal)),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (party.bal >= 0) SuccessGreen else WarningOrange,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                                 Text(
                                     if (party.creditLimit > 0) "Credit Limit: ₹ %.0f".format(party.creditLimit) else "No Credit Limit Set",
@@ -1078,12 +1118,12 @@ fun PartyDetailsSheet(
                 item(key = "party_quick_entry_strip") {
                     Surface(
                         color = Color.White,
-                        shape = RoundedCornerShape(12.dp),
-                        shadowElevation = 1.dp,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
@@ -1148,7 +1188,7 @@ fun PartyDetailsSheet(
             }
 
             item {
-                Surface(color = Color.White, shape = RoundedCornerShape(10.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1223,8 +1263,8 @@ fun PartyDetailsSheet(
                     val isPayment = t.type == "Payment-In" || t.type == "Payment-Out"
                     Surface(
                         color = Color.White,
-                        shape = RoundedCornerShape(12.dp),
-                        shadowElevation = 1.dp,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onOpenTxn?.invoke(t) }
@@ -1330,6 +1370,7 @@ fun PartyDetailsSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 28.dp),
@@ -1545,82 +1586,92 @@ fun ItemDetailsSheet(
         NativeExportUtils.exportXlsxReport(context, firm, ds, saveToDownloads = false)
     }
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = Color(0xFFF3F6FA),
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
-                },
-                title = { Text("Item Details", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = TextDark) },
-                actions = {
-                    // xls Export Badge
-                    Box(
-                        modifier = Modifier
-                            .padding(end = 6.dp)
-                            .background(Color(0xFF1E8E3E), RoundedCornerShape(5.dp))
-                            .clip(RoundedCornerShape(5.dp))
-                            .clickable { exportItemExcel() }
-                            .padding(horizontal = 7.dp, vertical = 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("xls", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
-                    }
-                    IconButton(onClick = onEditItem) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit Item", tint = BrandBlue)
-                    }
-                    Box {
-                        IconButton(onClick = { showMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "More", tint = TextDark)
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
+                    },
+                    title = { Text("Item Details", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark) },
+                    actions = {
+                        // xls Export Badge
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .background(SuccessGreen, RoundedCornerShape(7.dp))
+                                .clip(RoundedCornerShape(7.dp))
+                                .clickable { exportItemExcel() }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("xls", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
                         }
-                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Edit Item & Variants") },
-                                leadingIcon = { Icon(Icons.Default.Edit, null, tint = BrandBlue) },
-                                onClick = { showMenu = false; onEditItem() }
-                            )
-                            if (variants.isNotEmpty()) {
+                        IconButton(onClick = onEditItem) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit Item", tint = primaryTone)
+                        }
+                        Box {
+                            IconButton(onClick = { showMenu = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More", tint = TextDark)
+                            }
+                            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                                 DropdownMenuItem(
-                                    text = { Text("Quick Size Stock Matrix") },
-                                    leadingIcon = { Icon(Icons.Default.Tune, null, tint = SuccessGreen) },
-                                    onClick = { showMenu = false; onOpenSizeMatrix() }
+                                    text = { Text("Edit Item & Variants") },
+                                    leadingIcon = { Icon(Icons.Default.Edit, null, tint = BrandBlue) },
+                                    onClick = { showMenu = false; onEditItem() }
+                                )
+                                if (variants.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text("Quick Size Stock Matrix") },
+                                        leadingIcon = { Icon(Icons.Default.Tune, null, tint = SuccessGreen) },
+                                        onClick = { showMenu = false; onOpenSizeMatrix() }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Delete Item", color = SaleRed) },
+                                    leadingIcon = { Icon(Icons.Default.Delete, null, tint = SaleRed) },
+                                    onClick = { showMenu = false; confirmDelete = true }
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text("Delete Item", color = SaleRed) },
-                                leadingIcon = { Icon(Icons.Default.Delete, null, tint = SaleRed) },
-                                onClick = { showMenu = false; confirmDelete = true }
-                            )
                         }
                     }
-                }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         },
         bottomBar = {
             Surface(color = Color.White, shadowElevation = 10.dp) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Button(
-                        onClick = { onAdjustStock(variants.firstOrNull()?.name ?: "") },
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                        shape = RoundedCornerShape(28.dp),
-                        modifier = Modifier.weight(1f).height(46.dp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Adjust Stock", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, softWrap = false)
-                    }
-                    Button(
-                        onClick = { onManufacture(variants.firstOrNull()?.name ?: "") },
-                        colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
-                        shape = RoundedCornerShape(28.dp),
-                        modifier = Modifier.weight(1f).height(46.dp)
-                    ) {
-                        Text("Manufacture", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, softWrap = false)
+                        OutlinedButton(
+                            onClick = { onAdjustStock(variants.firstOrNull()?.name ?: "") },
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = primarySoft, contentColor = primaryTone),
+                            border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.25f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Text("Adjust Stock", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, softWrap = false)
+                        }
+                        Button(
+                            onClick = { onManufacture(variants.firstOrNull()?.name ?: "") },
+                            colors = ButtonDefaults.buttonColors(containerColor = SaleRed, contentColor = Color.White),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Text("Manufacture", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }
@@ -1631,9 +1682,9 @@ fun ItemDetailsSheet(
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top Item Summary Card (matches reference 1000179879.jpg!)
+            // Top Item Summary Card
             item {
-                Surface(color = Color.White, shape = RoundedCornerShape(14.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1661,42 +1712,51 @@ fun ItemDetailsSheet(
                             }
                         }
 
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Sale Price", fontSize = 11.5.sp, color = TextMuted)
-                                Text("₹ ${fmtItemNum(item.saleRate)}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Purchase Price", fontSize = 11.5.sp, color = TextMuted)
-                                Text("₹ ${fmtItemNum(item.purchRate)}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                            }
-                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                                Text("In Stock", fontSize = 11.5.sp, color = TextMuted)
-                                Text(
-                                    fmtItemStock1(item.stock),
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (item.stock <= 0 || (item.minStock > 0 && item.stock <= item.minStock)) SaleRed else SuccessGreen
-                                )
-                            }
-                        }
-
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Stock Value", fontSize = 11.5.sp, color = TextMuted)
-                                Text("₹ %.2f".format(stockValue), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("MFG. Cost", fontSize = 11.5.sp, color = TextMuted)
-                                Text("₹ %.2f".format(mfgCostUnit), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                            }
-                            if (item.wholeRate > 0.0) {
-                                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                                    Text("Wholesale", fontSize = 11.5.sp, color = TextMuted)
-                                    Text("₹ ${fmtItemNum(item.wholeRate)}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                        Surface(
+                            color = SurfaceTonal,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, BorderSubtle),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Sale Price", fontSize = 10.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
+                                        Text("₹ ${fmtItemNum(item.saleRate)}", fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, color = TextDark)
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Purchase Price", fontSize = 10.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
+                                        Text("₹ ${fmtItemNum(item.purchRate)}", fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, color = TextDark)
+                                    }
+                                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                        Text("In Stock", fontSize = 10.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            fmtItemStock1(item.stock),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (item.stock <= 0 || (item.minStock > 0 && item.stock <= item.minStock)) SaleRed else SuccessGreen
+                                        )
+                                    }
                                 }
-                            } else {
-                                Spacer(modifier = Modifier.weight(1f))
+                                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Stock Value", fontSize = 10.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
+                                        Text("₹ %.2f".format(stockValue), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("MFG. Cost", fontSize = 10.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
+                                        Text("₹ %.2f".format(mfgCostUnit), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                    }
+                                    if (item.wholeRate > 0.0) {
+                                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                            Text("Wholesale", fontSize = 10.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
+                                            Text("₹ ${fmtItemNum(item.wholeRate)}", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = primaryTone)
+                                        }
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
                             }
                         }
 
@@ -1725,7 +1785,7 @@ fun ItemDetailsSheet(
             // Variant-wise Stock & Quick Actions Card (ONLY when item has variants!)
             if (variants.isNotEmpty()) {
                 item {
-                    Surface(color = Color.White, shape = RoundedCornerShape(14.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                    Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1739,7 +1799,7 @@ fun ItemDetailsSheet(
                             }
                             variants.forEach { v ->
                                 val vMfg = AccountingEngine.computeItemBomMfgCost(item, boms, v.name, liveRmRates)
-                                Surface(color = BgLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Surface(color = SurfaceTonal, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1760,18 +1820,21 @@ fun ItemDetailsSheet(
                                             color = if (v.stock <= 0) SaleRed else SuccessGreen,
                                             modifier = Modifier.padding(end = 8.dp)
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             OutlinedButton(
                                                 onClick = { onAdjustStock(v.name) },
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                modifier = Modifier.height(28.dp)
-                                            ) { Text("±", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                                border = BorderStroke(1.dp, BorderSubtle),
+                                                shape = RoundedCornerShape(9.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(34.dp)
+                                            ) { Text("±", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = primaryTone) }
                                             Button(
                                                 onClick = { onManufacture(v.name) },
                                                 colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                modifier = Modifier.height(28.dp)
-                                            ) { Text("Mfg", fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
+                                                shape = RoundedCornerShape(9.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(34.dp)
+                                            ) { Text("Mfg", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                                         }
                                     }
                                 }
@@ -1807,8 +1870,8 @@ fun ItemDetailsSheet(
                 items(ledgerRows) { row ->
                     Surface(
                         color = Color.White,
-                        shape = RoundedCornerShape(10.dp),
-                        shadowElevation = 0.5.dp,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
@@ -2069,50 +2132,58 @@ fun ItemEditorScreen(
         existing?.let { ex -> boms.filter { it.fgId == ex.id } } ?: emptyList()
     }
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = BgLight,
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
-                },
-                title = { Text(if (existing == null) "Add Item" else "Edit Item", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
-            )
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
+                    },
+                    title = { Text(if (existing == null) "Add Item" else "Edit Item", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark) }
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         },
         bottomBar = {
             Surface(color = Color.White, shadowElevation = 10.dp) {
-                Row(modifier = Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp)) {
-                    Box(
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(Color.White)
-                            .clickable {
-                                if (existing != null && onDelete != null) confirmDelete = true else onBack()
-                            },
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            if (existing != null && onDelete != null) "Delete" else "Cancel",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            color = if (existing != null && onDelete != null) SaleRed else TextDark
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(SaleRed)
-                            .clickable {
+                        OutlinedButton(
+                            onClick = { if (existing != null && onDelete != null) confirmDelete = true else onBack() },
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (existing != null && onDelete != null) SaleRedLight else SurfaceTonal,
+                                contentColor = if (existing != null && onDelete != null) SaleRed else TextDark
+                            ),
+                            border = BorderStroke(1.dp, if (existing != null && onDelete != null) SaleRed.copy(alpha = 0.3f) else BorderSubtle),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Text(if (existing != null && onDelete != null) "Delete" else "Cancel", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
+                        Button(
+                            onClick = {
                                 buildItemAndRenamedMap()?.let { (itm, rMap) ->
                                     onSave(itm, rMap)
                                 }
                             },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(if (existing == null) "Save" else "Edit / Save", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
+                            colors = ButtonDefaults.buttonColors(containerColor = SaleRed, contentColor = Color.White),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Text(if (existing == null) "Save" else "Edit / Save", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
                     }
                 }
             }
@@ -2123,11 +2194,12 @@ fun ItemEditorScreen(
                 .padding(padding)
                 .imePadding()
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Product / Services Switch (matches 1000179880.jpg)
-            Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
+            // Product / Services Switch Card
+            Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (itemCfg.itemType == "Products and Services") {
                         Row(
@@ -2157,16 +2229,17 @@ fun ItemEditorScreen(
                             modifier = Modifier.weight(1f)
                         )
                         if (itemCfg.itemUnitsEnabled) Surface(
-                            color = BrandBlueLight,
-                            shape = RoundedCornerShape(10.dp),
+                            color = primarySoft,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.22f)),
                             modifier = Modifier.clickable { showUnitDialog = true }
                         ) {
                             Text(
                                 "Edit Unit",
-                                color = BrandBlue,
+                                color = primaryTone,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 15.dp)
                             )
                         }
                     }
@@ -2181,12 +2254,17 @@ fun ItemEditorScreen(
             }
 
             // Sub-Tabs: General | Pricing | Stock | Variants
-            Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                color = SurfaceTonal,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, BorderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     buildList {
@@ -2195,16 +2273,28 @@ fun ItemEditorScreen(
                         if (itemCfg.stockMaintenance) add("stock" to "Stock")
                         add("variants" to "Variants (${variantRows.count { it.name.isNotBlank() }})")
                     }.forEach { (k, lbl) ->
-                        FilterChip(
-                            selected = activeTab == k,
-                            onClick = { activeTab = k },
-                            label = { Text(lbl, fontSize = 12.sp, fontWeight = if (activeTab == k) FontWeight.Bold else FontWeight.Normal) }
-                        )
+                        val isSel = activeTab == k
+                        Surface(
+                            color = if (isSel) Color.White else Color.Transparent,
+                            shape = RoundedCornerShape(10.dp),
+                            border = if (isSel) BorderStroke(1.dp, primaryTone.copy(alpha = 0.2f)) else null,
+                            shadowElevation = if (isSel) 1.dp else 0.dp,
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { activeTab = k }
+                        ) {
+                            Text(
+                                lbl,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSel) primaryTone else TextMuted,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+            Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when (activeTab) {
                         "general" -> {
@@ -2566,7 +2656,7 @@ fun ItemEditorScreen(
                                     )
                                 }
                             } else {
-                                Surface(color = Color(0xFFDCFCE7), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Surface(color = SuccessLight, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.28f)), modifier = Modifier.fillMaxWidth()) {
                                     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
                                             "Total Stock (Sum of ${variantRows.size} variants): ${fmtItemStock1(variantTotalStock)} $unit",
@@ -2585,9 +2675,9 @@ fun ItemEditorScreen(
                                 }
                                 variantRows.forEachIndexed { idx, vr ->
                                     Surface(
-                                        color = BgLight,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                        color = SurfaceTonal,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, BorderSubtle),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2678,7 +2768,7 @@ fun ItemEditorScreen(
             onDismissRequest = { showUnitDialog = false },
             title = { Text("Edit Unit & Conversion", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = u1, onValueChange = { u1 = it }, label = { Text("Primary Unit (e.g. Box, Dzn)") }, singleLine = true)
                     OutlinedTextField(value = u2, onValueChange = { u2 = it }, label = { Text("Secondary Unit (e.g. Pcs)") }, singleLine = true)
                     OutlinedTextField(value = cv, onValueChange = { cv = it }, label = { Text("1 Primary = ? Secondary") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
@@ -2871,7 +2961,7 @@ fun StockAdjustDialog(
         onDismissRequest = onDismiss,
         title = { Text("Adjust Stock: ${item.name}", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (variants.isNotEmpty()) {
                     Text("Select Variant / Size", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = TextMuted)
                     Row(

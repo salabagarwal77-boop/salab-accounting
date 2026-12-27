@@ -395,39 +395,58 @@ fun ManufacturingSheet(
         return
     }
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = BgLight,
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
-                },
-                title = { Text("Manufacturing & BOM", fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                actions = {
-                    TextButton(
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        onClick = {
-                        if (items.isEmpty()) {
-                            Toast.makeText(context, "Pehle Items tab me Finished Good aur Raw Materials add karein", Toast.LENGTH_SHORT).show()
-                        } else {
-                            editingBom = null
-                            bomEditorPreselectFgId = null
-                            bomEditorPreselectVariant = ""
-                            showBomEditor = true
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
+                    },
+                    title = { Text("Manufacturing & BOM", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    actions = {
+                        Surface(
+                            color = primarySoft,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.24f)),
+                            modifier = Modifier
+                                .padding(end = 10.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    if (items.isEmpty()) {
+                                        Toast.makeText(context, "Pehle Items tab me Finished Good aur Raw Materials add karein", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        editingBom = null
+                                        bomEditorPreselectFgId = null
+                                        bomEditorPreselectVariant = ""
+                                        showBomEditor = true
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, tint = primaryTone, modifier = Modifier.size(16.dp))
+                                Text("Formula", color = primaryTone, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
-                    }) {
-                        Icon(Icons.Default.Add, null, tint = BrandBlue, modifier = Modifier.size(18.dp))
-                        Text("Formula", color = BrandBlue, fontWeight = FontWeight.Bold)
                     }
-                }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         },
         floatingActionButton = {
             if (items.isNotEmpty()) {
                 ExtendedFloatingActionButton(
                     containerColor = SaleRed,
                     contentColor = Color.White,
+                    shape = RoundedCornerShape(16.dp),
                     onClick = {
                         producingBom = boms.firstOrNull()
                         producePreselectFgId = boms.firstOrNull()?.fgId ?: items.first().id
@@ -444,9 +463,16 @@ fun ManufacturingSheet(
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding).imePadding().fillMaxSize().padding(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TabPill("BOM Formulas (${boms.size})", selectedSubTab == "boms", Modifier.weight(1f)) { selectedSubTab = "boms" }
-                TabPill("History (${productions.size})", selectedSubTab == "history", Modifier.weight(1f)) { selectedSubTab = "history" }
+            Surface(
+                color = SurfaceTonal,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, BorderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(modifier = Modifier.fillMaxWidth().padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TabPill("BOM Formulas (${boms.size})", selectedSubTab == "boms", Modifier.weight(1f)) { selectedSubTab = "boms" }
+                    TabPill("History (${productions.size})", selectedSubTab == "history", Modifier.weight(1f)) { selectedSubTab = "history" }
+                }
             }
             Spacer(Modifier.height(10.dp))
 
@@ -588,7 +614,7 @@ fun ManufacturingSheet(
                                     color = CardWhite,
                                     shape = RoundedCornerShape(12.dp),
                                     shadowElevation = 1.dp,
-                                    border = BorderStroke(1.dp, if (isExpanded) BrandBlue.copy(alpha = 0.35f) else Color(0xFFE2E8F0)),
+                                    border = BorderStroke(1.dp, if (isExpanded) primaryTone.copy(alpha = 0.35f) else BorderSubtle),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -596,7 +622,7 @@ fun ManufacturingSheet(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .background(if (isExpanded) Color(0xFFEFF6FF) else Color(0xFFF8FAFC))
+                                                .background(if (isExpanded) primarySoft.copy(alpha = 0.65f) else SurfaceTonal)
                                                 .clickable {
                                                     if (!isFiltering) {
                                                         expandedGroups[grp.key] = !isExpanded
@@ -892,14 +918,14 @@ fun ManufacturingSheet(
                                     color = CardWhite,
                                     shape = RoundedCornerShape(12.dp),
                                     shadowElevation = 1.dp,
-                                    border = BorderStroke(1.dp, if (isExpanded) BrandBlue.copy(alpha = 0.35f) else Color(0xFFE2E8F0)),
+                                    border = BorderStroke(1.dp, if (isExpanded) primaryTone.copy(alpha = 0.35f) else BorderSubtle),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .background(if (isExpanded) Color(0xFFEFF6FF) else Color(0xFFF8FAFC))
+                                                .background(if (isExpanded) primarySoft.copy(alpha = 0.65f) else SurfaceTonal)
                                                 .clickable {
                                                     if (!isHistFiltering) expandedHistGroups[grp.key] = !isExpanded
                                                 }
@@ -1211,57 +1237,84 @@ fun BomFormulaEditorScreen(
     val outQtyVal = (outQtyText.toDoubleOrNull() ?: 1.0).coerceAtLeast(0.001)
     val unitCost = totalBatchCost / outQtyVal
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = BgLight,
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
-                },
-                title = {
-                    Text(
-                        when { isEditingMatchedBom -> "Edit BOM Formula"; isCloningToNewVariant -> "New BOM (${selectedVariant.ifBlank { "Common" }})"; else -> "New BOM Formula" },
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp
-                    )
-                },
-                actions = {
-                    if (allBoms.isNotEmpty()) {
-                        TextButton(onClick = { showCopyFromMenu = true }) {
-                            Text("Copy BOM", color = BrandBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
+                    },
+                    title = {
+                        Text(
+                            when { isEditingMatchedBom -> "Edit BOM Formula"; isCloningToNewVariant -> "New BOM (${selectedVariant.ifBlank { "Common" }})"; else -> "New BOM Formula" },
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 17.sp,
+                            letterSpacing = (-0.2).sp,
+                            color = TextDark
+                        )
+                    },
+                    actions = {
+                        if (allBoms.isNotEmpty()) {
+                            Surface(
+                                color = primarySoft,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.24f)),
+                                modifier = Modifier
+                                    .padding(end = 10.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { showCopyFromMenu = true }
+                            ) {
+                                Text(
+                                    "Copy BOM",
+                                    color = primaryTone,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
-                }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         },
         bottomBar = {
             Surface(color = Color.White, shadowElevation = 10.dp) {
-                Row(modifier = Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp)) {
-                    val targetToDelete = matchedExistingBom
-                    Box(
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(Color.White)
-                            .clickable {
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val targetToDelete = matchedExistingBom
+                        OutlinedButton(
+                            onClick = {
                                 if (targetToDelete != null && onDelete != null) onDelete(targetToDelete) else onBack()
                             },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            if (targetToDelete != null && onDelete != null) "Delete" else "Cancel",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            color = if (targetToDelete != null && onDelete != null) SaleRed else TextDark
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1.4f)
-                            .fillMaxHeight()
-                            .background(BrandBlue)
-                            .clickable {
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (targetToDelete != null && onDelete != null) SaleRedLight else SurfaceTonal,
+                                contentColor = if (targetToDelete != null && onDelete != null) SaleRed else TextDark
+                            ),
+                            border = BorderStroke(1.dp, if (targetToDelete != null && onDelete != null) SaleRed.copy(alpha = 0.3f) else BorderSubtle),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Text(
+                                if (targetToDelete != null && onDelete != null) "Delete" else "Cancel",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                        }
+                        Button(
+                            onClick = {
                                 val fg = selectedFg
                                 if (fg == null) {
                                     Toast.makeText(context, "Finished Good select karein", Toast.LENGTH_SHORT).show()
@@ -1282,20 +1335,22 @@ fun BomFormulaEditorScreen(
                                     )
                                 }
                             },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            when {
-                                isEditingMatchedBom -> "Update Formula"
-                                isCloningToNewVariant -> "Save New (${selectedVariant.ifBlank { "Common" }})"
-                                else -> "Save Formula"
-                            },
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.5.sp,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                            colors = ButtonDefaults.buttonColors(containerColor = primaryTone, contentColor = Color.White),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1.35f).height(48.dp)
+                        ) {
+                            Text(
+                                when {
+                                    isEditingMatchedBom -> "Update Formula"
+                                    isCloningToNewVariant -> "Save New (${selectedVariant.ifBlank { "Common" }})"
+                                    else -> "Save Formula"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -1311,7 +1366,7 @@ fun BomFormulaEditorScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Finished Good & Variant Card
-            Surface(color = Color.White, shape = RoundedCornerShape(14.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+            Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ExposedDropdownMenuBox(expanded = fgExp, onExpandedChange = { fgExp = !fgExp }) {
                         OutlinedTextField(
@@ -1405,7 +1460,7 @@ fun BomFormulaEditorScreen(
             }
 
             // Warm Summary Banner (matches 1000179882.jpg)
-            Surface(color = MfgPeachBg, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = MfgPeachBg, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.25f)), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -1637,7 +1692,7 @@ fun BomFormulaEditorScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(if (isExp) Color(0xFFEFF6FF) else Color(0xFFF8FAFC))
+                                            .background(if (isExp) primarySoft.copy(alpha = 0.65f) else SurfaceTonal)
                                             .clickable {
                                                 if (!copyFiltering) {
                                                     copyExpanded[grp.key] = !isExp
@@ -1986,50 +2041,58 @@ fun ManufacturingProduceScreen(
     val grandTotalCost = rmTotalCost + exTotalCost
     val unitCostVal = if (qtyProducedVal > 0.0) grandTotalCost / qtyProducedVal else grandTotalCost
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = Color(0xFFF3F6FA),
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
-                },
-                title = {
-                    Text(
-                        if (editingProduction != null) "Edit Manufacturing" else "Manufacturing",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        color = TextDark
-                    )
-                },
-                actions = {
-                    editingProduction?.let { ep ->
-                        IconButton(onClick = {
-                            NativeExportUtils.shareProductionSlipText(context, firm, ep, selectedFg, activeBom)
-                        }) {
-                            Icon(Icons.Default.Share, contentDescription = "Share Production Slip", tint = SuccessGreen)
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
+                    },
+                    title = {
+                        Text(
+                            if (editingProduction != null) "Edit Manufacturing" else "Manufacturing",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 17.5.sp,
+                            letterSpacing = (-0.2).sp,
+                            color = TextDark
+                        )
+                    },
+                    actions = {
+                        editingProduction?.let { ep ->
+                            IconButton(onClick = {
+                                NativeExportUtils.shareProductionSlipText(context, firm, ep, selectedFg, activeBom)
+                            }) {
+                                Icon(Icons.Default.Share, contentDescription = "Share Production Slip", tint = SuccessGreen)
+                            }
+                            IconButton(onClick = {
+                                NativeExportUtils.generateProductionSlipPdf(context, firm, ep, selectedFg, activeBom)
+                            }) {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = "Production Slip PDF", tint = primaryTone)
+                            }
                         }
-                        IconButton(onClick = {
-                            NativeExportUtils.generateProductionSlipPdf(context, firm, ep, selectedFg, activeBom)
-                        }) {
-                            Icon(Icons.Default.PictureAsPdf, contentDescription = "Production Slip PDF", tint = BrandBlue)
+                        selectedFg?.let { fg ->
+                            IconButton(onClick = { onEditBomFormula(fg.id, selectedVariant, activeBom) }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Edit BOM Formula", tint = primaryTone)
+                            }
                         }
                     }
-                    selectedFg?.let { fg ->
-                        IconButton(onClick = { onEditBomFormula(fg.id, selectedVariant, activeBom) }) {
-                            Icon(Icons.Default.Edit, contentDescription = "Edit BOM Formula", tint = BrandBlue)
-                        }
-                    }
-                }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         },
         bottomBar = {
             Surface(color = Color.White, shadowElevation = 10.dp) {
-                Box(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                    shape = RoundedCornerShape(0.dp),
-                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+                    Box(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 9.dp)) {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = primaryTone, contentColor = Color.White),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
                     onClick = {
                         val fg = selectedFg
                         if (fg == null) {
@@ -2122,9 +2185,10 @@ fun ManufacturingProduceScreen(
                     Text(
                         if (editingProduction != null) "Update Manufacturing" else "Manufacture",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         color = Color.White
                     )
+                }
                 }
                 }
             }
@@ -2139,7 +2203,7 @@ fun ManufacturingProduceScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Top White Section: Item Heading, Variant Selector, Quantity, Unit, Date (matches 1000179882.jpg!)
-            Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+            Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         "Manufacturing ${selectedFg?.name?.uppercase() ?: ""}${if (selectedVariant.isNotBlank()) " ($selectedVariant)" else ""}",
@@ -2264,7 +2328,7 @@ fun ManufacturingProduceScreen(
 
             // Warm Peach Summary Banner (matches 1000179882.jpg!)
             Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                Surface(color = MfgPeachBg, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = MfgPeachBg, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.25f)), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -2642,8 +2706,8 @@ private fun MfgRawMaterialCard(
 ) {
     Surface(
         color = Color.White,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, BorderSubtle),
         modifier = Modifier.fillMaxWidth().clickable(onClick = onEdit)
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2708,19 +2772,19 @@ private fun MfgExtraCostCard(
         AccountingEngine.resolveExtraBankName(extra, fallbackBankName, fallbackPayMode.ifBlank { "Bank / UPI" })
     } else ""
     val (pillBg, pillFg, pillText) = when (effMode) {
-        "Cash" -> Triple(SuccessGreen.copy(alpha = 0.12f), SuccessGreen, "Cash")
+        "Cash" -> Triple(SuccessLight, SuccessGreen, "Cash")
         "Bank / UPI" -> Triple(
-            BrandBlueLight,
-            BrandBlue,
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.primary,
             if (effBank.isNotBlank()) "Bank: $effBank" else "Bank / UPI"
         )
-        "Cost Only" -> Triple(Color(0xFFF1F5F9), Color(0xFF475569), "Cost Only")
-        else -> Triple(Color(0xFFF1F5F9), TextMuted, "Default on batch")
+        "Cost Only" -> Triple(SurfaceTonal, Color(0xFF475569), "Cost Only")
+        else -> Triple(SurfaceTonal, TextMuted, "Default on batch")
     }
     Surface(
         color = Color.White,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, BorderSubtle),
         modifier = Modifier.fillMaxWidth().clickable(onClick = onEdit)
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2802,7 +2866,7 @@ private fun AddEditRawMaterialDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "Add Raw Material" else "Edit Raw Material", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ExposedDropdownMenuBox(expanded = exp, onExpandedChange = { exp = !exp }) {
                     OutlinedTextField(
                         value = selItem?.name ?: "Select Item",

@@ -1,6 +1,9 @@
 package com.salab.accounting.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -13,6 +16,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -141,53 +145,86 @@ fun DeskCrudManagerSheet(
     var partyExp by remember { mutableStateOf(false) }
     var bankExp by remember { mutableStateOf(false) }
 
+    val primaryTone = MaterialTheme.colorScheme.primary
+    val primarySoft = MaterialTheme.colorScheme.primaryContainer
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = BgLight,
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-                title = { Text("Cheques, Loans & Godowns", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                actions = {
-                    if (section == "godowns" && godowns.size >= 2 && items.isNotEmpty()) {
-                        TextButton(onClick = { showGodownTransfer = true }) {
-                            Text("Transfer", color = SuccessGreen, fontWeight = FontWeight.Bold)
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
+                    title = { Text("Cheques, Loans & Godowns", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, letterSpacing = (-0.2).sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    actions = {
+                        if (section == "godowns" && godowns.size >= 2 && items.isNotEmpty()) {
+                            TextButton(onClick = { showGodownTransfer = true }) {
+                                Text("Transfer", color = SuccessGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                        Surface(
+                            color = primarySoft,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.24f)),
+                            modifier = Modifier.padding(end = 10.dp).clip(RoundedCornerShape(10.dp)).clickable {
+                                f1 = ""; f2 = ""; f3 = ""; f4 = ""
+                                selParty = parties.firstOrNull()
+                                selBank = banks.firstOrNull()
+                                chequeType = "Received"
+                                payMode = if (banks.isNotEmpty()) "Bank / UPI" else "Cash"
+                                linkMoneyEntry = false
+                                showAddDialog = true
+                            }
+                        ) {
+                            Text("+ Add", color = primaryTone, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
                         }
                     }
-                    TextButton(onClick = {
-                        f1 = ""; f2 = ""; f3 = ""; f4 = ""
-                        selParty = parties.firstOrNull()
-                        selBank = banks.firstOrNull()
-                        chequeType = "Received"
-                        payMode = if (banks.isNotEmpty()) "Bank / UPI" else "Cash"
-                        linkMoneyEntry = false
-                        showAddDialog = true
-                    }) { Text("+ Add", color = BrandBlue, fontWeight = FontWeight.Bold) }
-                }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).imePadding().fillMaxSize().padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("cheques" to "Cheques", "loans" to "Loans", "assets" to "Assets", "godowns" to "Godowns").forEach { (k, lbl) ->
-                    FilterChip(selected = section == k, onClick = { section = k }, label = { Text(lbl, fontSize = 11.sp) })
+        Column(modifier = Modifier.padding(padding).imePadding().fillMaxSize().padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Surface(
+                color = SurfaceTonal,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, BorderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(modifier = Modifier.fillMaxWidth().padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("cheques" to "Cheques", "loans" to "Loans", "assets" to "Assets", "godowns" to "Godowns").forEach { (k, lbl) ->
+                        TabPill(lbl, section == k, Modifier.weight(1f)) { section = k }
+                    }
                 }
             }
             LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (section) {
                     "cheques" -> items(cheques, key = { it.id }) { c ->
-                        Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), shadowElevation = 1.dp) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val statusColor = when (c.status) {
+                            "Cleared" -> SuccessGreen
+                            "Bounced" -> SaleRed
+                            else -> WarningOrange
+                        }
+                        val statusBg = when (c.status) {
+                            "Cleared" -> SuccessLight
+                            "Bounced" -> SaleRedLight
+                            else -> WarningLight
+                        }
+                        Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, BorderSubtle)) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("${c.partyName} (${c.type})", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("${c.partyName} (${c.type})", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text("Chq #${c.chequeNo.ifBlank { "-" }} • ${c.bankName.ifBlank { "No Bank" }} • ${c.date}", fontSize = 11.sp, color = TextMuted)
                                     }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text("₹ %.2f".format(c.amount), fontWeight = FontWeight.Bold, color = if (c.status == "Cleared") SuccessGreen else if (c.status == "Bounced") SaleRed else WarningOrange)
-                                        Text(c.status, fontSize = 11.sp, color = TextMuted)
+                                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("₹ %.2f".format(c.amount), fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp, color = statusColor)
+                                        Surface(color = statusBg, shape = RoundedCornerShape(6.dp), border = BorderStroke(0.7.dp, statusColor.copy(alpha = 0.3f))) {
+                                            Text(c.status, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = statusColor, modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp))
+                                        }
                                     }
                                 }
+                                HorizontalDivider(color = BorderSubtle.copy(alpha = 0.65f), thickness = 0.7.dp)
                                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                                     if (c.status == "Pending") {
                                         TextButton(onClick = { clearingCheque = c }) { Text("Clear", color = SuccessGreen, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
@@ -486,7 +523,7 @@ fun DeskCrudManagerSheet(
             onDismissRequest = { clearingCheque = null },
             title = { Text("Clear Cheque #${c.chequeNo}?", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${c.partyName} • ₹%.2f (${c.type})".format(c.amount), fontWeight = FontWeight.SemiBold, color = BrandBlue)
                     Text(
                         if (c.type.equals("Issued", true)) "Bank se withdraw aur Party ledger debit (Payment-Out) auto record hoga."
@@ -604,7 +641,7 @@ fun DeskCrudManagerSheet(
             onDismissRequest = { deletingLoan = null },
             title = { Text("Delete Loan: ${l.title}?", fontWeight = FontWeight.Bold, color = SaleRed) },
             text = {
-                Column {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text("Current Balance: ₹%.2f".format(l.balance))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = rollbackLinks, onCheckedChange = { rollbackLinks = it })
@@ -641,7 +678,7 @@ fun DeskCrudManagerSheet(
             onDismissRequest = { sellingAsset = null },
             title = { Text("Sell Asset: ${a.name}", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Book Value: ₹%.2f".format(a.value), color = TextMuted, fontSize = 12.sp)
                     OutlinedTextField(value = saleAmtText, onValueChange = { saleAmtText = it }, label = { Text("Sale Proceeds (₹)") }, singleLine = true)
                     Text(if (gainLoss >= 0) "Gain on Sale: ₹%.2f".format(gainLoss) else "Loss on Sale: ₹%.2f".format(-gainLoss), color = if (gainLoss >= 0) SuccessGreen else SaleRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)

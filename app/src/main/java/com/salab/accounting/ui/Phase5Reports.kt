@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.sp
 import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
 
-private val ReportsBgBlue = Color(0xFFEAF3FC)
 private val PdfBadgeRed = Color(0xFFD93025)
 private val XlsBadgeGreen = Color(0xFF1E8E3E)
 private val CaBadgeBlue = Color(0xFF1976D2)
@@ -101,35 +100,37 @@ fun ReportsAndExportsSheet(
         filteredDefs.filter { it.id in favIds }
     }
 
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = ReportsBgBlue,
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark)
-                    }
-                },
-                title = {
-                    if (searchOpen) {
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = TextDark, fontSize = 15.sp),
-                            decorationBox = { inner ->
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    if (searchQuery.isEmpty()) Text("Search 48 reports...", color = TextMuted, fontSize = 15.sp)
-                                    inner()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        Text("Reports", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = TextDark)
-                    }
-                },
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark)
+                        }
+                    },
+                    title = {
+                        if (searchOpen) {
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = TextDark, fontSize = 15.sp),
+                                decorationBox = { inner ->
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        if (searchQuery.isEmpty()) Text("Search 48 reports...", color = TextMuted, fontSize = 15.sp)
+                                        inner()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            Text("Reports", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark)
+                        }
+                    },
                 actions = {
                     IconButton(onClick = {
                         if (searchOpen && searchQuery.isNotEmpty()) searchQuery = ""
@@ -168,7 +169,9 @@ fun ReportsAndExportsSheet(
                         }
                     }
                 }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         }
     ) { padding ->
         LazyColumn(
@@ -216,8 +219,8 @@ fun ReportsAndExportsSheet(
                 item {
                     Surface(
                         color = Color.White,
-                        shape = RoundedCornerShape(14.dp),
-                        shadowElevation = 1.dp,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.25f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -255,20 +258,23 @@ private fun ReportCategoryCard(
     onToggleFav: (String) -> Unit,
     onOpenReport: (ReportDef) -> Unit
 ) {
+    val primaryTone = MaterialTheme.colorScheme.primary
     Surface(
         color = Color.White,
-        shape = RoundedCornerShape(14.dp),
-        shadowElevation = 1.dp,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, BorderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(vertical = 8.dp)) {
             Text(
-                title,
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
-                color = TextDark,
+                title.uppercase(),
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 11.5.sp,
+                letterSpacing = 0.4.sp,
+                color = primaryTone,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
+            HorizontalDivider(color = BorderSubtle.copy(alpha = 0.7f), thickness = 0.7.dp)
             reports.forEach { def ->
                 val isFav = def.id in favIds
                 Row(
@@ -363,26 +369,29 @@ private fun ReportDetailViewer(
         action(dataset)
     }
 
+    val canvasBg = MaterialTheme.colorScheme.background
     Scaffold(
-        containerColor = Color(0xFFEAF4FD),
+        containerColor = canvasBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark)
-                    }
-                },
-                title = {
-                    Text(
-                        def.title,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
-                        color = TextDark,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
+            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark)
+                        }
+                    },
+                    title = {
+                        Text(
+                            def.title,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 17.sp,
+                            letterSpacing = (-0.2).sp,
+                            color = TextDark,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                 actions = {
                     // CA Share Badge
                     Box(
@@ -440,7 +449,9 @@ private fun ReportDetailViewer(
                         Text("xls", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
                     }
                 }
-            )
+                )
+                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+            }
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
@@ -591,7 +602,7 @@ private fun ReportDetailViewer(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color(0xFFBFE0FA), Color(0xFFEAF4FD), Color(0xFFF3F8FD))))
+                    .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), canvasBg, canvasBg)))
             ) {
                 LazyColumn(
                     modifier = Modifier.imePadding().fillMaxSize(),
@@ -603,8 +614,8 @@ private fun ReportDetailViewer(
                         item {
                             Surface(
                                 color = Color.White,
-                                shape = RoundedCornerShape(12.dp),
-                                shadowElevation = 2.dp,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, BorderSubtle),
                                 modifier = Modifier.fillMaxWidth().clickable { showPartyPicker = true }
                             ) {
                                 Row(
@@ -645,8 +656,8 @@ private fun ReportDetailViewer(
                         item {
                             Surface(
                                 color = Color.White,
-                                shape = RoundedCornerShape(12.dp),
-                                shadowElevation = 2.dp,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, BorderSubtle),
                                 modifier = Modifier.fillMaxWidth().clickable { showBankPicker = true }
                             ) {
                                 Row(
@@ -677,8 +688,8 @@ private fun ReportDetailViewer(
                         item {
                             Surface(
                                 color = Color.White,
-                                shape = RoundedCornerShape(12.dp),
-                                shadowElevation = 2.dp,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, BorderSubtle),
                                 modifier = Modifier.fillMaxWidth().clickable { showLoanPicker = true }
                             ) {
                                 Row(
@@ -741,8 +752,8 @@ private fun ReportDetailViewer(
                                         }
                                         Surface(
                                             color = Color.White,
-                                            shape = RoundedCornerShape(10.dp),
-                                            shadowElevation = 1.dp,
+                                            shape = RoundedCornerShape(14.dp),
+                                            border = BorderStroke(1.dp, BorderSubtle),
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Column(
@@ -796,7 +807,7 @@ private fun ReportDetailViewer(
 
                         // Quick Multi-Format Download Strip
                         item {
-                            Surface(color = Color.White, shape = RoundedCornerShape(12.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                            Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1086,7 +1097,7 @@ private fun ReportDetailViewer(
 
     if (showBankPicker) {
         ModalBottomSheet(onDismissRequest = { showBankPicker = false }, containerColor = Color.White) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Select Bank Account", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextDark)
                 banks.forEach { b ->
                     Surface(
@@ -1109,7 +1120,7 @@ private fun ReportDetailViewer(
 
     if (showLoanPicker) {
         ModalBottomSheet(onDismissRequest = { showLoanPicker = false }, containerColor = Color.White) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Select Loan Account", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextDark)
                 Surface(
                     color = if (filterState.selectedLoanId == null) BrandBlueLight else BgLight,
@@ -1163,8 +1174,8 @@ private fun AppliedFilterChip(label: String, onClick: () -> Unit) {
 private fun ExportPillBtn(label: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
         color = color,
-        shape = RoundedCornerShape(8.dp),
-        modifier = modifier.clickable(onClick = onClick)
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)
     ) {
         Box(modifier = Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
             Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -1181,8 +1192,9 @@ private fun ExportOptionRow(
     onClick: () -> Unit
 ) {
     Surface(
-        color = BgLight,
-        shape = RoundedCornerShape(12.dp),
+        color = SurfaceTonal,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, BorderSubtle),
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
     ) {
         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1215,8 +1227,8 @@ private fun ReportTableCard(dataset: ReportDataset) {
 
     Surface(
         color = Color.White,
-        shape = RoundedCornerShape(12.dp),
-        shadowElevation = 2.dp,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, BorderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
         val hScrollState = rememberScrollState()
@@ -1289,7 +1301,7 @@ private fun ReportTableCard(dataset: ReportDataset) {
             if (dataset.totalsRow.isNotEmpty()) {
                 Row(
                     modifier = Modifier
-                        .background(Color(0xFFE3F2FD))
+                        .background(MaterialTheme.colorScheme.primaryContainer)
                         .then(if (useHScroll) Modifier.wrapContentWidth() else Modifier.fillMaxWidth())
                         .padding(horizontal = 10.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1303,7 +1315,7 @@ private fun ReportTableCard(dataset: ReportDataset) {
                             valStr,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = BrandBlue,
+                            color = MaterialTheme.colorScheme.primary,
                             textAlign = if (isNum) TextAlign.End else TextAlign.Start,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1373,9 +1385,11 @@ private fun StatementIllustration() {
 // Keep shared cards available for Phase12CashBankDrawer (BusinessDashboardSheet & VerifyDataDialog)
 @Composable
 fun ReportCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = BrandBlue)
+    val primaryTone = MaterialTheme.colorScheme.primary
+    Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp, letterSpacing = (-0.1).sp, color = primaryTone)
+            HorizontalDivider(color = BorderSubtle.copy(alpha = 0.7f), thickness = 0.7.dp)
             content()
         }
     }
