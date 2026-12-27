@@ -455,6 +455,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             items = items,
             txns = txns,
             banks = banks,
+            godowns = godowns,
             editingTxn = prevEdit,
             initialParty = initialPartyForVoucher,
             startInViewMode = startInvoiceInViewMode,
@@ -735,6 +736,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             boms = boms,
             productions = productions,
             banks = banks,
+            godowns = godowns,
             txns = txns,
             initialFgItemId = mfgDirectFgId,
             initialVariantName = mfgDirectVariant,
@@ -794,7 +796,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     }
                 }
             },
-            onProduceBatch = { bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoUpdateBom ->
+            onProduceBatch = { bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoUpdateBom, gdnName ->
                 val fid = activeFirmId!!
                 if (AppPrefs.isDateLocked(context, fid, dt)) {
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, fid)}).", Toast.LENGTH_LONG).show()
@@ -820,7 +822,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         payMode = payMode,
                         bankName = bankName,
                         userNote = note,
-                        openingRates = opRates
+                        openingRates = opRates,
+                        godownName = gdnName
                     )
                     if (alsoUpdateBom && bom.id != 0L) {
                         val oldBom = dao.getBomById(bom.id)
@@ -849,7 +852,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     Toast.LENGTH_SHORT
                 ).show()
             },
-            onUpdateProduction = { oldProd, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note ->
+            onUpdateProduction = { oldProd, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, gdnName ->
                 val fid = activeFirmId!!
                 if (AppPrefs.isDateLocked(context, fid, oldProd.date) || AppPrefs.isDateLocked(context, fid, dt)) {
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, fid)}).", Toast.LENGTH_LONG).show()
@@ -876,7 +879,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         payMode = payMode,
                         bankName = bankName,
                         userNote = note,
-                        openingRates = opRates
+                        openingRates = opRates,
+                        godownName = gdnName
                     )
                     val newCost = AccountingEngine.round2(
                         matsBatch.sumOf { it.qty * it.rate } + extrasBatch.sumOf { it.amount }
@@ -2698,14 +2702,16 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         StockAdjustDialog(
             item = item,
             initialVariantName = adjustingVariantName,
+            godowns = godowns,
             onDismiss = { adjustingItem = null; adjustingVariantName = "" },
-            onAdjustVariant = { vName, signedDelta, reason ->
+            onAdjustVariantGodown = { vName, signedDelta, reason, gdnName ->
                 val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
                 if (activeFirmId != null && kotlin.math.abs(signedDelta) > 0.0001) {
                     scope.launch(Dispatchers.IO) {
-                        AccountingEngine.applyManualStockAdjust(db, activeFirmId!!, item, vName, signedDelta, dt, reason)
+                        AccountingEngine.applyManualStockAdjust(db, activeFirmId!!, item, vName, signedDelta, dt, reason, godownName = gdnName)
                     }
-                    Toast.makeText(context, "Stock Adjusted${if (vName.isNotBlank()) " ($vName)" else ""}!", Toast.LENGTH_SHORT).show()
+                    val tag = listOf(vName, gdnName).filter { it.isNotBlank() }.joinToString(" • ")
+                    Toast.makeText(context, "Stock Adjusted${if (tag.isNotBlank()) " ($tag)" else ""}!", Toast.LENGTH_SHORT).show()
                 }
                 adjustingItem = null
                 adjustingVariantName = ""

@@ -1,6 +1,7 @@
 package com.salab.accounting.ui
 
 import android.content.Intent
+import com.salab.accounting.data.GodownEntity
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
@@ -2842,11 +2843,15 @@ fun AddEditItemDialog(
 fun StockAdjustDialog(
     item: ItemEntity,
     initialVariantName: String = "",
+    godowns: List<GodownEntity> = emptyList(),
     onDismiss: () -> Unit,
     onAdjustVariant: ((variantName: String, signedDelta: Double, reason: String) -> Unit)? = null,
+    onAdjustVariantGodown: ((variantName: String, signedDelta: Double, reason: String, godownName: String) -> Unit)? = null,
     onAdjust: (ItemEntity) -> Unit
 ) {
     val variants = remember(item.variantsJson) { parseVariants(item.variantsJson) }
+    val godownMap = remember(item.godownStocksJson) { AccountingEngine.parseGodownMap(item.godownStocksJson) }
+    var selectedGodown by remember(item.id, godowns) { mutableStateOf(godowns.firstOrNull()?.name.orEmpty()) }
     var selectedVariant by remember(item.id, initialVariantName) {
         mutableStateOf(
             if (variants.isNotEmpty()) {
@@ -2887,6 +2892,23 @@ fun StockAdjustDialog(
                     fontWeight = FontWeight.SemiBold,
                     color = BrandBlue
                 )
+                if (godowns.isNotEmpty()) {
+                    Text("Godown / Store", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = TextMuted)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        godowns.forEach { g ->
+                            val gKey = AccountingEngine.resolveGodownKey(godownMap, g.name)
+                            val gQty = godownMap[gKey] ?: 0.0
+                            FilterChip(
+                                selected = selectedGodown.equals(g.name, ignoreCase = true),
+                                onClick = { selectedGodown = g.name },
+                                label = { Text("${g.name}${if (godownMap.isNotEmpty()) " (${fmtItemNum(gQty)})" else ""}", fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = isAdd, onClick = { isAdd = true }, label = { Text("+ Add Stock") })
                     FilterChip(selected = !isAdd, onClick = { isAdd = false }, label = { Text("- Reduce") })
@@ -2914,8 +2936,11 @@ fun StockAdjustDialog(
                     val d = deltaText.toDoubleOrNull() ?: 0.0
                     if (d > 0) {
                         val signedDelta = if (isAdd) d else -d
-                        if (onAdjustVariant != null) {
-                            onAdjustVariant(selectedVariant, signedDelta, reason.trim().ifBlank { "Manual Stock Adjust" })
+                        val cleanReason = reason.trim().ifBlank { "Manual Stock Adjust" }
+                        if (onAdjustVariantGodown != null) {
+                            onAdjustVariantGodown(selectedVariant, signedDelta, cleanReason, selectedGodown)
+                        } else if (onAdjustVariant != null) {
+                            onAdjustVariant(selectedVariant, signedDelta, cleanReason)
                         } else {
                             val newStock = item.stock + signedDelta
                             onAdjust(item.copy(stock = newStock))

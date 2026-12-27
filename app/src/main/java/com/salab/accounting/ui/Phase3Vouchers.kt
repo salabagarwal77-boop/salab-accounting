@@ -1,6 +1,7 @@
 package com.salab.accounting.ui
 
 import android.app.DatePickerDialog
+import com.salab.accounting.data.GodownEntity
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
@@ -70,7 +71,8 @@ data class BillLine(
     val mfgDate: String = "",
     val variantQtys: Map<String, Double>? = null,
     val freeQty: Double = 0.0,
-    val countVal: String = ""
+    val countVal: String = "",
+    val freeVariantName: String? = null
 )
 
 data class TransportDetails(
@@ -100,7 +102,8 @@ data class TxnMeta(
     val tcsPct: Double = 0.0,
     val tcsAmt: Double = 0.0,
     val tdsPct: Double = 0.0,
-    val tdsAmt: Double = 0.0
+    val tdsAmt: Double = 0.0,
+    val godownName: String = ""
 )
 
 val INDIAN_GST_STATES = listOf(
@@ -112,7 +115,8 @@ val INDIAN_GST_STATES = listOf(
     "21-Odisha", "22-Chhattisgarh", "23-Madhya Pradesh", "24-Gujarat",
     "26-Dadra & Nagar Haveli", "27-Maharashtra", "29-Karnataka", "30-Goa",
     "31-Lakshadweep", "32-Kerala", "33-Tamil Nadu", "34-Puducherry",
-    "35-Andaman & Nicobar", "36-Telangana", "37-Andhra Pradesh", "38-Ladakh"
+    "35-Andaman & Nicobar", "36-Telangana", "37-Andhra Pradesh", "38-Ladakh",
+    "96-Foreign Country", "97-Other Territory"
 )
 
 val INVOICE_VOUCHER_TYPES = setOf(
@@ -176,6 +180,7 @@ fun encodeTxnNote(meta: TxnMeta): String {
     if (meta.billTaxPct > 0.0) tags.add("[TXNTX:%.2f]".format(Locale.US, meta.billTaxPct))
     if (meta.tcsPct > 0.0 || meta.tcsAmt > 0.0) tags.add("[TCS:%.2f:%.2f]".format(Locale.US, meta.tcsPct, meta.tcsAmt))
     if (meta.tdsPct > 0.0 || meta.tdsAmt > 0.0) tags.add("[TDS:%.2f:%.2f]".format(Locale.US, meta.tdsPct, meta.tdsAmt))
+    if (meta.godownName.isNotBlank()) tags.add("[GDN:${AccountingEngine.b64Enc(meta.godownName.trim())}]")
     val noteClean = meta.userNote.trim()
     return (listOf(noteClean).filter { it.isNotBlank() } + tags).joinToString(" ").trim()
 }
@@ -226,7 +231,8 @@ fun parseTxnMeta(rawNote: String, fallbackState: String = ""): TxnMeta {
     val tcsAmt = tcsParts.getOrNull(1)?.toDoubleOrNull() ?: 0.0
     val tdsPct = tdsParts.getOrNull(0)?.toDoubleOrNull() ?: 0.0
     val tdsAmt = tdsParts.getOrNull(1)?.toDoubleOrNull() ?: 0.0
-    return TxnMeta(text.trim(), eway, state, copies, discPct, discAmt, bName, poNo, poDt, tTime, rcm, af1, af2, ecl, pDisc, billTx, tcsPct, tcsAmt, tdsPct, tdsAmt)
+    val gdnName = popTag("GDN").takeIf { it.isNotBlank() }?.let { AccountingEngine.b64Dec(it).trim() }.orEmpty()
+    return TxnMeta(text.trim(), eway, state, copies, discPct, discAmt, bName, poNo, poDt, tTime, rcm, af1, af2, ecl, pDisc, billTx, tcsPct, tcsAmt, tdsPct, tdsAmt, gdnName)
 }
 
 fun formatDisplayDateSlash(iso: String): String {
@@ -1014,6 +1020,7 @@ fun AddItemToBillScreen(
     var batchNo by remember(existingLine, formKey) { mutableStateOf(existingLine?.batchNo ?: "") }
     var mfgDate by remember(existingLine, formKey) { mutableStateOf(existingLine?.mfgDate ?: "") }
     var freeQtyText by remember(existingLine, formKey) { mutableStateOf(if ((existingLine?.freeQty ?: 0.0) > 0.0) existingLine?.freeQty?.let { fmtCleanNum(it) } ?: "" else "") }
+    var freeVariantName by remember(existingLine, formKey) { mutableStateOf(existingLine?.freeVariantName?.trim().orEmpty()) }
     var countText by remember(existingLine, formKey) { mutableStateOf(existingLine?.countVal ?: "") }
 
     var customSizeInput by remember { mutableStateOf("") }
@@ -1254,6 +1261,24 @@ fun AddItemToBillScreen(
             cleanName
         }
 
+        val finalFreeQty = (freeQtyText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        val resolvedFreeVariant = if (finalFreeQty > 0.0 && (itemVariants.isNotEmpty() || activeVMap.isNotEmpty())) {
+            val picked = freeVariantName.trim()
+            when {
+                picked.isNotEmpty() -> picked
+                activeVMap.size == 1 -> activeVMap.keys.first()
+                activeVMap.size > 1 -> {
+                    Toast.makeText(context, "Free Qty ke liye size/variant select karein", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                itemVariants.size == 1 -> itemVariants.first().name
+                else -> {
+                    Toast.makeText(context, "Free Qty ke liye size/variant select karein", Toast.LENGTH_SHORT).show()
+                    return
+                }
+            }
+        } else ""
+
         val finalDesc = if (activeVMap.isNotEmpty()) {
             updateDescriptionWithVariantQtys(description, activeVMap)
         } else description
@@ -1278,8 +1303,9 @@ fun AddItemToBillScreen(
             batchNo = batchNo.trim(),
             mfgDate = mfgDate.trim(),
             variantQtys = if (activeVMap.isNotEmpty()) activeVMap else null,
-            freeQty = (freeQtyText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
-            countVal = countText.trim()
+            freeQty = finalFreeQty,
+            countVal = countText.trim(),
+            freeVariantName = if (finalFreeQty > 0.0 && resolvedFreeVariant.isNotBlank()) resolvedFreeVariant else null
         )
         onCommitLine(line, addAnother)
         if (addAnother) {
@@ -1380,6 +1406,7 @@ fun AddItemToBillScreen(
                                         customSizeNames.clear()
                                         totalAmountText = ""
                                         totalAdjustMsg = ""
+                                        freeVariantName = ""
                                         itemDropdownExpanded = true
                                     }) {
                                         Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(18.dp))
@@ -1431,6 +1458,7 @@ fun AddItemToBillScreen(
                                         qtyText = if (hasV) "0" else "1"
                                         totalAmountText = ""
                                         totalAdjustMsg = ""
+                                        freeVariantName = ""
                                         description = updateDescriptionWithVariantQtys(description, emptyMap())
                                         itemDropdownExpanded = false
                                     }
@@ -1579,10 +1607,37 @@ fun AddItemToBillScreen(
                     if (txnSettings.freeItemQty || txnSettings.enableCountColumn) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             if (txnSettings.freeItemQty) {
-                                OutlinedTextField(value = freeQtyText, onValueChange = { freeQtyText = it }, label = { Text("Free Qty (No Charge)") }, placeholder = { Text("0") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = freeQtyText, onValueChange = { freeQtyText = cleanNumericTyping(freeQtyText, it) }, label = { Text("Free Qty (No Charge)") }, placeholder = { Text("0") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
                             }
                             if (txnSettings.enableCountColumn) {
                                 OutlinedTextField(value = countText, onValueChange = { countText = it }, label = { Text(txnSettings.countLabel.ifBlank { "Count" }) }, singleLine = true, modifier = Modifier.weight(1f))
+                            }
+                        }
+                        val freeQtyPrev = (freeQtyText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                        if (txnSettings.freeItemQty && freeQtyPrev > 0.0 && allSizeOptions.isNotEmpty()) {
+                            val activeVarCount = variantQtyMap.count { it.value > 0.0 }
+                            val needExplicitFreeSize = activeVarCount > 1 || (activeVarCount == 0 && allSizeOptions.size > 1)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    "Free Qty Size / Variant${if (needExplicitFreeSize) " *" else ""}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (needExplicitFreeSize && freeVariantName.isBlank()) WarningOrange else BrandBlue
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    allSizeOptions.forEach { sz ->
+                                        val isSel = freeVariantName.equals(sz, ignoreCase = true) ||
+                                            (freeVariantName.isBlank() && activeVarCount == 1 && (variantQtyMap[sz] ?: 0.0) > 0.0)
+                                        FilterChip(
+                                            selected = isSel,
+                                            onClick = { freeVariantName = sz },
+                                            label = { Text(sz, fontSize = 11.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -2010,6 +2065,7 @@ fun InvoiceEntrySheet(
     items: List<ItemEntity>,
     txns: List<TxnEntity> = emptyList(),
     banks: List<BankEntity> = emptyList(),
+    godowns: List<GodownEntity> = emptyList(),
     editingTxn: TxnEntity? = null,
     initialParty: PartyEntity? = null,
     startInViewMode: Boolean = false,
@@ -2073,12 +2129,13 @@ fun InvoiceEntrySheet(
     var addField1 by remember(editingTxn?.id) { mutableStateOf(initialMeta.addField1) }
     var addField2 by remember(editingTxn?.id) { mutableStateOf(initialMeta.addField2) }
     var billTaxPctText by remember(editingTxn?.id) { mutableStateOf(if (initialMeta.billTaxPct > 0.0) fmtCleanNum(initialMeta.billTaxPct) else "") }
+    val tcsTdsEligibleType = type in setOf("Sale", "Sale Return", "Purchase", "Purchase Return")
     var tcsPctText by remember(editingTxn?.id) {
-        val defTcs = if (editingTxn == null && taxCfg.tcsEnabled && taxCfg.tcsDefaultPct > 0.0) fmtCleanNum(taxCfg.tcsDefaultPct) else ""
+        val defTcs = if (editingTxn == null && tcsTdsEligibleType && taxCfg.tcsEnabled && taxCfg.tcsDefaultPct > 0.0) fmtCleanNum(taxCfg.tcsDefaultPct) else ""
         mutableStateOf(if (initialMeta.tcsPct > 0.0) fmtCleanNum(initialMeta.tcsPct) else defTcs)
     }
     var tdsPctText by remember(editingTxn?.id) {
-        val defTds = if (editingTxn == null && taxCfg.tdsEnabled && taxCfg.tdsDefaultPct > 0.0) fmtCleanNum(taxCfg.tdsDefaultPct) else ""
+        val defTds = if (editingTxn == null && tcsTdsEligibleType && taxCfg.tdsEnabled && taxCfg.tdsDefaultPct > 0.0) fmtCleanNum(taxCfg.tdsDefaultPct) else ""
         mutableStateOf(if (initialMeta.tdsPct > 0.0) fmtCleanNum(initialMeta.tdsPct) else defTds)
     }
     var userNote by remember(editingTxn?.id) { mutableStateOf(AccountingEngine.stripInternalTags(initialMeta.userNote)) }
@@ -2111,6 +2168,24 @@ fun InvoiceEntrySheet(
         }
     }
     var stateExpanded by remember { mutableStateOf(false) }
+    val isLegacyUntaggedStockTxn = editingTxn != null &&
+        editingTxn.type !in AccountingEngine.NON_POSTING_TYPES &&
+        initialMeta.godownName.isBlank()
+    var selectedGodown by remember(editingTxn?.id, godowns) {
+        mutableStateOf(
+            when {
+                isLegacyUntaggedStockTxn -> ""
+                initialMeta.godownName.isNotBlank() -> initialMeta.godownName
+                else -> godowns.firstOrNull()?.name.orEmpty()
+            }
+        )
+    }
+    var godownExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(godowns, editingTxn?.id) {
+        if (editingTxn == null && selectedGodown.isBlank() && godowns.isNotEmpty()) {
+            selectedGodown = godowns.first().name
+        }
+    }
 
     var transportDetails by remember(editingTxn?.id) { mutableStateOf(initialTransport) }
     var showTransportSheet by remember { mutableStateOf(false) }
@@ -2139,6 +2214,8 @@ fun InvoiceEntrySheet(
         mutableStateOf(if ((editingTxn?.paidAmt ?: 0.0) > 0.0) editingTxn?.paidAmt?.let { fmtCleanNum(it) } ?: "" else "")
     }
     var showUnsavedDialog by remember { mutableStateOf(false) }
+    var showDupInvConfirm by remember { mutableStateOf(false) }
+    var pendingDupShareMode by remember { mutableStateOf<String?>(null) }
     var showPinGuardFor by remember { mutableStateOf<String?>(null) }
     var showAskShareChooser by remember { mutableStateOf(false) }
     val savedAppPin = remember { AppPrefs.getPin(context) }
@@ -2188,8 +2265,8 @@ fun InvoiceEntrySheet(
     val billTaxPctVal = if (txnSettings.transactionWiseTax) (billTaxPctText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0
     val billTaxExtra = AccountingEngine.round2(afterDisc * (billTaxPctVal / 100.0))
     val extraCharge = AccountingEngine.round2(extraChargeText.toDoubleOrNull() ?: 0.0)
-    val tcsPctVal = if (taxCfg.tcsEnabled && type == "Sale") (tcsPctText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 50.0) else 0.0
-    val tdsPctVal = if (taxCfg.tdsEnabled) (tdsPctText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 50.0) else 0.0
+    val tcsPctVal = if (tcsTdsEligibleType && (taxCfg.tcsEnabled || initialMeta.tcsPct > 0.0)) (tcsPctText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 50.0) else 0.0
+    val tdsPctVal = if (tcsTdsEligibleType && (taxCfg.tdsEnabled || initialMeta.tdsPct > 0.0)) (tdsPctText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 50.0) else 0.0
     val tcsAmtVal = AccountingEngine.round2((afterDisc + billTaxExtra) * (tcsPctVal / 100.0))
     val tdsAmtVal = AccountingEngine.round2((afterDisc + billTaxExtra) * (tdsPctVal / 100.0))
     val rawGrandTotal = AccountingEngine.round2((afterDisc + billTaxExtra + extraCharge + tcsAmtVal - tdsAmtVal).coerceAtLeast(0.0))
@@ -2230,7 +2307,8 @@ fun InvoiceEntrySheet(
                 tcsPct = tcsPctVal,
                 tcsAmt = tcsAmtVal,
                 tdsPct = tdsPctVal,
-                tdsAmt = tdsAmtVal
+                tdsAmt = tdsAmtVal,
+                godownName = selectedGodown
             )
         )
         return TxnEntity(
@@ -2261,17 +2339,19 @@ fun InvoiceEntrySheet(
         banks.find { it.id == pid }
     }
 
-    fun triggerSave(afterShareMode: String? = null) {
-        if (lines.isEmpty()) {
-            Toast.makeText(context, "Kam se kam 1 item add karein", Toast.LENGTH_SHORT).show()
-            return
+    val normalizedInvNo = invNo.trim()
+    val duplicateInvTxn = remember(normalizedInvNo, type, editingTxn?.id, txns) {
+        if (normalizedInvNo.isBlank() || type !in INVOICE_VOUCHER_TYPES) null
+        else txns.firstOrNull { t ->
+            t.id != editingTxn?.id &&
+                t.type == type &&
+                t.no.trim().equals(normalizedInvNo, ignoreCase = true)
         }
-        if (selectedParty == null) {
-            Toast.makeText(context, "Customer / Party select karein", Toast.LENGTH_SHORT).show()
-            return
-        }
+    }
+
+    fun commitSave(afterShareMode: String? = null) {
         val txnToSave = buildCurrentTxnEntity()
-        val p = selectedParty!!
+        val p = selectedParty ?: return
         val nonImpacting = type in listOf("Quotation", "Proforma Invoice", "Sale Order", "Purchase Order")
         val balDelta = if (nonImpacting) 0.0 else AccountingEngine.partyBalanceDelta(txnToSave)
         val updatedParty = if (nonImpacting) null else p.copy(bal = p.bal + balDelta, lastDate = billDate.ifBlank { today })
@@ -2284,6 +2364,23 @@ fun InvoiceEntrySheet(
         } else if (afterShareMode == "80mm") {
             NativeExportUtils.generateThermalReceiptPdf(context, firm, txnToSave, printingBank, p)
         }
+    }
+
+    fun triggerSave(afterShareMode: String? = null) {
+        if (lines.isEmpty()) {
+            Toast.makeText(context, "Kam se kam 1 item add karein", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (selectedParty == null) {
+            Toast.makeText(context, "Customer / Party select karein", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (duplicateInvTxn != null) {
+            pendingDupShareMode = afterShareMode
+            showDupInvConfirm = true
+            return
+        }
+        commitSave(afterShareMode)
     }
 
     // FULL-SCREEN "Add Items to Sale" route inside InvoiceEntrySheet!
@@ -2470,40 +2567,60 @@ fun InvoiceEntrySheet(
             // 1. Invoice No. | Date White Header Bar
             item {
                 Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (txnSettings.showInvoiceNumber) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Invoice No.", fontSize = 11.sp, color = TextMuted)
-                                if (isViewMode) {
-                                    Text(invNo.ifBlank { "-" }, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                                } else {
-                                    androidx.compose.foundation.text.BasicTextField(
-                                        value = invNo,
-                                        onValueChange = { invNo = it },
-                                        singleLine = true,
-                                        textStyle = androidx.compose.ui.text.TextStyle(color = TextDark, fontSize = 14.5.sp, fontWeight = FontWeight.Bold),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (txnSettings.showInvoiceNumber) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Invoice No.", fontSize = 11.sp, color = TextMuted)
+                                    if (isViewMode) {
+                                        Text(invNo.ifBlank { "-" }, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                    } else {
+                                        androidx.compose.foundation.text.BasicTextField(
+                                            value = invNo,
+                                            onValueChange = { invNo = it },
+                                            singleLine = true,
+                                            textStyle = androidx.compose.ui.text.TextStyle(color = TextDark, fontSize = 14.5.sp, fontWeight = FontWeight.Bold),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                                Box(modifier = Modifier.width(1.dp).height(34.dp).background(Color(0xFFE2E8F0)))
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 14.dp)
+                                    .clickable(enabled = !isViewMode) {
+                                        showAndroidDatePicker(context, billDate) { picked -> billDate = picked }
+                                    }
+                            ) {
+                                Text("Date", fontSize = 11.sp, color = TextMuted)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(formatDisplayDateSlash(billDate), fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                    if (!isViewMode) {
+                                        Icon(Icons.Default.ArrowDropDown, null, tint = TextMuted, modifier = Modifier.size(18.dp))
+                                    }
                                 }
                             }
-                            Box(modifier = Modifier.width(1.dp).height(34.dp).background(Color(0xFFE2E8F0)))
                         }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(start = 14.dp)
-                                .clickable(enabled = !isViewMode) {
-                                    showAndroidDatePicker(context, billDate) { picked -> billDate = picked }
-                                }
-                        ) {
-                            Text("Date", fontSize = 11.sp, color = TextMuted)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(formatDisplayDateSlash(billDate), fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                                if (!isViewMode) {
-                                    Icon(Icons.Default.ArrowDropDown, null, tint = TextMuted, modifier = Modifier.size(18.dp))
+                        if (!isViewMode) {
+                            duplicateInvTxn?.let { dup ->
+                                Surface(
+                                    color = Color(0xFFFEF3C7),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.6f)),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 10.dp)
+                                ) {
+                                    Text(
+                                        "Duplicate $type No. \"$normalizedInvNo\" pehle se saved hai (${dup.partyName.ifBlank { dup.date }}).",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF92400E),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
                                 }
                             }
                         }
@@ -2784,7 +2901,7 @@ fun InvoiceEntrySheet(
                                                 }
                                                 if (l.freeQty > 0.0 || l.countVal.isNotBlank()) {
                                                     Text(buildString {
-                                                        if (l.freeQty > 0.0) append("Free Qty: ${fmtCleanNum(l.freeQty)} ${l.unit}")
+                                                        if (l.freeQty > 0.0) append("Free Qty: ${fmtCleanNum(l.freeQty)} ${l.unit}${if (!l.freeVariantName.isNullOrBlank()) " (${l.freeVariantName})" else ""}")
                                                         if (l.freeQty > 0.0 && l.countVal.isNotBlank()) append(" • ")
                                                         if (l.countVal.isNotBlank()) append("${txnSettings.countLabel.ifBlank { "Count" }}: ${l.countVal}")
                                                     }, fontSize = 10.5.sp, color = SuccessGreen, fontWeight = FontWeight.Medium)
@@ -2960,19 +3077,42 @@ fun InvoiceEntrySheet(
                             if (txnSettings.transactionWiseTax) {
                                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("Extra Bill Tax (%)", fontSize = 13.sp, color = TextDark)
-                                    OutlinedTextField(value = billTaxPctText, onValueChange = { if (!isViewMode) billTaxPctText = it }, readOnly = isViewMode, singleLine = true, placeholder = { Text("0%", fontSize = 12.sp) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.width(120.dp))
+                                    OutlinedTextField(value = billTaxPctText, onValueChange = { if (!isViewMode) billTaxPctText = cleanNumericTyping(billTaxPctText, it) }, readOnly = isViewMode, singleLine = true, placeholder = { Text("0%", fontSize = 12.sp) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.width(120.dp))
+                                }
+                                val gstLinesCount = lines.count { it.gst > 0.005 }
+                                if (billTaxPctVal > 0.0 && gstLinesCount > 0) {
+                                    Surface(
+                                        color = Color(0xFFFEF3C7),
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.6f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            "Warning: $gstLinesCount item par pehle se GST laga hai${if (isGstIncl) " (GST-inclusive rate)" else ""}. Extra Bill Tax lagane se Tax-on-Tax (double tax) lag jayega.",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF92400E),
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
-                            if ((taxCfg.tcsEnabled && type == "Sale" && !isViewMode) || tcsAmtVal > 0.0) {
-                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("TCS (+₹ %.2f)".format(tcsAmtVal), fontSize = 13.sp, color = TextDark)
-                                    OutlinedTextField(value = tcsPctText, onValueChange = { if (!isViewMode) tcsPctText = it }, readOnly = isViewMode, singleLine = true, placeholder = { Text("%", fontSize = 12.sp) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.width(105.dp))
+                            if ((taxCfg.tcsEnabled && tcsTdsEligibleType && !isViewMode) || tcsAmtVal > 0.0) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("TCS (+₹ %.2f)".format(tcsAmtVal), fontSize = 13.sp, color = TextDark)
+                                        OutlinedTextField(value = tcsPctText, onValueChange = { if (!isViewMode) tcsPctText = cleanNumericTyping(tcsPctText, it) }, readOnly = isViewMode, singleLine = true, placeholder = { Text("%", fontSize = 12.sp) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.width(105.dp))
+                                    }
+                                    Text("On bill value (incl. GST & bill discount)", fontSize = 10.sp, color = TextMuted)
                                 }
                             }
-                            if ((taxCfg.tdsEnabled && !isViewMode) || tdsAmtVal > 0.0) {
-                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("TDS (-₹ %.2f)".format(tdsAmtVal), fontSize = 13.sp, color = WarningOrange)
-                                    OutlinedTextField(value = tdsPctText, onValueChange = { if (!isViewMode) tdsPctText = it }, readOnly = isViewMode, singleLine = true, placeholder = { Text("%", fontSize = 12.sp) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.width(105.dp))
+                            if ((taxCfg.tdsEnabled && tcsTdsEligibleType && !isViewMode) || tdsAmtVal > 0.0) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("TDS (-₹ %.2f)".format(tdsAmtVal), fontSize = 13.sp, color = WarningOrange)
+                                        OutlinedTextField(value = tdsPctText, onValueChange = { if (!isViewMode) tdsPctText = cleanNumericTyping(tdsPctText, it) }, readOnly = isViewMode, singleLine = true, placeholder = { Text("%", fontSize = 12.sp) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.width(105.dp))
+                                    }
+                                    Text("On bill value (incl. GST & bill discount)", fontSize = 10.sp, color = TextMuted)
                                 }
                             }
                             if ((txnSettings.additionalChargesEnabled && !isViewMode) || extraCharge != 0.0) {
@@ -3196,6 +3336,40 @@ fun InvoiceEntrySheet(
                             }
                         }
 
+                        if (godowns.isNotEmpty() || selectedGodown.isNotBlank() || isLegacyUntaggedStockTxn) {
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Godown / Store", fontSize = 13.5.sp, color = TextMuted)
+                                if (isLegacyUntaggedStockTxn) {
+                                    Text("Legacy (Untracked)", fontSize = 12.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
+                                } else {
+                                    Box {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.clickable(enabled = !isViewMode && godowns.isNotEmpty()) { godownExpanded = true }.padding(vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                selectedGodown.ifBlank { "Select Godown" },
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = TextDark
+                                            )
+                                            if (!isViewMode && godowns.isNotEmpty()) Icon(Icons.Default.ArrowDropDown, null, tint = TextMuted)
+                                        }
+                                        DropdownMenu(expanded = godownExpanded, onDismissRequest = { godownExpanded = false }) {
+                                            godowns.forEach { g ->
+                                                DropdownMenuItem(text = { Text(g.name) }, onClick = { selectedGodown = g.name; godownExpanded = false })
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         HorizontalDivider(color = Color(0xFFF1F5F9))
 
                         if (txnSettings.transportationDetailsEnabled) Column(
@@ -3354,6 +3528,33 @@ fun InvoiceEntrySheet(
             text = { Text("Is bill me items add kiye gaye hain. Bina save kiye bahar nikalna chahte hain?") },
             confirmButton = { Button(colors = ButtonDefaults.buttonColors(containerColor = SaleRed), onClick = { showUnsavedDialog = false; onBack() }) { Text("Discard & Exit") } },
             dismissButton = { TextButton(onClick = { showUnsavedDialog = false }) { Text("Stay") } }
+        )
+    }
+    val dupInvForDialog = duplicateInvTxn
+    if (showDupInvConfirm && dupInvForDialog != null) {
+        AlertDialog(
+            onDismissRequest = { showDupInvConfirm = false },
+            title = { Text("Duplicate Invoice No.?", fontWeight = FontWeight.Bold, color = WarningOrange) },
+            text = {
+                Text("$type No. \"$normalizedInvNo\" pehle se save hai (${dupInvForDialog.partyName.ifBlank { "-" }}, ${formatDisplayDateSlash(dupInvForDialog.date)}). Kya phir bhi isi number par save karna chahte hain?")
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = WarningOrange),
+                    onClick = {
+                        val mode = pendingDupShareMode
+                        showDupInvConfirm = false
+                        pendingDupShareMode = null
+                        commitSave(mode)
+                    }
+                ) { Text("Save Anyway") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showDupInvConfirm = false
+                    pendingDupShareMode = null
+                }) { Text("Change Number") }
+            }
         )
     }
     showPinGuardFor?.let { action ->

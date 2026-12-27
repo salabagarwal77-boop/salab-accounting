@@ -271,16 +271,21 @@ fun DeskCrudManagerSheet(
 
                     else -> items(godowns, key = { it.id }) { g ->
                         val gTotalQty = remember(items, g.name) {
-                            val mapType = object : TypeToken<Map<String, Double>>() {}.type
                             items.sumOf { itm ->
-                                try {
-                                    (Gson().fromJson<Map<String, Double>>(itm.godownStocksJson, mapType) ?: emptyMap())[g.name] ?: 0.0
-                                } catch (_: Exception) { 0.0 }
+                                val gm = AccountingEngine.parseGodownMap(itm.godownStocksJson)
+                                gm.entries.firstOrNull { it.key.trim().equals(g.name.trim(), ignoreCase = true) }?.value ?: 0.0
                             }
                         }
+                        val gQtyRounded = AccountingEngine.round2(gTotalQty)
+                        val gQtyLabel = when {
+                            kotlin.math.abs(gQtyRounded) < 0.0001 -> "0 Qty"
+                            gQtyRounded % 1.0 == 0.0 -> "${"%.0f".format(Locale.US, gQtyRounded)} Qty"
+                            else -> "${"%.2f".format(Locale.US, gQtyRounded).trimEnd('0').trimEnd('.')} Qty"
+                        }
+                        val gQtyColor = if (gQtyRounded < 0.0) SaleRed else BrandBlue
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) {
-                                ListCard(g.name, g.location.ifBlank { "Godown" }, if (gTotalQty > 0) "%.0f Qty".format(gTotalQty) else "Active", "Store", BrandBlue)
+                                ListCard(g.name, g.location.ifBlank { "Godown" }, gQtyLabel, "Store", gQtyColor)
                             }
                             IconButton(onClick = { deletingGodown = g }) {
                                 Icon(Icons.Default.Delete, null, tint = SaleRed)

@@ -1,6 +1,7 @@
 package com.salab.accounting.ui
 
 import android.widget.Toast
+import com.salab.accounting.data.GodownEntity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -89,6 +90,7 @@ fun ManufacturingSheet(
     boms: List<BomEntity>,
     productions: List<ProductionEntity>,
     banks: List<BankEntity> = emptyList(),
+    godowns: List<GodownEntity> = emptyList(),
     txns: List<TxnEntity> = emptyList(),
     initialFgItemId: Long? = null,
     initialVariantName: String = "",
@@ -109,7 +111,8 @@ fun ManufacturingSheet(
         payMode: String,
         bankName: String,
         note: String,
-        alsoUpdateBom: Boolean
+        alsoUpdateBom: Boolean,
+        godownName: String
     ) -> Unit,
     onUpdateProduction: (
         oldProd: ProductionEntity,
@@ -121,7 +124,8 @@ fun ManufacturingSheet(
         variantName: String,
         payMode: String,
         bankName: String,
-        note: String
+        note: String,
+        godownName: String
     ) -> Unit,
     onDeleteProduction: (ProductionEntity) -> Unit
 ) {
@@ -148,6 +152,25 @@ fun ManufacturingSheet(
     var editingProd by remember(initialEditingProd?.id) { mutableStateOf<ProductionEntity?>(initialEditingProd) }
     var deletingProd by remember { mutableStateOf<ProductionEntity?>(null) }
     var deletingBom by remember { mutableStateOf<BomEntity?>(null) }
+    var pendingPinAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+    fun runWithPinGuard(actionLabel: String, action: () -> Unit) {
+        val pin = AppPrefs.getPin(context)
+        val needPin = AppPrefs.getTransactionSettings(context).passcodeForEditDelete && pin.isNotBlank()
+        if (needPin) pendingPinAction = actionLabel to action else action()
+    }
+
+    pendingPinAction?.let { (lbl, act) ->
+        PinVerifyDialog(
+            expectedPin = AppPrefs.getPin(context),
+            actionLabel = lbl,
+            onVerified = {
+                pendingPinAction = null
+                act()
+            },
+            onDismiss = { pendingPinAction = null }
+        )
+    }
 
     if (showBomEditor) {
         BomFormulaEditorScreen(
@@ -165,10 +188,12 @@ fun ManufacturingSheet(
                 if (startInBomEditor) onBack()
             },
             onDelete = { target ->
-                onDeleteBom(target)
-                showBomEditor = false
-                editingBom = null
-                if (startInBomEditor) onBack()
+                runWithPinGuard("Delete BOM Formula") {
+                    onDeleteBom(target)
+                    showBomEditor = false
+                    editingBom = null
+                    if (startInBomEditor) onBack()
+                }
             },
             onSave = { savedBom ->
                 val wasUpdate = boms.any { it.id == savedBom.id }
@@ -190,6 +215,7 @@ fun ManufacturingSheet(
             boms = boms,
             liveRmRates = liveRmRates,
             banks = banks,
+            godowns = godowns,
             initialBom = producingBom,
             initialFgItemId = producePreselectFgId ?: producingBom?.fgId ?: editingProd?.fgId,
             initialVariantName = producePreselectVariant.ifBlank { producingBom?.variantName ?: "" },
@@ -201,21 +227,24 @@ fun ManufacturingSheet(
                 if (startInProduce || initialEditingProd != null) onBack()
             },
             onEditBomFormula = { fgId, vName, matchBom ->
-                showProduceScreen = false
-                producingBom = null
-                editingProd = null
-                editingBom = matchBom
-                bomEditorPreselectFgId = fgId
-                bomEditorPreselectVariant = vName
-                showBomEditor = true
+                val doOpen = {
+                    showProduceScreen = false
+                    producingBom = null
+                    editingProd = null
+                    editingBom = matchBom
+                    bomEditorPreselectFgId = fgId
+                    bomEditorPreselectVariant = vName
+                    showBomEditor = true
+                }
+                if (matchBom != null) runWithPinGuard("Edit BOM Formula", doOpen) else doOpen()
             },
-            onConfirmProduce = { bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoSaveBom ->
+            onConfirmProduce = { bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoSaveBom, gdnName ->
                 val curEdit = editingProd
                 if (curEdit != null) {
-                    onUpdateProduction(curEdit, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note)
+                    onUpdateProduction(curEdit, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, gdnName)
                     Toast.makeText(context, "Manufacturing Batch Updated!", Toast.LENGTH_SHORT).show()
                 } else {
-                    onProduceBatch(bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoSaveBom)
+                    onProduceBatch(bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoSaveBom, gdnName)
                 }
                 showProduceScreen = false
                 producingBom = null
@@ -430,17 +459,19 @@ fun ManufacturingSheet(
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                             modifier = Modifier.height(30.dp),
                                             onClick = {
-                                                editingBom = b
-                                                bomEditorPreselectFgId = b.fgId
-                                                bomEditorPreselectVariant = b.variantName
-                                                showBomEditor = true
+                                                runWithPinGuard("Edit BOM Formula") {
+                                                    editingBom = b
+                                                    bomEditorPreselectFgId = b.fgId
+                                                    bomEditorPreselectVariant = b.variantName
+                                                    showBomEditor = true
+                                                }
                                             }
                                         ) {
                                             Icon(Icons.Default.Edit, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(15.dp))
                                             Spacer(Modifier.width(2.dp))
                                             Text("Edit", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
                                         }
-                                        IconButton(modifier = Modifier.size(30.dp), onClick = { deletingBom = b }) {
+                                        IconButton(modifier = Modifier.size(30.dp), onClick = { runWithPinGuard("Delete BOM Formula") { deletingBom = b } }) {
                                             Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SaleRed, modifier = Modifier.size(17.dp))
                                         }
                                     }
@@ -509,15 +540,17 @@ fun ManufacturingSheet(
                                                 Icon(Icons.Default.PictureAsPdf, contentDescription = "Production Slip PDF", tint = SuccessGreen, modifier = Modifier.size(18.dp))
                                             }
                                             IconButton(modifier = Modifier.size(32.dp), onClick = {
-                                                editingProd = p
-                                                producingBom = boms.find { it.id == p.bomId }
-                                                producePreselectFgId = p.fgId
-                                                producePreselectVariant = pv
-                                                showProduceScreen = true
+                                                runWithPinGuard("Edit Manufacturing Batch") {
+                                                    editingProd = p
+                                                    producingBom = boms.find { it.id == p.bomId }
+                                                    producePreselectFgId = p.fgId
+                                                    producePreselectVariant = pv
+                                                    showProduceScreen = true
+                                                }
                                             }) {
                                                 Icon(Icons.Default.Edit, contentDescription = "Edit Batch", tint = BrandBlue, modifier = Modifier.size(18.dp))
                                             }
-                                            IconButton(modifier = Modifier.size(32.dp), onClick = { deletingProd = p }) {
+                                            IconButton(modifier = Modifier.size(32.dp), onClick = { runWithPinGuard("Delete Manufacturing Batch") { deletingProd = p } }) {
                                                 Icon(Icons.Default.Delete, contentDescription = "Rollback Production", tint = SaleRed, modifier = Modifier.size(18.dp))
                                             }
                                         }
@@ -1076,6 +1109,7 @@ fun ManufacturingProduceScreen(
     items: List<ItemEntity>,
     boms: List<BomEntity>,
     banks: List<BankEntity>,
+    godowns: List<GodownEntity> = emptyList(),
     liveRmRates: Map<Long, AccountingEngine.LiveRmRate> = emptyMap(),
     initialBom: BomEntity? = null,
     initialFgItemId: Long? = null,
@@ -1093,7 +1127,8 @@ fun ManufacturingProduceScreen(
         payMode: String,
         bankName: String,
         note: String,
-        alsoUpdateBom: Boolean
+        alsoUpdateBom: Boolean,
+        godownName: String
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -1168,6 +1203,24 @@ fun ManufacturingProduceScreen(
     var alsoUpdateBom by remember { mutableStateOf(false) }
     var rmRateMode by remember(editingProduction?.id) {
         mutableStateOf(if (editingProduction != null) "SAVED" else "WEIGHTED_AVG")
+    }
+    val oldProdGodown = remember(editingProduction?.id) {
+        editingProduction?.let { AccountingEngine.parseProdGodownName(it.note) }.orEmpty()
+    }
+    val isLegacyUntrackedProd = editingProduction != null && oldProdGodown.isBlank()
+    var selectedGodown by remember(editingProduction?.id, godowns) {
+        mutableStateOf(
+            when {
+                isLegacyUntrackedProd -> ""
+                oldProdGodown.isNotBlank() -> oldProdGodown
+                else -> godowns.firstOrNull()?.name.orEmpty()
+            }
+        )
+    }
+    LaunchedEffect(godowns, editingProduction?.id) {
+        if (editingProduction == null && selectedGodown.isBlank() && godowns.isNotEmpty()) {
+            selectedGodown = godowns.first().name
+        }
     }
 
     // Per-unit raw materials & extras so changing Manufacturing Quantity scales every card live!
@@ -1335,7 +1388,8 @@ fun ManufacturingProduceScreen(
                                 payMode,
                                 if (payMode == "Bank / UPI") (selectedBank?.name ?: "") else "",
                                 "",
-                                alsoUpdateBom
+                                alsoUpdateBom,
+                                selectedGodown
                             )
                         }
                         val oldUsedMap = editingProduction?.let { ep ->
@@ -1483,6 +1537,32 @@ fun ManufacturingProduceScreen(
                                 showAndroidDatePicker(context, dateIso) { picked -> dateIso = picked }
                             }
                         )
+                    }
+
+                    if (godowns.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Godown / Store (RM Out & FG In)", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (isLegacyUntrackedProd) {
+                                    FilterChip(
+                                        selected = selectedGodown.isBlank(),
+                                        onClick = { selectedGodown = "" },
+                                        label = { Text("Untracked (Legacy)", fontSize = 11.sp) }
+                                    )
+                                }
+                                godowns.forEach { g ->
+                                    val isSel = selectedGodown.equals(g.name, ignoreCase = true)
+                                    FilterChip(
+                                        selected = isSel,
+                                        onClick = { selectedGodown = g.name },
+                                        label = { Text(g.name, fontSize = 11.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal) }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
