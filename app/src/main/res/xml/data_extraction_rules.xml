@@ -3,11 +3,13 @@
     <cloud-backup>
         <include domain="database" path="." />
         <include domain="sharedpref" path="." />
+        <exclude domain="sharedpref" path="salab_security_prefs.xml" />
         <include domain="file" path="firm_media/" />
     </cloud-backup>
     <device-transfer>
         <include domain="database" path="." />
         <include domain="sharedpref" path="." />
+        <exclude domain="sharedpref" path="salab_security_prefs.xml" />
         <include domain="file" path="firm_media/" />
         <include domain="file" path="auto_backups/" />
         <include domain="file" path="fy_archives/" />

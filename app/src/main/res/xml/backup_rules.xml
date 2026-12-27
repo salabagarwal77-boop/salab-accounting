@@ -2,5 +2,6 @@
 <full-backup-content>
     <include domain="database" path="." />
     <include domain="sharedpref" path="." />
+    <exclude domain="sharedpref" path="salab_security_prefs.xml" />
     <include domain="file" path="firm_media/" />
 </full-backup-content>
