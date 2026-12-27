@@ -920,8 +920,11 @@ object NativeExportUtils {
                     canvas.drawRoundRect(RectF(margin, y, margin + contentW, y + 40f), 6f, 6f, accentPaint)
                     val repLogo = FirmMediaStore.loadBitmap(context, firm.id, "logo")
                     val txtStartX = if (repLogo != null) {
-                        drawBitmapFit(canvas, repLogo, margin + 6f, y + 4f, 32f, 32f, centerH = true, centerV = true)
-                        repLogo.recycle()
+                        try {
+                            drawBitmapFit(canvas, repLogo, margin + 6f, y + 4f, 32f, 32f, centerH = true, centerV = true)
+                        } finally {
+                            if (!repLogo.isRecycled) repLogo.recycle()
+                        }
                         margin + 44f
                     } else margin + 10f
                     canvas.drawText(firm.name.uppercase().take(54), txtStartX, y + 17f, firmTitlePaint)
@@ -2015,7 +2018,7 @@ object NativeExportUtils {
 
         val logoBmp = if (ps.printCompanyLogo) FirmMediaStore.loadBitmap(context, firm.id, "logo") else null
         val signBmp = if (effBankSign) FirmMediaStore.loadBitmap(context, firm.id, "sign") else null
-
+        try {
         val ptyCfg = AppPrefs.getPartySettings(context)
         val pMeta = party?.let { AppPrefs.getPartyMeta(context, it.id) } ?: PartyExtraMeta()
         val buyerLines = mutableListOf<String>()
@@ -2521,12 +2524,15 @@ object NativeExportUtils {
             }
         }
 
-        logoBmp?.recycle()
-        signBmp?.recycle()
         val file = File(context.cacheDir, "${txn.type}_${txn.no.ifBlank { "Bill" }}.pdf")
         FileOutputStream(file).use { pdf.writeTo(it) }
         pdf.close()
         shareFile(context, file, "application/pdf", "Save / Share Invoice PDF")
+        } finally {
+            logoBmp?.takeIf { !it.isRecycled }?.recycle()
+            signBmp?.takeIf { !it.isRecycled }?.recycle()
+            try { pdf.close() } catch (_: Exception) {}
+        }
     }
 
 
@@ -2708,7 +2714,7 @@ object NativeExportUtils {
 
         val logoBmp = if (ps.printCompanyLogo) FirmMediaStore.loadBitmap(context, firm.id, "logo") else null
         val signBmp = if (effBankSign) FirmMediaStore.loadBitmap(context, firm.id, "sign") else null
-
+        try {
         val taxBd = AccountingEngine.effectiveBillTaxBreakdown(txn)
         val discFactor = taxBd.discFactor
         val taxableOnlyVal = AccountingEngine.round2(
@@ -3269,12 +3275,15 @@ object NativeExportUtils {
             }
         }
 
-        logoBmp?.recycle()
-        signBmp?.recycle()
         val file = File(context.cacheDir, "${txn.type}_${txn.no.ifBlank { "Bill" }}_Traditional.pdf")
         FileOutputStream(file).use { pdf.writeTo(it) }
         pdf.close()
         shareFile(context, file, "application/pdf", "Save / Share Invoice PDF")
+        } finally {
+            logoBmp?.takeIf { !it.isRecycled }?.recycle()
+            signBmp?.takeIf { !it.isRecycled }?.recycle()
+            try { pdf.close() } catch (_: Exception) {}
+        }
     }
 
     // ---------- FORMAT 2: TALLY GRID TAX INVOICE (AYUSH TRADING COMPANY CLASSIC LAYOUT) ----------
@@ -3356,7 +3365,7 @@ object NativeExportUtils {
 
         val logoBmp = if (ps.printCompanyLogo) FirmMediaStore.loadBitmap(context, firm.id, "logo") else null
         val signBmp = if (effBankSign) FirmMediaStore.loadBitmap(context, firm.id, "sign") else null
-
+        try {
         val (firmStateName, firmStateCode) = extractStateNameAndCode(firm.state)
         val buyerStateRaw = meta.stateOfSupply.ifBlank { party?.state.orEmpty() }
         val (buyerStateName, buyerStateCode) = extractStateNameAndCode(buyerStateRaw)
@@ -3841,12 +3850,15 @@ object NativeExportUtils {
             }
         }
 
-        logoBmp?.recycle()
-        signBmp?.recycle()
         val file = File(context.cacheDir, "${txn.type}_${txn.no.ifBlank { "Bill" }}.pdf")
         FileOutputStream(file).use { pdf.writeTo(it) }
         pdf.close()
         shareFile(context, file, "application/pdf", "Save / Share Invoice PDF")
+        } finally {
+            logoBmp?.takeIf { !it.isRecycled }?.recycle()
+            signBmp?.takeIf { !it.isRecycled }?.recycle()
+            try { pdf.close() } catch (_: Exception) {}
+        }
     }
 
     private fun generateClassicInvoicePdf(
@@ -3905,7 +3917,7 @@ object NativeExportUtils {
         val isComp = taxCfg.compositeScheme
         val logoBmp = if (ps.printCompanyLogo) FirmMediaStore.loadBitmap(context, firm.id, "logo") else null
         val signBmp = if (includeBankAndSign && ps.includeBankAndSign) FirmMediaStore.loadBitmap(context, firm.id, "sign") else null
-
+        try {
         val pMeta = party?.let { AppPrefs.getPartyMeta(context, it.id) } ?: PartyExtraMeta()
         val partyContactLineText = buildList {
             if (ptyCfg.gstinEnabled && party != null && party.gstin.isNotBlank()) add("GSTIN: ${party.gstin}")
@@ -4389,12 +4401,15 @@ object NativeExportUtils {
             endScaledInvoicePage(pdf, page)
         }
 
-        logoBmp?.recycle()
-        signBmp?.recycle()
         val file = File(context.cacheDir, "${txn.type}_${txn.no.ifBlank { "Bill" }}.pdf")
         FileOutputStream(file).use { pdf.writeTo(it) }
         pdf.close()
         shareFile(context, file, "application/pdf", "Save / Share Invoice PDF")
+        } finally {
+            logoBmp?.takeIf { !it.isRecycled }?.recycle()
+            signBmp?.takeIf { !it.isRecycled }?.recycle()
+            try { pdf.close() } catch (_: Exception) {}
+        }
     }
 
     fun generateThermalReceiptPdf(context: Context, firm: FirmEntity, txn: TxnEntity, printingBank: BankEntity? = null, party: PartyEntity? = null) {
@@ -4417,6 +4432,8 @@ object NativeExportUtils {
         val isComp = taxCfg.compositeScheme
         val thLogo = if (ps.thermalPrintLogo) FirmMediaStore.loadBitmap(context, firm.id, "logo") else null
         val thSign = if (ps.thermalPrintSign) FirmMediaStore.loadBitmap(context, firm.id, "sign") else null
+        var pdf: PdfDocument? = null
+        try {
         val pMeta = party?.let { AppPrefs.getPartyMeta(context, it.id) } ?: PartyExtraMeta()
         val thPartyExtras = buildList {
             if (ptyCfg.gstinEnabled && party != null && party.gstin.isNotBlank()) add("GSTIN: ${party.gstin}")
@@ -4427,9 +4444,10 @@ object NativeExportUtils {
         val extraMediaH = (if (thLogo != null) 42 else 0) + (if (thSign != null) 38 else 0) + (if (ps.thermalPrintBank && (printingBank != null || firm.bank.isNotBlank())) 14 else 0) + (if (ps.thermalPrintTerms) 22 else 0)
         val extraTaxLines = (if (meta.tcsAmt > 0.0) 11 else 0) + (if (meta.tdsAmt > 0.0) 11 else 0) + (if (meta.billDiscAmt > 0.0) 11 else 0) + (if (txn.extraCharge != 0.0) 11 else 0) + (if (meta.billTaxPct > 0.0) 11 else 0)
         val height = (295 + extraMediaH + extraTaxLines + lines.size * 28 + extraLineCount * 11).coerceAtLeast(320)
-        val pdf = PdfDocument()
+        val pdfDoc = PdfDocument()
+        pdf = pdfDoc
         val pageInfo = PdfDocument.PageInfo.Builder(width, height, 1).create()
-        val page = pdf.startPage(pageInfo)
+        val page = pdfDoc.startPage(pageInfo)
         val canvas: Canvas = page.canvas
 
         val centerBold = Paint().apply { color = Color.BLACK; textSize = 11f * thScale; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER }
@@ -4581,13 +4599,16 @@ object NativeExportUtils {
         y += 16f
         canvas.drawText(ps.thermalFooterText.ifBlank { "Thank You! Visit Again" }, width / 2f, y, centerSmall)
 
-        thLogo?.recycle()
-        thSign?.recycle()
-        pdf.finishPage(page)
+        pdfDoc.finishPage(page)
         val file = File(context.cacheDir, "Thermal_${txn.type}_${txn.no.ifBlank { "Bill" }}.pdf")
-        FileOutputStream(file).use { pdf.writeTo(it) }
-        pdf.close()
+        FileOutputStream(file).use { pdfDoc.writeTo(it) }
+        pdfDoc.close()
         shareFile(context, file, "application/pdf", "Share Thermal 80mm Receipt")
+        } finally {
+            thLogo?.takeIf { !it.isRecycled }?.recycle()
+            thSign?.takeIf { !it.isRecycled }?.recycle()
+            try { pdf?.close() } catch (_: Exception) {}
+        }
     }
 
     // ---------- VARIANT-WISE & SIZE-GROUPED RATE CARD BUILDER + BRANDED PDF ----------
@@ -4786,6 +4807,7 @@ object NativeExportUtils {
     }
 
     fun generateRateCardPdf(context: Context, firm: FirmEntity, items: List<ItemEntity>, isWholesale: Boolean) {
+        var logoBmp: Bitmap? = null
         try {
             val hiddenIds = com.salab.accounting.ui.AppPrefs.getRateCardHiddenItemIds(context, firm.id)
             val printableItems = items.filterNot { it.id in hiddenIds }
@@ -4888,7 +4910,7 @@ object NativeExportUtils {
             }
 
             // First page header height calculation
-            val logoBmp = FirmMediaStore.loadBitmap(context, firm.id, "logo")
+            logoBmp = FirmMediaStore.loadBitmap(context, firm.id, "logo")
             val termsBody = buildString {
                 if (isWholesale) append("All listed wholesale rates are inclusive of GST. ")
                 else append("Retail selling prices as of $dateStr. ")
@@ -5094,7 +5116,6 @@ object NativeExportUtils {
                 pdf.finishPage(page)
             }
 
-            logoBmp?.recycle()
             val slug = firm.name.replace(Regex("[^a-zA-Z0-9]+"), "_").trim('_').take(24).ifBlank { "Firm" }
             val modeTag = if (isWholesale) "Wholesale" else "Retail"
             val file = File(context.cacheDir, "${slug}_${modeTag}_Rate_Card.pdf")
@@ -5103,6 +5124,8 @@ object NativeExportUtils {
             shareFile(context, file, "application/pdf", "Save / Share $modeTag Rate Card PDF")
         } catch (e: Exception) {
             showToastSafe(context, "Rate Card PDF error: ${e.message}", Toast.LENGTH_LONG)
+        } finally {
+            logoBmp?.takeIf { !it.isRecycled }?.recycle()
         }
     }
 
@@ -5282,6 +5305,8 @@ object NativeExportUtils {
         printingBank: BankEntity? = null,
         saveToDownloads: Boolean = false
     ) {
+        var logoBmp: Bitmap? = null
+        var signBmp: Bitmap? = null
         try {
             val gs = AppPrefs.getGeneralSettings(context)
             val ps = AppPrefs.getInvoicePrintSettings(context)
@@ -5333,8 +5358,8 @@ object NativeExportUtils {
             val cellBoldR = Paint(cellR).apply { typeface = pdfBoldTf }
             val footPaint = Paint().apply { color = Color.parseColor("#64748B"); textSize = 7.6f; isAntiAlias = true }
 
-            val logoBmp = if (ps.printCompanyLogo) FirmMediaStore.loadBitmap(context, firm.id, "logo") else null
-            val signBmp = if (effBankSign) FirmMediaStore.loadBitmap(context, firm.id, "sign") else null
+            logoBmp = if (ps.printCompanyLogo) FirmMediaStore.loadBitmap(context, firm.id, "logo") else null
+            signBmp = if (effBankSign) FirmMediaStore.loadBitmap(context, firm.id, "sign") else null
 
             val pdf = PdfDocument()
             val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, 1).create())
@@ -5547,8 +5572,6 @@ object NativeExportUtils {
             canvas.drawText("Generated: $genAt", rightX, footerY, Paint(footPaint).apply { textAlign = Paint.Align.RIGHT })
 
             pdf.finishPage(page)
-            logoBmp?.recycle()
-            signBmp?.recycle()
 
             val baos = ByteArrayOutputStream()
             pdf.writeTo(baos)
@@ -5566,6 +5589,9 @@ object NativeExportUtils {
             )
         } catch (e: Exception) {
             showToastSafe(context, "Receipt PDF error: ${e.message}", Toast.LENGTH_LONG)
+        } finally {
+            logoBmp?.takeIf { !it.isRecycled }?.recycle()
+            signBmp?.takeIf { !it.isRecycled }?.recycle()
         }
     }
 
@@ -6018,8 +6044,8 @@ object NativeExportUtils {
         } catch (e: Exception) {
             showToastSafe(context, "Production Slip PDF error: ${e.message}", Toast.LENGTH_LONG)
         } finally {
-            logoBmp?.recycle()
-            signBmp?.recycle()
+            logoBmp?.takeIf { !it.isRecycled }?.recycle()
+            signBmp?.takeIf { !it.isRecycled }?.recycle()
         }
     }
 }

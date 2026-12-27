@@ -1,6 +1,8 @@
 package com.salab.accounting.data
 
 import java.util.Locale
+import java.security.SecureRandom
+import java.security.MessageDigest
 
 import androidx.room.withTransaction
 import com.google.gson.Gson
@@ -39,6 +41,100 @@ object AccountingEngine {
     }
 
     fun round2(value: Double): Double = round(value * 100.0) / 100.0
+
+    // ---------- APP PIN SECURITY (PURE JVM SALTED SHA-256 + ESCALATING LOCKOUT) ----------
+
+    private const val PIN_HASH_PREFIX = "v2$"
+    private val secureRng = SecureRandom()
+
+    data class PinLockoutState(
+        val failedAttempts: Int,
+        val lockoutUntilMs: Long
+    )
+
+    fun isValidFourDigitPin(pin: String): Boolean =
+        pin.length == 4 && pin.all { it in '0'..'9' }
+
+    fun isHashedPinToken(token: String): Boolean {
+        val parts = token.split("$")
+        return parts.size == 3 &&
+            token.startsWith(PIN_HASH_PREFIX) &&
+            parts[1].length >= 16 &&
+            parts[2].length == 64 &&
+            parts[1].all { it.isDigit() || it in 'a'..'f' } &&
+            parts[2].all { it.isDigit() || it in 'a'..'f' }
+    }
+
+    fun constantTimeEquals(a: String, b: String): Boolean {
+        val ab = a.toByteArray(Charsets.UTF_8)
+        val bb = b.toByteArray(Charsets.UTF_8)
+        return MessageDigest.isEqual(ab, bb)
+    }
+
+    private fun bytesToHexLower(bytes: ByteArray): String {
+        val hexChars = "0123456789abcdef"
+        val out = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            out[i * 2] = hexChars[v ushr 4]
+            out[i * 2 + 1] = hexChars[v and 0x0F]
+        }
+        return String(out)
+    }
+
+    private fun sha256PinHex(saltHex: String, pin: String): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update(saltHex.toByteArray(Charsets.UTF_8))
+        md.update(":".toByteArray(Charsets.UTF_8))
+        md.update(pin.toByteArray(Charsets.UTF_8))
+        return bytesToHexLower(md.digest())
+    }
+
+    fun hashPin(pin: String, saltHexOverride: String? = null): String {
+        require(isValidFourDigitPin(pin)) { "PIN must be 4 digits" }
+        val saltHex = if (!saltHexOverride.isNullOrBlank()) {
+            saltHexOverride.lowercase(Locale.US)
+        } else {
+            val salt = ByteArray(16)
+            secureRng.nextBytes(salt)
+            bytesToHexLower(salt)
+        }
+        return PIN_HASH_PREFIX + saltHex + "$" + sha256PinHex(saltHex, pin)
+    }
+
+    fun verifyPinToken(enteredPin: String, storedToken: String): Boolean {
+        if (enteredPin.isEmpty() || storedToken.isBlank()) return false
+        return if (isHashedPinToken(storedToken)) {
+            if (!isValidFourDigitPin(enteredPin)) return false
+            val parts = storedToken.split("$")
+            val saltHex = parts[1]
+            val expectedHex = parts[2]
+            constantTimeEquals(sha256PinHex(saltHex, enteredPin), expectedHex)
+        } else {
+            // Legacy plaintext fallback (migrated on first read by AppPrefs.getPin)
+            constantTimeEquals(enteredPin, storedToken)
+        }
+    }
+
+    fun nextPinLockoutState(currentFailedAttempts: Int, matched: Boolean, nowMs: Long): PinLockoutState {
+        if (matched) return PinLockoutState(failedAttempts = 0, lockoutUntilMs = 0L)
+        val nextAttempts = currentFailedAttempts.coerceAtLeast(0) + 1
+        val lockMs = when {
+            nextAttempts >= 15 -> 300_000L // 5 min cap
+            nextAttempts >= 10 -> 120_000L // 2 min
+            nextAttempts >= 5 -> 30_000L   // 30 sec
+            else -> 0L
+        }
+        return PinLockoutState(
+            failedAttempts = nextAttempts,
+            lockoutUntilMs = if (lockMs > 0L) nowMs + lockMs else 0L
+        )
+    }
+
+    fun remainingPinLockoutSeconds(nowMs: Long, lockoutUntilMs: Long): Long {
+        if (lockoutUntilMs <= nowMs) return 0L
+        return ((lockoutUntilMs - nowMs) + 999L) / 1000L
+    }
 
     fun formatGstPct(pct: Double): String {
         val clean = round2(pct)
