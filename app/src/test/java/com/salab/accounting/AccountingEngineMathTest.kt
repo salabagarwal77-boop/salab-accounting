@@ -683,4 +683,78 @@ class AccountingEngineMathTest {
         assertEquals("", AccountingEngine.resolveFreeQtyVariant("", listOf("70", "80")))
         assertEquals("", AccountingEngine.resolveFreeQtyVariant(null, listOf("70", "80", "90")))
     }
+
+    @Test
+    fun pinSecurity_hashSaltedUniqueAndVerifyConstantTime() {
+        assertTrue(AccountingEngine.isValidFourDigitPin("0429"))
+        assertTrue(!AccountingEngine.isValidFourDigitPin("123"))
+        assertTrue(!AccountingEngine.isValidFourDigitPin("12a4"))
+
+        val h1 = AccountingEngine.hashPin("4826")
+        val h2 = AccountingEngine.hashPin("4826")
+        assertTrue(AccountingEngine.isHashedPinToken(h1))
+        assertTrue(AccountingEngine.isHashedPinToken(h2))
+        assertTrue("Expected distinct salts per hash", h1 != h2)
+
+        assertTrue(AccountingEngine.verifyPinToken("4826", h1))
+        assertTrue(AccountingEngine.verifyPinToken("4826", h2))
+        assertTrue(!AccountingEngine.verifyPinToken("4827", h1))
+        assertTrue(!AccountingEngine.verifyPinToken("", h1))
+        assertTrue(!AccountingEngine.verifyPinToken("4826", ""))
+
+        // Legacy plaintext token fallback works before migration
+        assertTrue(AccountingEngine.verifyPinToken("1234", "1234"))
+        assertTrue(!AccountingEngine.verifyPinToken("1235", "1234"))
+
+        assertTrue(AccountingEngine.constantTimeEquals("abc", "abc"))
+        assertTrue(!AccountingEngine.constantTimeEquals("abc", "abd"))
+        assertTrue(!AccountingEngine.constantTimeEquals("abc", "abcd"))
+    }
+
+    @Test
+    fun pinSecurity_lockoutEscalationCapAndReset() {
+        val t0 = 1_000_000L
+        var fails = 0
+        repeat(4) {
+            val st = AccountingEngine.nextPinLockoutState(fails, matched = false, nowMs = t0)
+            fails = st.failedAttempts
+            assertEquals(0L, st.lockoutUntilMs)
+        }
+        // 5th failure -> 30s lockout
+        val s5 = AccountingEngine.nextPinLockoutState(fails, matched = false, nowMs = t0)
+        assertEquals(5, s5.failedAttempts)
+        assertEquals(30L, AccountingEngine.remainingPinLockoutSeconds(t0, s5.lockoutUntilMs))
+        assertEquals(15L, AccountingEngine.remainingPinLockoutSeconds(t0 + 15_000L, s5.lockoutUntilMs))
+        assertEquals(0L, AccountingEngine.remainingPinLockoutSeconds(t0 + 30_000L, s5.lockoutUntilMs))
+
+        // 10th failure -> 2m lockout
+        val s10 = AccountingEngine.nextPinLockoutState(9, matched = false, nowMs = t0)
+        assertEquals(120L, AccountingEngine.remainingPinLockoutSeconds(t0, s10.lockoutUntilMs))
+
+        // 15th & 20th failure -> capped at 5m
+        val s15 = AccountingEngine.nextPinLockoutState(14, matched = false, nowMs = t0)
+        assertEquals(300L, AccountingEngine.remainingPinLockoutSeconds(t0, s15.lockoutUntilMs))
+        val s20 = AccountingEngine.nextPinLockoutState(19, matched = false, nowMs = t0)
+        assertEquals(300L, AccountingEngine.remainingPinLockoutSeconds(t0, s20.lockoutUntilMs))
+
+        // Successful match resets attempts and lockout
+        val ok = AccountingEngine.nextPinLockoutState(19, matched = true, nowMs = t0)
+        assertEquals(0, ok.failedAttempts)
+        assertEquals(0L, ok.lockoutUntilMs)
+    }
+
+    @Test
+    fun internalTags_hindiUnicodeAndSpecialCharsRoundTrip() {
+        val rawGdn = "मुख्य गोदाम — Agra #2 (10×12)"
+        val base = "बिल टिप्पणी: श्री गणेशाय नमः"
+        val tagged = AccountingEngine.encodeGodownTag(
+            AccountingEngine.encodeTag(base, "PONO", "PO/2026-27/09"),
+            rawGdn
+        )
+        assertEquals(rawGdn, AccountingEngine.parseGodownName(tagged))
+        assertEquals(base, AccountingEngine.stripInternalTags(tagged))
+
+        val encDec = AccountingEngine.b64Dec(AccountingEngine.b64Enc("ॐ नमः शिवाय | ₹1,250.50 [A&B]"))
+        assertEquals("ॐ नमः शिवाय | ₹1,250.50 [A&B]", encDec)
+    }
 }
