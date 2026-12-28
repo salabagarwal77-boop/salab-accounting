@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -33,6 +34,7 @@ import com.salab.accounting.ui.parseVariants
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -114,6 +116,13 @@ object NativeExportUtils {
         val tax: Double
     )
 
+    private fun resolvePdfPartyGstin(txn: TxnEntity, party: PartyEntity?): String =
+        AccountingEngine.resolvePartyGstinForTxn(
+            txn,
+            party?.let { mapOf(it.id to it) } ?: emptyMap(),
+            party?.takeIf { it.name.isNotBlank() }?.let { mapOf(it.name.trim().lowercase(Locale.US) to it) } ?: emptyMap()
+        )
+
     private fun buildHsnSummaryRows(
         lines: List<BillLine>,
         discFactor: Double,
@@ -179,8 +188,85 @@ object NativeExportUtils {
     // Flip to true later when Play Store branding / watermark tier work begins
     const val SHOW_INVOICE_APP_BRANDING = false
 
-    private fun shareFile(context: Context, file: File, mimeType: String, title: String) {
+    private fun sanitizeFileNameKeepExt(fileName: String, maxLen: Int = 90): String {
+        val cleaned = fileName
+            .replace("..", "_")
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .replace(Regex("_+"), "_")
+            .trim('_')
+        val dotIdx = cleaned.lastIndexOf('.')
+        if (dotIdx <= 0 || dotIdx >= cleaned.lastIndex) {
+            return cleaned.take(maxLen).ifBlank { "Salab_File" }
+        }
+        val ext = cleaned.substring(dotIdx).take(12)
+        val stemBudget = (maxLen - ext.length).coerceAtLeast(1)
+        val stem = cleaned.substring(0, dotIdx).trim('_', '.').take(stemBudget).ifBlank { "Salab_File" }
+        return "$stem$ext"
+    }
+
+    private fun pruneOldCacheFiles(
+        cacheDir: File,
+        maxAgeMs: Long = 24L * 60L * 60L * 1000L,
+        keepNewest: Int = 40
+    ) {
         try {
+            val allowedExt = setOf("pdf", "xlsx", "csv", "json")
+            val cutoff = System.currentTimeMillis() - maxAgeMs
+            val files = cacheDir.listFiles { f ->
+                f.isFile && f.extension.lowercase(Locale.US) in allowedExt
+            }?.sortedByDescending { it.lastModified() } ?: return
+            files.drop(keepNewest).forEach { oldF ->
+                if (oldF.lastModified() < cutoff) {
+                    try { oldF.delete() } catch (_: Exception) {}
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun writeBytesToDownloadsQ(
+        context: Context,
+        safeName: String,
+        mimeType: String,
+        bytes: ByteArray
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+            put(MediaStore.Downloads.MIME_TYPE, mimeType)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SalabAccounting")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        var uri: Uri? = null
+        var committed = false
+        return try {
+            uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IOException("Downloads entry create nahi ho saki")
+            val os = resolver.openOutputStream(uri)
+                ?: throw IOException("Downloads output stream open nahi hua")
+            os.use {
+                it.write(bytes)
+                it.flush()
+            }
+            val doneVals = ContentValues().apply {
+                put(MediaStore.Downloads.IS_PENDING, 0)
+            }
+            val updated = resolver.update(uri, doneVals, null, null)
+            committed = updated > 0
+            if (!committed) {
+                throw IOException("Downloads finalize update failed")
+            }
+            true
+        } catch (e: Exception) {
+            if (uri != null && !committed) {
+                try { resolver.delete(uri, null, null) } catch (_: Exception) {}
+            }
+            throw e
+        }
+    }
+
+    private fun shareFile(context: Context, file: File, mimeType: String, title: String): Boolean {
+        return try {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
@@ -189,8 +275,10 @@ object NativeExportUtils {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(intent, title))
+            true
         } catch (e: Exception) {
             showToastSafe(context, "Share error: ${e.message}", Toast.LENGTH_LONG)
+            false
         }
     }
 
@@ -201,33 +289,34 @@ object NativeExportUtils {
         bytes: ByteArray,
         saveToDownloads: Boolean,
         shareTitle: String
-    ) {
-        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(90)
-        if (saveToDownloads && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
-                    put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SalabAccounting")
-                    put(MediaStore.Downloads.IS_PENDING, 1)
+    ): Boolean {
+        val safeName = sanitizeFileNameKeepExt(fileName, 90)
+        if (saveToDownloads) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    if (writeBytesToDownloadsQ(context, safeName, mimeType, bytes)) {
+                        showToastSafe(context, "Saved: Downloads/SalabAccounting/$safeName", Toast.LENGTH_LONG)
+                        return true
+                    }
+                } catch (e: Exception) {
+                    showToastSafe(context, "Download fallback to share: ${e.message}", Toast.LENGTH_SHORT)
                 }
-                val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                if (uri != null) {
-                    resolver.openOutputStream(uri)?.use { it.write(bytes) }
-                    values.clear()
-                    values.put(MediaStore.Downloads.IS_PENDING, 0)
-                    resolver.update(uri, values, null, null)
-                    showToastSafe(context, "Saved: Downloads/SalabAccounting/$safeName", Toast.LENGTH_LONG)
-                    return
-                }
-            } catch (e: Exception) {
-                showToastSafe(context, "Download fallback to share: ${e.message}", Toast.LENGTH_SHORT)
+            } else {
+                showToastSafe(context, "Android 9 ya purane version par Share menu se Save karein", Toast.LENGTH_SHORT)
             }
         }
-        val file = File(context.cacheDir, safeName)
-        FileOutputStream(file).use { it.write(bytes) }
-        shareFile(context, file, mimeType, shareTitle)
+        return try {
+            pruneOldCacheFiles(context.cacheDir)
+            val file = File(context.cacheDir, safeName)
+            FileOutputStream(file).use {
+                it.write(bytes)
+                it.flush()
+            }
+            shareFile(context, file, mimeType, shareTitle)
+        } catch (e: Exception) {
+            showToastSafe(context, "File export error: ${e.message}", Toast.LENGTH_LONG)
+            false
+        }
     }
 
     private fun sanitizeFileSlug(title: String, dateLabel: String): String {
@@ -347,32 +436,21 @@ object NativeExportUtils {
             (m + 4).coerceIn(11, 42)
         }
 
-        val sheet = StringBuilder()
-        sheet.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
-        sheet.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
-        sheet.append("""<sheetViews><sheetView workbookViewId="0">""")
-        val headerRowIndex = if (data.kpis.isNotEmpty()) 7 else 4
-        sheet.append("""<pane ySplit="$headerRowIndex" topLeftCell="A${headerRowIndex + 1}" activePane="bottomLeft" state="frozen"/>""")
-        sheet.append("""</sheetView></sheetViews>""")
-        sheet.append("<cols>")
-        maxLens.forEachIndexed { idx, w ->
-            sheet.append("""<col min="${idx + 1}" max="${idx + 1}" width="$w" customWidth="1"/>""")
-        }
-        sheet.append("</cols><sheetData>")
-
+        val rowsXml = StringBuilder()
         var rNum = 1
+        var headerRowIndex = 0
         fun addTextRow(values: List<String>, styleIdx: Int, height: Int = 20) {
-            sheet.append("""<row r="$rNum" ht="$height" customHeight="1">""")
+            rowsXml.append("""<row r="$rNum" ht="$height" customHeight="1">""")
             values.forEachIndexed { cIdx, v ->
                 val ref = "${colIndexToExcelRef(cIdx)}$rNum"
-                sheet.append("""<c r="$ref" t="inlineStr" s="$styleIdx"><is><t>${escapeXml(v)}</t></is></c>""")
+                rowsXml.append("""<c r="$ref" t="inlineStr" s="$styleIdx"><is><t>${escapeXml(v)}</t></is></c>""")
             }
-            sheet.append("</row>")
+            rowsXml.append("</row>")
             rNum += 1
         }
 
         fun addDataRow(values: List<String>, isZebra: Boolean, isTotal: Boolean, numCols: Set<Int>) {
-            sheet.append("""<row r="$rNum">""")
+            rowsXml.append("""<row r="$rNum">""")
             values.forEachIndexed { cIdx, v ->
                 val ref = "${colIndexToExcelRef(cIdx)}$rNum"
                 val isNumCol = cIdx in numCols || isTotal
@@ -385,12 +463,12 @@ object NativeExportUtils {
                     else -> 0
                 }
                 if (numVal != null) {
-                    sheet.append("""<c r="$ref" t="n" s="$sIdx"><v>$numVal</v></c>""")
+                    rowsXml.append("""<c r="$ref" t="n" s="$sIdx"><v>$numVal</v></c>""")
                 } else {
-                    sheet.append("""<c r="$ref" t="inlineStr" s="$sIdx"><is><t>${escapeXml(v)}</t></is></c>""")
+                    rowsXml.append("""<c r="$ref" t="inlineStr" s="$sIdx"><is><t>${escapeXml(v)}</t></is></c>""")
                 }
             }
-            sheet.append("</row>")
+            rowsXml.append("</row>")
             rNum += 1
         }
 
@@ -407,6 +485,7 @@ object NativeExportUtils {
             addDataRow(data.kpis.map { it.value }, isZebra = false, isTotal = true, numCols = data.numericCols)
         }
         rNum += 1
+        headerRowIndex = rNum
         addTextRow(data.headers, 3, 22)
 
         data.rows.forEachIndexed { idx, row ->
@@ -436,6 +515,19 @@ object NativeExportUtils {
             addTextRow(listOf("Note: ${data.footnote}"), 2, 18)
         }
 
+        val sheet = StringBuilder()
+        sheet.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+        sheet.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+        sheet.append("""<sheetViews><sheetView workbookViewId="0">""")
+        val freezeY = headerRowIndex.coerceAtLeast(1)
+        sheet.append("""<pane ySplit="$freezeY" topLeftCell="A${freezeY + 1}" activePane="bottomLeft" state="frozen"/>""")
+        sheet.append("""</sheetView></sheetViews>""")
+        sheet.append("<cols>")
+        maxLens.forEachIndexed { idx, w ->
+            sheet.append("""<col min="${idx + 1}" max="${idx + 1}" width="$w" customWidth="1"/>""")
+        }
+        sheet.append("</cols><sheetData>")
+        sheet.append(rowsXml)
         sheet.append("</sheetData></worksheet>")
         return sheet.toString()
     }
@@ -547,6 +639,19 @@ object NativeExportUtils {
 
     // ---------- UNIVERSAL REPORT CSV (UTF-8 BOM FOR EXCEL) ----------
 
+    private val plainCsvNumberRegex = Regex("^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)$")
+
+    private fun csvEscapeCell(raw: String): String {
+        val firstChar = raw.firstOrNull()
+        val needsPrefix = when (firstChar) {
+            '=', '@', '\t', '\r' -> true
+            '+', '-' -> !plainCsvNumberRegex.matches(raw.trim())
+            else -> false
+        }
+        val safe = if (needsPrefix) "'$raw" else raw
+        return "\"${safe.replace("\"", "\"\"")}\""
+    }
+
     fun exportReportCsv(
         context: Context,
         firm: FirmEntity,
@@ -554,7 +659,7 @@ object NativeExportUtils {
         saveToDownloads: Boolean = false
     ) {
         val sb = StringBuilder("\uFEFF")
-        fun esc(s: String) = "\"${s.replace("\"", "\"\"")}\""
+        fun esc(s: String) = csvEscapeCell(s)
         sb.appendLine(esc("${firm.name.uppercase()} - ${data.title}"))
         sb.appendLine(esc("GSTIN: ${firm.gstin.ifBlank { "-" }} | Period: ${data.dateRangeLabel} | ${data.filterSummary}"))
         if (data.kpis.isNotEmpty()) {
@@ -1129,31 +1234,17 @@ object NativeExportUtils {
     // ---------- EXISTING BACKUP & INVOICE / LEDGER / RATE CARD HELPERS (PRESERVED) ----------
 
     fun amountToIndianWords(amount: Double): String {
-        val rupees = amount.roundToLong().coerceAtLeast(0L)
-        if (rupees == 0L) return "Rupees Zero Only"
-        val ones = arrayOf(
-            "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
-            "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"
-        )
-        val tens = arrayOf("", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety")
-
-        fun twoDigits(n: Int): String = when {
-            n < 20 -> ones[n]
-            else -> tens[n / 10] + if (n % 10 != 0) " ${ones[n % 10]}" else ""
+        if (!amount.isFinite() || amount <= 0.0) return "Rupees Zero Only"
+        val cappedAbs = kotlin.math.abs(amount).coerceAtMost(9.0e15)
+        val totalPaise = (cappedAbs * 100.0).roundToLong()
+        val rupees = totalPaise / 100L
+        val paise = (totalPaise % 100L).toInt()
+        val rWords = intToIndianWords(rupees)
+        return if (paise > 0) {
+            "Rupees $rWords and ${intToIndianWords(paise.toLong())} Paise Only"
+        } else {
+            "Rupees $rWords Only"
         }
-
-        val sb = StringBuilder()
-        var n = rupees
-        val crore = (n / 10000000L).toInt()
-        if (crore > 0) { sb.append("${twoDigits(crore)} Crore "); n %= 10000000L }
-        val lakh = (n / 100000L).toInt()
-        if (lakh > 0) { sb.append("${twoDigits(lakh)} Lakh "); n %= 100000L }
-        val thousand = (n / 1000L).toInt()
-        if (thousand > 0) { sb.append("${twoDigits(thousand)} Thousand "); n %= 1000L }
-        val hundred = (n / 100L).toInt()
-        if (hundred > 0) { sb.append("${ones[hundred]} Hundred "); n %= 100L }
-        if (n > 0) { sb.append(twoDigits(n.toInt())).append(" ") }
-        return "Rupees ${sb.toString().trim()} Only"
     }
 
     private fun drawBitmapFit(canvas: Canvas, bmp: Bitmap, left: Float, top: Float, maxW: Float, maxH: Float, centerH: Boolean = false, centerV: Boolean = false): Float {
@@ -1251,6 +1342,10 @@ object NativeExportUtils {
                 "reconciledTxnIds" to selectedFirms.associate { f -> f.id.toString() to AppPrefs.getReconciledTxnIds(context, f.id).toList() },
                 "openingAuditLogs" to selectedFirms.associate { f -> f.id.toString() to AppPrefs.getOpeningAuditLog(context, f.id) },
                 "auditLogs" to selectedFirms.associate { f -> f.id.toString() to AppPrefs.getAuditLogs(context, f.id) },
+                "favReports" to AppPrefs.getFavReports(context).toList(),
+                "autoBackupMode" to AppPrefs.getAutoBackupMode(context),
+                "firmActiveFy" to selectedFirms.associate { f -> f.id.toString() to AppPrefs.getFirmActiveFy(context, f.id) },
+                "trash" to selectedFirms.associate { f -> f.id.toString() to AppPrefs.getTrashEntries(context, f.id) },
                 "partyMeta" to partyMetaMap,
                 "itemMeta" to itemMetaMap
             )
@@ -1264,8 +1359,6 @@ object NativeExportUtils {
                 "Salab_AllFirms_${selectedFirms.size}_$ts.json"
             }
 
-            AppPrefs.markBackupNow(context)
-
             if (autoSilent) {
                 val dir = File(context.filesDir, "auto_backups").apply { if (!exists()) mkdirs() }
                 File(dir, "Salab_AutoBackup_Latest.json").writeBytes(bytes)
@@ -1276,29 +1369,21 @@ object NativeExportUtils {
                     f.isFile && f.name.startsWith("Salab_AutoBackup_") && f.name != "Salab_AutoBackup_Latest.json" && f.name.endsWith(".json")
                 }?.sortedByDescending { it.name } ?: emptyList()
                 dailyFiles.drop(7).forEach { oldF -> try { oldF.delete() } catch (_: Exception) {} }
-                // Also drop a copy in Downloads/SalabAccounting on Android 10+
+                // Also drop a copy in Downloads/SalabAccounting on Android 10+ (cleans up IS_PENDING row on error)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     try {
-                        val values = ContentValues().apply {
-                            put(MediaStore.Downloads.DISPLAY_NAME, "Salab_AutoBackup_$ts.json")
-                            put(MediaStore.Downloads.MIME_TYPE, "application/json")
-                            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SalabAccounting")
-                            put(MediaStore.Downloads.IS_PENDING, 1)
-                        }
-                        val resolver = context.contentResolver
-                        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                        if (uri != null) {
-                            resolver.openOutputStream(uri)?.use { it.write(bytes) }
-                            values.clear()
-                            values.put(MediaStore.Downloads.IS_PENDING, 0)
-                            resolver.update(uri, values, null, null)
-                        }
+                        writeBytesToDownloadsQ(context, "Salab_AutoBackup_$ts.json", "application/json", bytes)
                     } catch (_: Exception) {}
                 }
+                AppPrefs.markBackupNow(context)
                 true
             } else if (destination == "email") {
-                val file = File(context.cacheDir, fileName)
-                FileOutputStream(file).use { it.write(bytes) }
+                pruneOldCacheFiles(context.cacheDir)
+                val file = File(context.cacheDir, sanitizeFileNameKeepExt(fileName, 90))
+                FileOutputStream(file).use {
+                    it.write(bytes)
+                    it.flush()
+                }
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                 val subjectNames = selectedFirms.joinToString(", ") { it.name }
                 val intent = Intent(Intent.ACTION_SEND).apply {
@@ -1312,9 +1397,10 @@ object NativeExportUtils {
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 context.startActivity(Intent.createChooser(intent, "Send Backup to E-mail / Share"))
+                AppPrefs.markBackupNow(context)
                 true
             } else {
-                saveBytesToDownloadsOrShare(
+                val ok = saveBytesToDownloadsOrShare(
                     context = context,
                     fileName = fileName,
                     mimeType = "application/json",
@@ -1322,7 +1408,8 @@ object NativeExportUtils {
                     saveToDownloads = (destination == "phone"),
                     shareTitle = "Save / Share Backup JSON"
                 )
-                true
+                if (ok) AppPrefs.markBackupNow(context)
+                ok
             }
         } catch (e: Exception) {
             if (!autoSilent) {
@@ -1486,6 +1573,10 @@ object NativeExportUtils {
                 "reconciledTxnIds" to mapOf(firm.id.toString() to AppPrefs.getReconciledTxnIds(context, firm.id).toList()),
                 "openingAuditLogs" to mapOf(firm.id.toString() to AppPrefs.getOpeningAuditLog(context, firm.id)),
                 "auditLogs" to mapOf(firm.id.toString() to AppPrefs.getAuditLogs(context, firm.id)),
+                "favReports" to AppPrefs.getFavReports(context).toList(),
+                "autoBackupMode" to AppPrefs.getAutoBackupMode(context),
+                "firmActiveFy" to mapOf(firm.id.toString() to AppPrefs.getFirmActiveFy(context, firm.id)),
+                "trash" to mapOf(firm.id.toString() to AppPrefs.getTrashEntries(context, firm.id)),
                 "partyMeta" to partiesAll.associate { p -> p.id.toString() to AppPrefs.getPartyMeta(context, p.id) },
                 "itemMeta" to itemsAll.associate { itm -> itm.id.toString() to AppPrefs.getItemMeta(context, itm.id) }
             )
@@ -1508,20 +1599,8 @@ object NativeExportUtils {
             var displayPath = "Internal: fy_archives/$fileName"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 try {
-                    val values = ContentValues().apply {
-                        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                        put(MediaStore.Downloads.MIME_TYPE, "application/json")
-                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SalabAccounting")
-                        put(MediaStore.Downloads.IS_PENDING, 1)
-                    }
-                    val resolver = context.contentResolver
-                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    if (uri != null) {
-                        resolver.openOutputStream(uri)?.use { it.write(bytes) }
-                        values.clear()
-                        values.put(MediaStore.Downloads.IS_PENDING, 0)
-                        resolver.update(uri, values, null, null)
-                        displayPath = "Downloads/SalabAccounting/$fileName"
+                    if (writeBytesToDownloadsQ(context, sanitizeFileNameKeepExt(fileName, 90), "application/json", bytes)) {
+                        displayPath = "Downloads/SalabAccounting/${sanitizeFileNameKeepExt(fileName, 90)}"
                     }
                 } catch (_: Exception) {
                     // Internal verified copy already exists — keep going safely
@@ -1633,15 +1712,25 @@ object NativeExportUtils {
             "reconciledTxnIds" to firms.associate { f -> f.id.toString() to AppPrefs.getReconciledTxnIds(context, f.id).toList() },
             "openingAuditLogs" to firms.associate { f -> f.id.toString() to AppPrefs.getOpeningAuditLog(context, f.id) },
             "auditLogs" to firms.associate { f -> f.id.toString() to AppPrefs.getAuditLogs(context, f.id) },
+            "favReports" to AppPrefs.getFavReports(context).toList(),
+            "autoBackupMode" to AppPrefs.getAutoBackupMode(context),
+            "firmActiveFy" to firms.associate { f -> f.id.toString() to AppPrefs.getFirmActiveFy(context, f.id) },
+            "trash" to firms.associate { f -> f.id.toString() to AppPrefs.getTrashEntries(context, f.id) },
             "partyMeta" to parties.associate { p -> p.id.toString() to AppPrefs.getPartyMeta(context, p.id) },
             "itemMeta" to items.associate { itm -> itm.id.toString() to AppPrefs.getItemMeta(context, itm.id) }
         )
-        val json = sharedPrettyGson.toJson(payload)
-        val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-        val file = File(context.cacheDir, "Salab_Accounting_Backup_$ts.json")
-        file.writeText(json, Charsets.UTF_8)
-        AppPrefs.markBackupNow(context)
-        shareFile(context, file, "application/json", "Save / Share JSON Backup")
+        try {
+            pruneOldCacheFiles(context.cacheDir)
+            val json = sharedPrettyGson.toJson(payload)
+            val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+            val file = File(context.cacheDir, sanitizeFileNameKeepExt("Salab_Accounting_Backup_$ts.json", 90))
+            file.writeText(json, Charsets.UTF_8)
+            if (shareFile(context, file, "application/json", "Save / Share JSON Backup")) {
+                AppPrefs.markBackupNow(context)
+            }
+        } catch (e: Exception) {
+            showToastSafe(context, "Backup error: ${e.message}", Toast.LENGTH_LONG)
+        }
     }
 
     fun exportCsvReport(
@@ -1652,9 +1741,9 @@ object NativeExportUtils {
         saveToDownloads: Boolean = false
     ) {
         val sb = StringBuilder("\uFEFF")
-        sb.appendLine(header.joinToString(",") { "\"${it.replace("\"", "\"\"")}\"" })
+        sb.appendLine(header.joinToString(",") { csvEscapeCell(it) })
         rows.forEach { r ->
-            sb.appendLine(r.joinToString(",") { "\"${it.replace("\"", "\"\"")}\"" })
+            sb.appendLine(r.joinToString(",") { csvEscapeCell(it) })
         }
         saveBytesToDownloadsOrShare(
             context = context,
@@ -1706,15 +1795,18 @@ object NativeExportUtils {
         }
         val sb = StringBuilder()
         var n = numInput
-        val crore = (n / 10000000L).toInt()
-        if (crore > 0) { sb.append("${twoDigits(crore)} Crore "); n %= 10000000L }
-        val lakh = (n / 100000L).toInt()
-        if (lakh > 0) { sb.append("${twoDigits(lakh)} Lakh "); n %= 100000L }
-        val thousand = (n / 1000L).toInt()
-        if (thousand > 0) { sb.append("${twoDigits(thousand)} Thousand "); n %= 1000L }
+        val crore = n / 10_000_000L
+        if (crore > 0L) {
+            sb.append("${intToIndianWords(crore)} Crore ")
+            n %= 10_000_000L
+        }
+        val lakh = (n / 100_000L).toInt()
+        if (lakh > 0) { sb.append("${twoDigits(lakh)} Lakh "); n %= 100_000L }
+        val thousand = (n / 1_000L).toInt()
+        if (thousand > 0) { sb.append("${twoDigits(thousand)} Thousand "); n %= 1_000L }
         val hundred = (n / 100L).toInt()
         if (hundred > 0) { sb.append("${ones[hundred]} Hundred "); n %= 100L }
-        if (n > 0) { sb.append(twoDigits(n.toInt())).append(" ") }
+        if (n > 0L) { sb.append(twoDigits(n.toInt())).append(" ") }
         return sb.toString().trim()
     }
 
@@ -1735,18 +1827,22 @@ object NativeExportUtils {
         }
         val sb = StringBuilder()
         var n = numInput
-        val billion = (n / 1_000_000_000L).toInt()
-        if (billion > 0) { sb.append("${belowThousand(billion)} Billion "); n %= 1_000_000_000L }
+        val billion = n / 1_000_000_000L
+        if (billion > 0L) {
+            sb.append("${intToInternationalWords(billion)} Billion ")
+            n %= 1_000_000_000L
+        }
         val million = (n / 1_000_000L).toInt()
         if (million > 0) { sb.append("${belowThousand(million)} Million "); n %= 1_000_000L }
         val thousand = (n / 1_000L).toInt()
         if (thousand > 0) { sb.append("${belowThousand(thousand)} Thousand "); n %= 1_000L }
-        if (n > 0) sb.append(belowThousand(n.toInt()))
+        if (n > 0L) sb.append(belowThousand(n.toInt()))
         return sb.toString().trim()
     }
 
     private fun amountToIndianWordsExact(amount: Double, useIndianRupeesPrefix: Boolean, lowercaseOnly: Boolean = false, international: Boolean = false): String {
-        val totalPaise = (kotlin.math.abs(amount) * 100.0).roundToLong()
+        val safeAbs = if (amount.isFinite()) kotlin.math.abs(amount).coerceAtMost(9.0e15) else 0.0
+        val totalPaise = (safeAbs * 100.0).roundToLong()
         val rupees = totalPaise / 100L
         val paise = (totalPaise % 100L).toInt()
         val rWords = if (international) intToInternationalWords(rupees) else intToIndianWords(rupees)
@@ -1903,7 +1999,7 @@ object NativeExportUtils {
             if (ps.showReceivedAmount) sb.appendLine("Received: $cur ${formatIndianNumber(txn.paidAmt, dec, !ps.amountWithDecimal, ps.amountGrouping)}")
             if (ps.showBalanceAmount) sb.appendLine("Balance Due: $cur ${formatIndianNumber(txn.balDue, dec, !ps.amountWithDecimal, ps.amountGrouping)}")
         }
-        if (ps.printPaymentMode) sb.appendLine("Payment Mode: ${txn.payMode}")
+        if (ps.printPaymentMode) sb.appendLine("Payment Mode: ${AccountingEngine.formatPayModeDisplay(txn, cur)}")
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "${firm.name} — ${txn.type} #${txn.no}")
@@ -2105,7 +2201,8 @@ object NativeExportUtils {
             buyerLines.add("Ship To: ${shipAddr.replace("\n", " ").trim()}")
         }
         val extraIds = buildPartyExtraPrintItems(party, pMeta, ptyCfg).joinToString("  |  ") { (k, v) -> "$k: $v" }
-        if (ptyCfg.gstinEnabled && party != null && party.gstin.isNotBlank()) buyerLines.add("GSTIN Number: ${party.gstin}")
+        val boxedBuyerGstin = resolvePdfPartyGstin(txn, party)
+        if (ptyCfg.gstinEnabled && boxedBuyerGstin.isNotBlank()) buyerLines.add("GSTIN Number: $boxedBuyerGstin")
         if (extraIds.isNotBlank()) buyerLines.add(extraIds)
         val buyerStateStr = meta.stateOfSupply.ifBlank { party?.state.orEmpty() }
         if (buyerStateStr.isNotBlank()) buyerLines.add("State: $buyerStateStr")
@@ -2163,7 +2260,7 @@ object NativeExportUtils {
             bodyBoldP, (midSplitX - leftX) - 12f, maxLines = 3
         )
         val boxedLeftExtraLines: List<Pair<String, Paint>> = buildList {
-            if (ps.printPaymentMode) add("Payment Mode: ${txn.payMode}" to descP)
+            if (ps.printPaymentMode) add(wrapTextToWidth("Payment Mode: ${AccountingEngine.formatPayModeDisplay(txn, cur)}", descP, (midSplitX - leftX) - 12f, maxLines = 1).firstOrNull().orEmpty() to descP)
             if (isComp) add("Composition taxable person, not eligible to collect tax" to descP)
             if (meta.reverseCharge && !isComp) add("Tax Payable on Reverse Charge: YES" to descP)
             if (meta.addField1.isNotBlank() || meta.addField2.isNotBlank()) {
@@ -2176,8 +2273,9 @@ object NativeExportUtils {
             if (ps.showYouSaved && totalItemSavings > 0.01) {
                 add("You Saved: $cur ${formatIndianNumber(totalItemSavings, dec, !ps.amountWithDecimal, grp)}" to bodyBoldP)
             }
-            if (ps.printDescription && meta.userNote.isNotBlank()) {
-                add(wrapTextToWidth("Note: ${meta.userNote}", descP, (midSplitX - leftX) - 12f, maxLines = 1).firstOrNull().orEmpty() to descP)
+            val boxedCleanNote = AccountingEngine.stripInternalTags(meta.userNote)
+            if (ps.printDescription && boxedCleanNote.isNotBlank()) {
+                add(wrapTextToWidth("Note: $boxedCleanNote", descP, (midSplitX - leftX) - 12f, maxLines = 1).firstOrNull().orEmpty() to descP)
             }
         }
         val amtStep = 14.5f * fs
@@ -2418,24 +2516,24 @@ object NativeExportUtils {
                     var ry = hTop + hhHdr
                     hsnRows.forEach { hRow ->
                         val gTax = hRow.tax
-                        val halfTax = AccountingEngine.round2(gTax / 2.0)
+                        val (rowCgst, rowSgst) = AccountingEngine.splitCgstSgst(gTax)
                         val halfRate = if (hRow.ratePct != null) formatGstRateClean(hRow.ratePct / 2.0) else "-"
                         canvas.drawLine(leftX, ry + hsnRowH, rightX, ry + hsnRowH, gridThinP)
                         canvas.drawText(hRow.label.take(14), hx0 + 5f, ry + hsnRowH * 0.70f, bodyP)
                         canvas.drawText(if (hRow.taxable != null) "₹ ${formatIndianNumber(hRow.taxable, 2)}" else "-", hx2 - 5f, ry + hsnRowH * 0.70f, cellR)
                         canvas.drawText(halfRate, (hx2 + hx3) / 2f, ry + hsnRowH * 0.70f, cellC)
-                        canvas.drawText("₹ ${formatIndianNumber(halfTax, 2)}", hx4 - 5f, ry + hsnRowH * 0.70f, cellR)
+                        canvas.drawText("₹ ${formatIndianNumber(rowCgst, 2)}", hx4 - 5f, ry + hsnRowH * 0.70f, cellR)
                         canvas.drawText(halfRate, (hx4 + hx5) / 2f, ry + hsnRowH * 0.70f, cellC)
-                        canvas.drawText("₹ ${formatIndianNumber(AccountingEngine.round2(gTax - halfTax), 2)}", hx6 - 5f, ry + hsnRowH * 0.70f, cellR)
+                        canvas.drawText("₹ ${formatIndianNumber(rowSgst, 2)}", hx6 - 5f, ry + hsnRowH * 0.70f, cellR)
                         canvas.drawText("₹ ${formatIndianNumber(gTax, 2)}", rightX - 5f, ry + hsnRowH * 0.70f, cellR)
                         ry += hsnRowH
                     }
-                    val totHalfTax = AccountingEngine.round2(taxBd.netTax / 2.0)
+                    val (totCgstBox, totSgstBox) = AccountingEngine.splitCgstSgst(taxBd.netTax)
                     canvas.drawRect(leftX, ry, rightX, ry + hsnTotH, borderP)
                     canvas.drawText("Total", hx1 - 5f, ry + hsnTotH * 0.68f, cellBoldR)
                     canvas.drawText("₹ ${formatIndianNumber(AccountingEngine.round2(taxBd.netTaxable), 2)}", hx2 - 5f, ry + hsnTotH * 0.68f, cellBoldR)
-                    canvas.drawText("₹ ${formatIndianNumber(totHalfTax, 2)}", hx4 - 5f, ry + hsnTotH * 0.68f, cellBoldR)
-                    canvas.drawText("₹ ${formatIndianNumber(AccountingEngine.round2(taxBd.netTax - totHalfTax), 2)}", hx6 - 5f, ry + hsnTotH * 0.68f, cellBoldR)
+                    canvas.drawText("₹ ${formatIndianNumber(totCgstBox, 2)}", hx4 - 5f, ry + hsnTotH * 0.68f, cellBoldR)
+                    canvas.drawText("₹ ${formatIndianNumber(totSgstBox, 2)}", hx6 - 5f, ry + hsnTotH * 0.68f, cellBoldR)
                     canvas.drawText("₹ ${formatIndianNumber(AccountingEngine.round2(taxBd.netTax), 2)}", rightX - 5f, ry + hsnTotH * 0.68f, cellBoldR)
                 }
                 canvas.drawRect(leftX, hTop, rightX, hTop + hsnTableH, borderP)
@@ -2855,11 +2953,11 @@ object NativeExportUtils {
                     val igstLbl = if (activeFullRatesLabel.isNotBlank()) "IGST ($activeFullRatesLabel):" else "IGST:"
                     totRows.add(igstLbl to "$cur ${formatIndianNumber(tradLineGst, dec, !ps.amountWithDecimal, grp)}")
                 } else {
-                    val tradHalf = AccountingEngine.round2(tradLineGst / 2.0)
+                    val (tradCgst, tradSgst) = AccountingEngine.splitCgstSgst(tradLineGst)
                     val cgstLbl = if (activeHalfRatesLabel.isNotBlank()) "CGST ($activeHalfRatesLabel):" else "CGST:"
                     val sgstLbl = if (activeHalfRatesLabel.isNotBlank()) "SGST ($activeHalfRatesLabel):" else "SGST:"
-                    totRows.add(cgstLbl to "$cur ${formatIndianNumber(tradHalf, dec, !ps.amountWithDecimal, grp)}")
-                    totRows.add(sgstLbl to "$cur ${formatIndianNumber(AccountingEngine.round2(tradLineGst - tradHalf), dec, !ps.amountWithDecimal, grp)}")
+                    totRows.add(cgstLbl to "$cur ${formatIndianNumber(tradCgst, dec, !ps.amountWithDecimal, grp)}")
+                    totRows.add(sgstLbl to "$cur ${formatIndianNumber(tradSgst, dec, !ps.amountWithDecimal, grp)}")
                 }
             }
             if (taxCfg.gstEnabled && !isComp && taxBd.billTaxExtra > 0.009) {
@@ -2890,13 +2988,14 @@ object NativeExportUtils {
         val extraBuyerItemsTrad = buildPartyExtraPrintItems(party, pMetaTrad, ptyCfgTrad)
         val totalItemSavingsTrad = lines.sumOf { it.discountAmt } + meta.billDiscAmt
         val extraLeftTradLines = buildList {
-            if (ps.printPaymentMode) add("Payment Mode: ${txn.payMode}")
+            if (ps.printPaymentMode) add("Payment Mode: ${AccountingEngine.formatPayModeDisplay(txn, cur)}")
             if (isComp) add("Composition taxable person, not eligible to collect tax")
             if (meta.reverseCharge && !isComp) add("Tax Payable on Reverse Charge: YES")
             if (meta.addField1.isNotBlank()) add("${ts.additionalField1Label}: ${meta.addField1}")
             if (meta.addField2.isNotBlank()) add("${ts.additionalField2Label}: ${meta.addField2}")
             if (ps.showYouSaved && totalItemSavingsTrad > 0.01) add("You Saved: $cur ${formatIndianNumber(totalItemSavingsTrad, dec, !ps.amountWithDecimal, grp)}")
-            if (ps.printDescription && meta.userNote.isNotBlank()) add("Note: ${meta.userNote}")
+            val tradCleanNote = AccountingEngine.stripInternalTags(meta.userNote)
+            if (ps.printDescription && tradCleanNote.isNotBlank()) add("Note: $tradCleanNote")
         }
 
         val totRowH = 18.5f * fs
@@ -2979,7 +3078,8 @@ object NativeExportUtils {
         val tBuyerInfoLines = buildList {
             if (tBillAddr.isNotBlank()) add("Address: $tBillAddr")
             if (tShipDiff) add("Ship To: ${shipAddr.replace("\n", ", ").trim()}")
-            if (ptyCfgTrad.gstinEnabled) add("GSTIN: ${party?.gstin?.trim()?.takeIf { it.isNotEmpty() } ?: "Unregistered (URP)"}")
+            val tradBuyerGstin = resolvePdfPartyGstin(txn, party)
+            if (ptyCfgTrad.gstinEnabled) add("GSTIN: ${tradBuyerGstin.ifBlank { "Unregistered (URP)" }}")
             add("State & Code: $tBuyerState")
             val extrasJoined = extraBuyerItemsTrad.joinToString("   |   ") { (k, v) -> "$k: $v" }
             if (extrasJoined.isNotBlank()) add(extrasJoined)
@@ -3470,9 +3570,9 @@ object NativeExportUtils {
                 if (lineGstNet > 0.005) extraTblRows.add("IGST" to lineGstNet)
             } else {
                 if (lineGstNet > 0.005) {
-                    val halfNet = AccountingEngine.round2(lineGstNet / 2.0)
-                    extraTblRows.add("CGST" to halfNet)
-                    extraTblRows.add("SGST" to AccountingEngine.round2(lineGstNet - halfNet))
+                    val (tCgst, tSgst) = AccountingEngine.splitCgstSgst(lineGstNet)
+                    extraTblRows.add("CGST" to tCgst)
+                    extraTblRows.add("SGST" to tSgst)
                 }
             }
         }
@@ -3511,7 +3611,7 @@ object NativeExportUtils {
             if (ps.showBalanceAmount) add("Bal: $cur ${formatIndianNumber(txn.balDue, dec, !ps.amountWithDecimal, grp)}")
             if (ps.showPartyCurrentBalance && party != null) add("Cur Bal: $cur ${formatIndianNumber(kotlin.math.abs(party.bal), dec, !ps.amountWithDecimal, grp)} ${if (party.bal >= 0) "Dr" else "Cr"}")
             if (meta.reverseCharge && !isComp) add("RCM: YES")
-            if (ps.printPaymentMode) add("Mode: ${txn.payMode}")
+            if (ps.printPaymentMode) add("Mode: ${AccountingEngine.formatPayModeDisplay(txn, cur)}")
             if (meta.addField1.isNotBlank()) add("${ts.additionalField1Label}: ${meta.addField1}")
             if (meta.addField2.isNotBlank()) add("${ts.additionalField2Label}: ${meta.addField2}")
             val tSav = lines.sumOf { it.discountAmt } + meta.billDiscAmt
@@ -3520,7 +3620,8 @@ object NativeExportUtils {
         val declText = if (effectiveTerms.isNotBlank()) effectiveTerms.replace("\n", " ") else "We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct."
         val declLines = wrapTextToWidth(declText, smallP, (declSplitX - leftX) - 14f, maxLines = 2)
         val hasTallyHandover = ps.printReceivedBy || ps.printDeliveredBy || ps.printAcknowledgement
-        val hasTallyBottomLine = (includeBankAndSign && (bName.isNotBlank() || bAc.isNotBlank())) || meta.userNote.isNotBlank()
+        val tallyCleanNote = AccountingEngine.stripInternalTags(meta.userNote)
+        val hasTallyBottomLine = (includeBankAndSign && (bName.isNotBlank() || bAc.isNotBlank())) || tallyCleanNote.isNotBlank()
         val declSignH = maxOf(
             82f,
             24f + declLines.size * 10.5f +
@@ -3557,7 +3658,8 @@ object NativeExportUtils {
         val tallyBAddr = if (party != null && party.addr.isNotBlank()) wrapTextToWidth(party.addr.replace("\n", " "), bodyP, (midX - leftX) - 10f, maxLines = 3) else emptyList()
         val tallyBShip = if (ptyCfg.shippingAddressEnabled && shipAddr.isNotBlank() && !shipAddr.trim().equals(party?.addr?.trim().orEmpty(), ignoreCase = true)) wrapTextToWidth("Ship To: ${shipAddr.replace("\n", " ")}", bodyP, (midX - leftX) - 10f, maxLines = 2) else emptyList()
         val tallyBMeta = buildList {
-            if (ptyCfg.gstinEnabled && party != null && party.gstin.isNotBlank()) add("GSTIN/UIN   : ${party.gstin}")
+            val tallyBuyerGstin = resolvePdfPartyGstin(txn, party)
+            if (ptyCfg.gstinEnabled && tallyBuyerGstin.isNotBlank()) add("GSTIN/UIN   : $tallyBuyerGstin")
             if (buyerStateName.isNotBlank()) add("State Name  : $buyerStateName${if (buyerStateCode.isNotBlank()) ", Code : $buyerStateCode" else ""}")
             buildPartyExtraPrintItems(party, pMeta, ptyCfg).forEach { (k, v) -> add("$k : $v") }
         }
@@ -3629,7 +3731,7 @@ object NativeExportUtils {
                 drawMetaCell(rSubMidX, topBoxY, rightX - rSubMidX, "Dated", formatDateTallyDdMmmYy(txn.date))
 
                 drawMetaCell(midX, topBoxY + rh, rSubMidX - midX, "Delivery Note", "")
-                drawMetaCell(rSubMidX, topBoxY + rh, rightX - rSubMidX, "Mode/Terms of Payment", txn.payMode)
+                drawMetaCell(rSubMidX, topBoxY + rh, rightX - rSubMidX, "Mode/Terms of Payment", AccountingEngine.formatPayModeDisplay(txn, cur, includeBankName = false).take(28))
 
                 drawMetaCell(midX, topBoxY + rh * 2f, rSubMidX - midX, "Buyer's Order No.", meta.poNumber)
                 drawMetaCell(rSubMidX, topBoxY + rh * 2f, rightX - rSubMidX, "Dated", meta.poDate)
@@ -3738,23 +3840,23 @@ object NativeExportUtils {
                     var ry = hTop + hh
                     hsnRows.forEach { hRow ->
                         val gTax = hRow.tax
-                        val halfTax = AccountingEngine.round2(gTax / 2.0)
+                        val (tRowC, tRowS) = AccountingEngine.splitCgstSgst(gTax)
                         val halfRate = if (hRow.ratePct != null) formatGstRateClean(hRow.ratePct / 2.0) else "-"
                         canvas.drawLine(leftX, ry + 14f, rightX, ry + 14f, thinP)
                         canvas.drawText(hRow.label.take(16), hx0 + 5f, ry + 10f, bodyP)
                         canvas.drawText(if (hRow.taxable != null) formatIndianNumber(hRow.taxable, 2) else "-", hx2 - 4f, ry + 10f, cellR)
                         canvas.drawText(halfRate, (hx2 + hx3) / 2f, ry + 10f, cellC)
-                        canvas.drawText(formatIndianNumber(halfTax, 2), hx4 - 4f, ry + 10f, cellR)
+                        canvas.drawText(formatIndianNumber(tRowC, 2), hx4 - 4f, ry + 10f, cellR)
                         canvas.drawText(halfRate, (hx4 + hx5) / 2f, ry + 10f, cellC)
-                        canvas.drawText(formatIndianNumber(AccountingEngine.round2(gTax - halfTax), 2), hx6 - 4f, ry + 10f, cellR)
+                        canvas.drawText(formatIndianNumber(tRowS, 2), hx6 - 4f, ry + 10f, cellR)
                         canvas.drawText(formatIndianNumber(gTax, 2), rightX - 4f, ry + 10f, cellR)
                         ry += 14f
                     }
-                    val totHalf = AccountingEngine.round2(taxBd.netTax / 2.0)
+                    val (totCTally, totSTally) = AccountingEngine.splitCgstSgst(taxBd.netTax)
                     canvas.drawText("Total", hx1 - 5f, ry + 10.5f, cellBoldR)
                     canvas.drawText(formatIndianNumber(AccountingEngine.round2(taxBd.netTaxable), 2), hx2 - 4f, ry + 10.5f, cellBoldR)
-                    canvas.drawText(formatIndianNumber(totHalf, 2), hx4 - 4f, ry + 10.5f, cellBoldR)
-                    canvas.drawText(formatIndianNumber(AccountingEngine.round2(taxBd.netTax - totHalf), 2), hx6 - 4f, ry + 10.5f, cellBoldR)
+                    canvas.drawText(formatIndianNumber(totCTally, 2), hx4 - 4f, ry + 10.5f, cellBoldR)
+                    canvas.drawText(formatIndianNumber(totSTally, 2), hx6 - 4f, ry + 10.5f, cellBoldR)
                     canvas.drawText(formatIndianNumber(AccountingEngine.round2(taxBd.netTax), 2), rightX - 4f, ry + 10.5f, cellBoldR)
                 }
                 y = hTop + hsnTableH
@@ -3796,8 +3898,8 @@ object NativeExportUtils {
             if (includeBankAndSign && (bName.isNotBlank() || bAc.isNotBlank())) {
                 val bLine = "Bank: $bName | A/C: ${bAc.ifBlank { "-" }} | IFSC: ${bIfsc.ifBlank { "-" }}"
                 canvas.drawText(wrapTextToWidth(bLine, smallP, (declSplitX - leftX) - 10f, maxLines = 1).firstOrNull().orEmpty(), leftX + 5f, y + declSignH - 7f, smallP)
-            } else if (meta.userNote.isNotBlank()) {
-                canvas.drawText(wrapTextToWidth("Note: ${meta.userNote}", smallP, (declSplitX - leftX) - 10f, maxLines = 1).firstOrNull().orEmpty(), leftX + 5f, y + declSignH - 7f, smallP)
+            } else if (tallyCleanNote.isNotBlank()) {
+                canvas.drawText(wrapTextToWidth("Note: $tallyCleanNote", smallP, (declSplitX - leftX) - 10f, maxLines = 1).firstOrNull().orEmpty(), leftX + 5f, y + declSignH - 7f, smallP)
             }
 
             val forText = "for ${firm.name}"
@@ -3990,8 +4092,10 @@ object NativeExportUtils {
         val signBmp = if (includeBankAndSign && ps.includeBankAndSign) FirmMediaStore.loadBitmap(context, firm.id, "sign") else null
         try {
         val pMeta = party?.let { AppPrefs.getPartyMeta(context, it.id) } ?: PartyExtraMeta()
+        val classicBuyerGstin = resolvePdfPartyGstin(txn, party)
+        val classicCleanNote = AccountingEngine.stripInternalTags(meta.userNote)
         val partyContactLineText = buildList {
-            if (ptyCfg.gstinEnabled && party != null && party.gstin.isNotBlank()) add("GSTIN: ${party.gstin}")
+            if (ptyCfg.gstinEnabled && classicBuyerGstin.isNotBlank()) add("GSTIN: $classicBuyerGstin")
             buildPartyExtraPrintItems(party, pMeta, ptyCfg).forEach { (k, v) -> add("$k: $v") }
         }.joinToString("  |  ")
 
@@ -4152,7 +4256,7 @@ object NativeExportUtils {
                 h += 12f * m.s + 8.5f * m.s + hsnRows.size * (10.2f * m.s) + 3f * m.s
             }
             if (meta.addField1.isNotBlank() || meta.addField2.isNotBlank()) h += 10.5f * m.s
-            if (ps.printDescription && meta.userNote.isNotBlank()) h += 11f * m.s
+            if (ps.printDescription && classicCleanNote.isNotBlank()) h += 11f * m.s
             if (ps.printTermsAndConditions && ts.termsAndConditionsEnabled && ts.termsText.isNotBlank()) h += 10f * m.s
             if (ps.printReceivedBy || ps.printDeliveredBy || ps.printAcknowledgement) h += 10f * m.s
             if (includeBankAndSign) {
@@ -4272,7 +4376,7 @@ object NativeExportUtils {
             canvas.drawLine(leftX, y, rightX, y, m.lineP)
             y += 11.5f * m.s
 
-            canvas.drawText("Payment Mode: ${txn.payMode}", leftX, y, m.textP)
+            canvas.drawText(wrapTextToWidth("Payment Mode: ${AccountingEngine.formatPayModeDisplay(txn, "Rs.")}", m.textP, (rightX - leftX) * 0.56f, maxLines = 1).firstOrNull().orEmpty(), leftX, y, m.textP)
             canvas.drawText("${if (discFactor < 0.9999) "Net Taxable (Post Disc)" else "Taxable Value"}: Rs. %.2f".format(totalTaxable), rightX, y, m.textRightP)
             y += 11.2f * m.s
 
@@ -4281,8 +4385,8 @@ object NativeExportUtils {
                 if (txn.isInterState) {
                     canvas.drawText("IGST: Rs. %.2f".format(classicLineGst), rightX, y, m.textRightP)
                 } else {
-                    val halfCl = AccountingEngine.round2(classicLineGst / 2.0)
-                    canvas.drawText("CGST: Rs. %.2f  |  SGST: Rs. %.2f".format(halfCl, AccountingEngine.round2(classicLineGst - halfCl)), rightX, y, m.textRightP)
+                    val (clCgst, clSgst) = AccountingEngine.splitCgstSgst(classicLineGst)
+                    canvas.drawText("CGST: Rs. %.2f  |  SGST: Rs. %.2f".format(Locale.US, clCgst, clSgst), rightX, y, m.textRightP)
                 }
                 y += 11.2f * m.s
             }
@@ -4351,9 +4455,9 @@ object NativeExportUtils {
                     if (txn.isInterState) {
                         canvas.drawText("%.2f".format(grpTax), 390f, y, m.smallRightP)
                     } else {
-                        val halfGrp = AccountingEngine.round2(grpTax / 2.0)
-                        canvas.drawText("%.2f".format(halfGrp), 345f, y, m.smallRightP)
-                        canvas.drawText("%.2f".format(AccountingEngine.round2(grpTax - halfGrp)), 435f, y, m.smallRightP)
+                        val (grpCgst, grpSgst) = AccountingEngine.splitCgstSgst(grpTax)
+                        canvas.drawText("%.2f".format(Locale.US, grpCgst), 345f, y, m.smallRightP)
+                        canvas.drawText("%.2f".format(Locale.US, grpSgst), 435f, y, m.smallRightP)
                     }
                     canvas.drawText("%.2f".format(grpTax), rightX - 4f, y, m.smallRightP)
                     y += 10.2f * m.s
@@ -4369,8 +4473,8 @@ object NativeExportUtils {
                 canvas.drawText(afLine, leftX, y + 2f * m.s, m.smallP)
                 y += 10.5f * m.s
             }
-            if (ps.printDescription && meta.userNote.isNotBlank()) {
-                canvas.drawText(wrapTextToWidth("Note: ${meta.userNote}", m.smallP, contentW, maxLines = 1).firstOrNull() ?: "", leftX, y + 3f * m.s, m.smallP)
+            if (ps.printDescription && classicCleanNote.isNotBlank()) {
+                canvas.drawText(wrapTextToWidth("Note: $classicCleanNote", m.smallP, contentW, maxLines = 1).firstOrNull() ?: "", leftX, y + 3f * m.s, m.smallP)
                 y += 11f * m.s
             }
             if (ps.printTermsAndConditions && ts.termsAndConditionsEnabled && ts.termsText.isNotBlank()) {
@@ -4507,14 +4611,17 @@ object NativeExportUtils {
         var pdf: PdfDocument? = null
         try {
         val pMeta = party?.let { AppPrefs.getPartyMeta(context, it.id) } ?: PartyExtraMeta()
+        val thBuyerGstin = resolvePdfPartyGstin(txn, party)
+        val thCleanNote = AccountingEngine.stripInternalTags(meta.userNote)
+        val thShowPayMode = ps.printPaymentMode && (txn.payMode == "Split" || txn.payMode.isNotBlank())
         val thPartyExtras = buildList {
-            if (ptyCfg.gstinEnabled && party != null && party.gstin.isNotBlank()) add("GSTIN: ${party.gstin}")
+            if (ptyCfg.gstinEnabled && thBuyerGstin.isNotBlank()) add("GSTIN: $thBuyerGstin")
             buildPartyExtraPrintItems(party, pMeta, ptyCfg).forEach { (k, v) -> add("$k: $v") }
         }
         val extraLineCount = lines.count { it.description.isNotBlank() } + lines.count { it.batchNo.isNotBlank() || it.mfgDate.isNotBlank() } + thPartyExtras.size + 4
         val width = if (ps.thermalPaperWidth == "58mm") 164 else 226
         val extraMediaH = (if (thLogo != null) 42 else 0) + (if (thSign != null) 38 else 0) + (if (ps.thermalPrintBank && (printingBank != null || firm.bank.isNotBlank())) 14 else 0) + (if (ps.thermalPrintTerms) 22 else 0)
-        val extraTaxLines = (if (meta.tcsAmt > 0.0) 11 else 0) + (if (meta.tdsAmt > 0.0) 11 else 0) + (if (meta.billDiscAmt > 0.0) 11 else 0) + (if (txn.extraCharge != 0.0) 11 else 0) + (if (meta.billTaxPct > 0.0) 11 else 0)
+        val extraTaxLines = (if (meta.tcsAmt > 0.0) 11 else 0) + (if (meta.tdsAmt > 0.0) 11 else 0) + (if (meta.billDiscAmt > 0.0) 11 else 0) + (if (txn.extraCharge != 0.0) 11 else 0) + (if (meta.billTaxPct > 0.0) 11 else 0) + (if (thShowPayMode) 11 else 0)
         val height = (295 + extraMediaH + extraTaxLines + lines.size * 28 + extraLineCount * 11).coerceAtLeast(320)
         val pdfDoc = PdfDocument()
         pdf = pdfDoc
@@ -4653,9 +4760,14 @@ object NativeExportUtils {
             y += 14f
             canvas.drawText("Paid: ${formatIndianNumber(txn.paidAmt, dec, !ps.amountWithDecimal, false)} | Due: ${formatIndianNumber(txn.balDue, dec, !ps.amountWithDecimal, false)}", 10f, y, leftText)
         }
-        if (meta.userNote.isNotBlank()) {
+        if (thShowPayMode) {
+            y += 11f
+            val modeLbl = AccountingEngine.formatPayModeDisplay(txn, cur, includeBankName = false)
+            canvas.drawText("Mode: $modeLbl".take(if (width < 200) 26 else 38), 10f, y, leftText)
+        }
+        if (thCleanNote.isNotBlank()) {
             y += 12f
-            canvas.drawText(meta.userNote.take(32), 10f, y, leftText)
+            canvas.drawText(thCleanNote.take(if (width < 200) 24 else 32), 10f, y, leftText)
         }
         val bName = printingBank?.name?.takeIf { it.isNotBlank() } ?: firm.bank
         val bAc = printingBank?.ac?.takeIf { it.isNotBlank() } ?: firm.ac
@@ -5246,7 +5358,7 @@ object NativeExportUtils {
             rows.add(listOf(
                 t.date,
                 desc,
-                t.payMode,
+                AccountingEngine.formatPayModeDisplay(t, "₹", includeBankName = false),
                 if (dr > 0) "%.2f".format(dr) else "-",
                 if (cr > 0) "%.2f".format(cr) else "-",
                 "%.2f".format(runBal)
@@ -5341,7 +5453,7 @@ object NativeExportUtils {
             sb.appendLine("Discount: $cur ${formatIndianNumber(meta.paymentDiscount, dec, !ps.amountWithDecimal, grp)}")
             sb.appendLine("Total Settled: $cur ${formatIndianNumber(totalCredit, dec, !ps.amountWithDecimal, grp)}")
         }
-        sb.appendLine("Mode: ${txn.payMode}${if (txn.bankName.isNotBlank()) " (${txn.bankName})" else ""}")
+        sb.appendLine("Mode: ${AccountingEngine.formatPayModeDisplay(txn, cur)}")
         if (allocs.isNotEmpty()) {
             sb.appendLine("-------------------")
             sb.appendLine("Settled Bills:")
@@ -5491,10 +5603,16 @@ object NativeExportUtils {
             canvas.drawText("Receipt Date", leftX + 12f, y + 14f, lblPaint)
             canvas.drawText(formatDateDashDdMmYyyy(txn.date), leftX + 12f, y + 29f, valPaint)
 
+            val prSplit = if (txn.payMode == "Split") AccountingEngine.parseSplitPayment(txn.note) else null
+            val prModeLabel = if (prSplit != null) "Split (C:${"%.0f".format(Locale.US, prSplit.cashAmt)}/B:${"%.0f".format(Locale.US, prSplit.bankAmt)})" else txn.payMode.ifBlank { "Cash" }
             canvas.drawText("Payment Mode", leftX + col3 + 12f, y + 14f, lblPaint)
-            canvas.drawText(txn.payMode.ifBlank { "Cash" }, leftX + col3 + 12f, y + 29f, valPaint)
+            canvas.drawText(prModeLabel.take(24), leftX + col3 + 12f, y + 29f, valPaint)
 
-            val bankLabel = if (txn.payMode == "Bank / UPI") txn.bankName.ifBlank { printingBank?.name ?: "-" } else "-"
+            val bankLabel = when {
+                txn.payMode == "Bank / UPI" -> txn.bankName.ifBlank { printingBank?.name ?: "-" }
+                prSplit != null && prSplit.bankAmt > 0.005 -> prSplit.bankName.ifBlank { txn.bankName.ifBlank { printingBank?.name ?: "-" } }
+                else -> "-"
+            }
             canvas.drawText("Bank / Account", leftX + col3 * 2f + 12f, y + 14f, lblPaint)
             canvas.drawText(bankLabel.take(26), leftX + col3 * 2f + 12f, y + 29f, valPaint)
             y += metaH + 14f
@@ -5503,7 +5621,8 @@ object NativeExportUtils {
             val partyName = (party?.name?.takeIf { it.isNotBlank() } ?: txn.partyName).uppercase(Locale.US)
             val pMetaLines = buildList {
                 if (party != null && party.phone.isNotBlank()) add("Phone: ${party.phone}")
-                if (party != null && party.gstin.isNotBlank()) add("GSTIN: ${party.gstin}")
+                val prBuyerGstin = resolvePdfPartyGstin(txn, party)
+                if (prBuyerGstin.isNotBlank()) add("GSTIN: $prBuyerGstin")
                 if (party != null && party.addr.isNotBlank()) add(party.addr.replace("\n", ", ").trim().take(72))
             }
             val partyH = 38f + pMetaLines.size * 12f

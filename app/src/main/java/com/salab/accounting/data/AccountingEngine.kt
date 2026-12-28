@@ -44,6 +44,59 @@ object AccountingEngine {
 
     fun round2(value: Double): Double = round(value * 100.0) / 100.0
 
+    fun parseFiniteDoubleOrNull(raw: String): Double? {
+        val clean = raw.trim()
+        if (clean.isEmpty() || clean == "." || clean == "-" || clean == "+") return null
+        return clean.toDoubleOrNull()?.takeIf { it.isFinite() }
+    }
+
+    /**
+     * Safe scaling factor when pushing a production batch back to its saved BOM (`alsoUpdateBom`).
+     * Never divides by 0 or multiplies quantities by 0 if a legacy BOM has `outQty <= 0`.
+     */
+    fun computeSafeBomSyncFactor(savedBomOutQty: Double, batchQtyProduced: Double): Pair<Double, Double> {
+        val cleanBatch = if (batchQtyProduced.isFinite() && batchQtyProduced > 0.0) batchQtyProduced else return 1.0 to 1.0
+        return if (savedBomOutQty.isFinite() && savedBomOutQty > 0.0) {
+            savedBomOutQty to (savedBomOutQty / cleanBatch)
+        } else {
+            cleanBatch to 1.0
+        }
+    }
+
+    /**
+     * Exact scale factor between current batch quantity and base BOM output quantity.
+     * Avoids clamping small ratios (e.g. 0.001 / 10 = 0.0001) to 0.001.
+     */
+    fun computeBatchDisplayFactor(qtyProduced: Double, baseOutQty: Double): Double {
+        if (!qtyProduced.isFinite() || qtyProduced <= 0.0) return 1.0
+        if (!baseOutQty.isFinite() || baseOutQty <= 0.0) return 1.0
+        val factor = qtyProduced / baseOutQty
+        return if (factor.isFinite() && factor > 0.0) factor else 1.0
+    }
+
+    fun normalizeScaledBatchValue(batchValue: Double, displayFactor: Double): Double {
+        if (!batchValue.isFinite()) return 0.0
+        if (!displayFactor.isFinite() || displayFactor <= 0.0) return batchValue
+        val out = batchValue / displayFactor
+        return if (out.isFinite()) out else batchValue
+    }
+
+    /**
+     * Converts raw-material qty/rate between secondary unit (e.g. Grm) and base unit (e.g. Kg).
+     * Convention matches ItemEntity: 1 base unit = convFactor secondary units.
+     */
+    fun convertRmSecondaryToBase(
+        qtyInput: Double,
+        rateInput: Double,
+        convFactor: Double,
+        usingSecondaryUnit: Boolean
+    ): Pair<Double, Double> {
+        if (!usingSecondaryUnit || !convFactor.isFinite() || convFactor <= 0.0) {
+            return qtyInput to rateInput
+        }
+        return (qtyInput / convFactor) to (rateInput * convFactor)
+    }
+
     // ---------- APP PIN SECURITY (PURE JVM SALTED PBKDF2-HMAC-SHA1 v3$ + v2$ COMPAT + ESCALATING LOCKOUT) ----------
 
     private const val PIN_HASH_PREFIX_V2 = "v2$"
@@ -249,8 +302,33 @@ object AccountingEngine {
         return byName?.take(2).orEmpty()
     }
 
+    private val GSTIN_REGEX = Regex("^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+    private val VALID_GST_STATE_CODES: Set<String> = GST_STATES_LIST.map { it.take(2) }.toSet()
+
+    fun normalizeGstin(raw: String): String =
+        raw.trim().uppercase(Locale.US).filter { it.isLetterOrDigit() }
+
+    fun isValidGstin(raw: String): Boolean {
+        val g = normalizeGstin(raw)
+        return g.length == 15 && GSTIN_REGEX.matches(g) && g.take(2) in VALID_GST_STATE_CODES
+    }
+
+    /**
+     * Sign-symmetric remainder rounding for intra-state GST split:
+     * +1.01 -> (+0.51, +0.50); -1.01 -> (-0.51, -0.50) so Sale & Return cancel exactly.
+     */
+    fun splitCgstSgst(totalTax: Double): Pair<Double, Double> {
+        val totalPaise = round(totalTax * 100.0).toLong()
+        if (totalPaise == 0L) return 0.0 to 0.0
+        val sign = if (totalPaise < 0L) -1L else 1L
+        val absPaise = abs(totalPaise)
+        val cPaise = (absPaise + 1L) / 2L
+        val sPaise = absPaise - cPaise
+        return ((sign * cPaise) / 100.0) to ((sign * sPaise) / 100.0)
+    }
+
     fun resolveGstStateFromGstin(gstin: String): String? {
-        val code = gstin.trim().take(2)
+        val code = normalizeGstin(gstin).take(2)
         if (code.length != 2 || !code.all { it.isDigit() }) return null
         return GST_STATES_LIST.firstOrNull { it.startsWith("$code-") }
     }
@@ -355,6 +433,12 @@ object AccountingEngine {
     data class PartyXferLink(
         val fromPartyId: Long,
         val toPartyId: Long
+    )
+
+    data class SplitPayment(
+        val cashAmt: Double,
+        val bankAmt: Double,
+        val bankName: String = ""
     )
 
     data class ProdUsedItem(
@@ -497,7 +581,7 @@ object AccountingEngine {
     }
 
     fun stripInternalTags(note: String): String = note
-        .replace(Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|GDN|GDN_XFER|STK_ADJ|OP_ADJ|XFER|USED|MFG_OH|PROD_ID|VAR|PAY|BANK|MATS|EX|BNAME|PONO|PODT|TIME|RCM|AF1|AF2|ECL|PDISC|TXNTX|TCS|TDS|BILL_ALLOC):[^\\]]*]"), "")
+        .replace(Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|ASSET_SNAP|GDN|GDN_XFER|STK_ADJ|OP_ADJ|XFER|DIR|BXFER|SPLIT_PAY|CONV_FROM|CONV_TO|PGSTIN|USED|MFG_OH|PROD_ID|VAR|PAY|BANK|MATS|EX|BNAME|PONO|PODT|TIME|RCM|AF1|AF2|ECL|PDISC|TXNTX|TCS|TDS|BILL_ALLOC):[^\\]]*]"), "")
         .replace(Regex("\\s{2,}"), " ")
         .trim()
 
@@ -1016,6 +1100,12 @@ object AccountingEngine {
         readTag(n, "ASSET_ID")?.toLongOrNull()?.let { oldId ->
             assetIdMap[oldId]?.let { n = encodeTag(n, "ASSET_ID", it.toString()) }
         }
+        parseAssetSnap(n)?.let { snap ->
+            val remappedId = assetIdMap[snap.id]
+            if (remappedId != null) {
+                n = encodeTag(n, "ASSET_SNAP", b64Enc(gson.toJson(snap.copy(id = remappedId))))
+            }
+        }
         readTag(n, "PROD_ID")?.toLongOrNull()?.let { oldId ->
             prodIdMap[oldId]?.let { n = encodeTag(n, "PROD_ID", it.toString()) }
         }
@@ -1059,6 +1149,144 @@ object AccountingEngine {
             } catch (_: Exception) {}
         }
         return n
+    }
+
+    fun encodeAdjustDirTag(note: String, isAdd: Boolean): String =
+        encodeTag(note, "DIR", if (isAdd) "+" else "-")
+
+    fun isNegativeAdjust(t: TxnEntity): Boolean = when (readTag(t.note, "DIR")) {
+        "-" -> true
+        "+" -> false
+        else -> t.partyName.contains("(-)") || t.note.startsWith("[-]")
+    }
+
+    fun encodeBankTransferTag(fromLabel: String, toLabel: String): String =
+        "[BXFER:${b64Enc(fromLabel.trim())}:${b64Enc(toLabel.trim())}]"
+
+    fun parseBankTransferLink(t: TxnEntity): Pair<String, String>? {
+        val raw = readTag(t.note, "BXFER")
+        if (raw != null) {
+            val parts = raw.split(":")
+            if (parts.size == 2) {
+                return b64Dec(parts[0]).trim() to b64Dec(parts[1]).trim()
+            }
+        }
+        val legacy = t.partyName.split(" → ")
+        return if (legacy.size == 2) legacy[0].trim() to legacy[1].trim() else null
+    }
+
+    fun encodeSplitPayTag(cashAmt: Double, bankAmt: Double, bankName: String): String =
+        "[SPLIT_PAY:${"%.2f".format(Locale.US, round2(cashAmt.coerceAtLeast(0.0)))}:${"%.2f".format(Locale.US, round2(bankAmt.coerceAtLeast(0.0)))}:${b64Enc(bankName.trim())}]"
+
+    fun parseSplitPayment(note: String): SplitPayment? {
+        val raw = readTag(note, "SPLIT_PAY") ?: return null
+        val parts = raw.split(":")
+        if (parts.size < 2) return null
+        val cAmt = parts[0].toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        val bAmt = parts[1].toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        val bName = if (parts.size >= 3 && parts[2].isNotBlank()) b64Dec(parts[2]).trim() else ""
+        return SplitPayment(round2(cAmt.coerceAtLeast(0.0)), round2(bAmt.coerceAtLeast(0.0)), bName)
+    }
+
+    private fun fmtCompactAmt(v: Double): String {
+        val c = round2(v)
+        return if (c % 1.0 == 0.0) "%.0f".format(Locale.US, c) else "%.2f".format(Locale.US, c)
+    }
+
+    /**
+     * Human-readable payment mode label for PDFs, receipts, thermal slips & WhatsApp summaries.
+     * Expands Split payments into Cash + Bank/UPI breakup when [SPLIT_PAY] metadata is present.
+     */
+    fun formatPayModeDisplay(
+        txn: TxnEntity,
+        currencySymbol: String = "₹",
+        includeBankName: Boolean = true
+    ): String {
+        val mode = txn.payMode.trim().ifBlank { "Cash" }
+        return when (mode) {
+            "Split" -> {
+                val sp = parseSplitPayment(txn.note)
+                if (sp != null && (sp.cashAmt > 0.005 || sp.bankAmt > 0.005)) {
+                    val parts = mutableListOf<String>()
+                    if (sp.cashAmt > 0.005) parts.add("Cash $currencySymbol${fmtCompactAmt(sp.cashAmt)}")
+                    if (sp.bankAmt > 0.005) {
+                        val bSuffix = if (includeBankName && sp.bankName.isNotBlank()) " ${sp.bankName}" else ""
+                        parts.add("Bank $currencySymbol${fmtCompactAmt(sp.bankAmt)}$bSuffix")
+                    }
+                    "Split (${parts.joinToString(" + ")})"
+                } else {
+                    "Split"
+                }
+            }
+            "Bank / UPI" -> {
+                if (includeBankName && txn.bankName.isNotBlank()) "Bank / UPI (${txn.bankName.trim()})"
+                else "Bank / UPI"
+            }
+            else -> mode
+        }
+    }
+
+    fun encodeAssetSnapTag(asset: AssetEntity): String =
+        "[ASSET_SNAP:${b64Enc(gson.toJson(asset))}]"
+
+    fun parseAssetSnap(note: String, fallbackFirmId: Long = 0L): AssetEntity? {
+        val raw = readTag(note, "ASSET_SNAP") ?: return null
+        return try {
+            val parsed = gson.fromJson(b64Dec(raw), AssetEntity::class.java) ?: return null
+            if (fallbackFirmId != 0L) parsed.copy(firmId = fallbackFirmId) else parsed
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun fyStartDateFromLabel(fyLabel: String): String {
+        val m = Regex("(\\d{2,4})\\s*[-/]\\s*(\\d{2,4})").find(fyLabel) ?: return ""
+        val y1 = m.groupValues[1].toIntOrNull() ?: return ""
+        val fullYr = if (y1 < 100) 2000 + y1 else y1
+        return "$fullYr-04-01"
+    }
+
+    fun parseConvertedToRef(note: String): String? = readTag(note, "CONV_TO")
+    fun parseConvertedFromRef(note: String): String? = readTag(note, "CONV_FROM")
+
+    fun encodePartyGstinTag(note: String, gstin: String): String {
+        val clean = normalizeGstin(gstin)
+        return if (clean.isBlank()) {
+            note.replace(Regex("\\[PGSTIN:[^\\]]*]"), "").replace(Regex("\\s{2,}"), " ").trim()
+        } else {
+            encodeTag(note, "PGSTIN", clean)
+        }
+    }
+
+    fun parsePartyGstinTag(note: String): String =
+        readTag(note, "PGSTIN")?.let { normalizeGstin(it) }.orEmpty()
+
+    /**
+     * Resolves a voucher's party GSTIN with deleted-party continuity:
+     * 1) Live party matched by ID (reflects typo fixes / newly added GSTIN)
+     * 2) Frozen [PGSTIN:...] snapshot stored on the voucher (survives party deletion)
+     * 3) Legacy name match fallback when partyId is absent or missing without snapshot
+     */
+    fun resolvePartyGstinForTxn(
+        t: TxnEntity,
+        partyById: Map<Long, PartyEntity>,
+        partyByNameLower: Map<String, PartyEntity> = emptyMap()
+    ): String {
+        val liveById = partyById[t.partyId]
+        if (liveById != null) {
+            val g = normalizeGstin(liveById.gstin)
+            if (g.isNotBlank()) return g
+        }
+        val snap = parsePartyGstinTag(t.note)
+        if (snap.isNotBlank()) return snap
+        if (t.partyName.isNotBlank()) {
+            val byName = partyByNameLower[t.partyName.trim().lowercase(Locale.US)]
+            if (byName != null) {
+                val gn = normalizeGstin(byName.gstin)
+                if (gn.isNotBlank()) return gn
+            }
+        }
+        return ""
     }
 
     fun encodePartyXferTag(fromId: Long, toId: Long): String = "[XFER:$fromId:$toId]"
@@ -1211,6 +1439,38 @@ object AccountingEngine {
         }
     }
 
+    /**
+     * Formats production overhead payment mode/account breakup for History cards & slips.
+     * Expands "Split" entries using the stored [EX:] snapshot (Cash + per-Bank + Cost Only).
+     */
+    fun formatProdOverheadBreakup(prod: ProductionEntity, currencySymbol: String = "₹"): String {
+        val payM = parseProdPayMode(prod)
+        val payBank = parseProdBankName(prod)
+        if (payM == "Cost Only") return ""
+        if (payM == "Split") {
+            val extras = parseProdExtrasSnapshot(prod)
+            if (extras.isEmpty()) return "Split"
+            val postings = buildMfgOverheadPostings(extras, "Cost Only", payBank)
+            val parts = mutableListOf<String>()
+            postings.forEach { post ->
+                if (post.payMode == "Cash") {
+                    parts.add("Cash $currencySymbol${fmtCompactAmt(post.amount)}")
+                } else {
+                    val bLbl = if (post.bankName.isNotBlank()) " ${post.bankName}" else ""
+                    parts.add("Bank$bLbl $currencySymbol${fmtCompactAmt(post.amount)}")
+                }
+            }
+            val costOnlySum = extras
+                .filter { it.amount > 0.009 && resolveExtraPayMode(it, "Cost Only") == "Cost Only" }
+                .sumOf { it.amount }
+            if (costOnlySum > 0.009) {
+                parts.add("Unpaid $currencySymbol${fmtCompactAmt(costOnlySum)}")
+            }
+            return if (parts.isNotEmpty()) "Split (${parts.joinToString(" + ")})" else "Split"
+        }
+        return if (payM == "Bank / UPI" && payBank.isNotBlank()) "Bank: $payBank" else payM
+    }
+
     fun computeItemBomMfgCost(
         item: ItemEntity,
         boms: List<BomEntity>,
@@ -1336,75 +1596,136 @@ object AccountingEngine {
 
     fun cashImpactOf(t: TxnEntity): Double {
         return when (t.type) {
-            "Cash Adjust" -> if (t.partyName.contains("(-)") || t.note.startsWith("[-]")) -t.total else t.total
+            "Cash Adjust" -> if (isNegativeAdjust(t)) -t.total else t.total
             "Bank Transfer" -> {
-                val parts = t.partyName.split(" → ")
-                if (parts.size == 2) {
+                val link = parseBankTransferLink(t)
+                if (link != null) {
                     when {
-                        parts[0].equals("Cash", true) -> -t.total
-                        parts[1].equals("Cash", true) -> t.total
+                        link.first.equals("Cash", true) -> -t.total
+                        link.second.equals("Cash", true) -> t.total
                         else -> 0.0
                     }
                 } else 0.0
             }
-            "Sale", "Delivery Challan" -> if (t.payMode == "Cash") t.paidAmt else 0.0
-            "Payment-In", "Other Income", "Loan Receipt", "Asset Sale" -> if (t.payMode == "Cash") t.total else 0.0
-            "Purchase" -> if (t.payMode == "Cash") -t.paidAmt else 0.0
-            "Payment-Out", "Expense", "Loan EMI", "Asset Purchase", "Mfg Overhead" -> if (t.payMode == "Cash") -t.total else 0.0
-            "Sale Return" -> if (t.payMode == "Cash") -t.paidAmt else 0.0
-            "Purchase Return" -> if (t.payMode == "Cash") t.paidAmt else 0.0
+            "Sale", "Delivery Challan" -> when (t.payMode) {
+                "Cash" -> t.paidAmt
+                "Split" -> parseSplitPayment(t.note)?.cashAmt ?: 0.0
+                else -> 0.0
+            }
+            "Payment-In", "Other Income", "Loan Receipt", "Asset Sale" -> when (t.payMode) {
+                "Cash" -> t.total
+                "Split" -> parseSplitPayment(t.note)?.cashAmt ?: 0.0
+                else -> 0.0
+            }
+            "Purchase" -> when (t.payMode) {
+                "Cash" -> -t.paidAmt
+                "Split" -> -(parseSplitPayment(t.note)?.cashAmt ?: 0.0)
+                else -> 0.0
+            }
+            "Payment-Out", "Expense", "Loan EMI", "Asset Purchase", "Mfg Overhead" -> when (t.payMode) {
+                "Cash" -> -t.total
+                "Split" -> -(parseSplitPayment(t.note)?.cashAmt ?: 0.0)
+                else -> 0.0
+            }
+            "Sale Return" -> when (t.payMode) {
+                "Cash" -> -t.paidAmt
+                "Split" -> -(parseSplitPayment(t.note)?.cashAmt ?: 0.0)
+                else -> 0.0
+            }
+            "Purchase Return" -> when (t.payMode) {
+                "Cash" -> t.paidAmt
+                "Split" -> parseSplitPayment(t.note)?.cashAmt ?: 0.0
+                else -> 0.0
+            }
             else -> 0.0
         }
     }
 
     fun bankImpactOf(t: TxnEntity, bankName: String): Double {
         if (bankName.isBlank()) return 0.0
+        val sp = if (t.payMode == "Split") parseSplitPayment(t.note) else null
+        fun bankMatch(expectedName: String): Boolean = expectedName.equals(bankName, true)
         return when (t.type) {
             "Bank Adjust" -> {
-                if (!t.bankName.equals(bankName, true)) 0.0
-                else if (t.partyName.contains("(-)") || t.note.startsWith("[-]")) -t.total else t.total
+                if (!bankMatch(t.bankName)) 0.0
+                else if (isNegativeAdjust(t)) -t.total else t.total
             }
             "Bank Transfer" -> {
-                val parts = t.partyName.split(" → ")
-                if (parts.size == 2) {
+                val link = parseBankTransferLink(t)
+                if (link != null) {
                     var net = 0.0
-                    if (parts[1].equals(bankName, true)) net += t.total
-                    if (parts[0].equals(bankName, true)) net -= t.total
+                    if (link.second.equals(bankName, true)) net += t.total
+                    if (link.first.equals(bankName, true)) net -= t.total
                     net
                 } else 0.0
             }
-            "Sale", "Delivery Challan" -> if (t.payMode == "Bank / UPI" && t.bankName.equals(bankName, true)) t.paidAmt else 0.0
-            "Payment-In", "Other Income", "Loan Receipt", "Asset Sale" -> if (t.payMode == "Bank / UPI" && t.bankName.equals(bankName, true)) t.total else 0.0
-            "Purchase" -> if (t.payMode == "Bank / UPI" && t.bankName.equals(bankName, true)) -t.paidAmt else 0.0
-            "Payment-Out", "Expense", "Loan EMI", "Asset Purchase", "Mfg Overhead" -> if (t.payMode == "Bank / UPI" && t.bankName.equals(bankName, true)) -t.total else 0.0
-            "Sale Return" -> if (t.payMode == "Bank / UPI" && t.bankName.equals(bankName, true)) -t.paidAmt else 0.0
-            "Purchase Return" -> if (t.payMode == "Bank / UPI" && t.bankName.equals(bankName, true)) t.paidAmt else 0.0
+            "Sale", "Delivery Challan" -> when {
+                t.payMode == "Bank / UPI" && bankMatch(t.bankName) -> t.paidAmt
+                sp != null && bankMatch(sp.bankName) -> sp.bankAmt
+                else -> 0.0
+            }
+            "Payment-In", "Other Income", "Loan Receipt", "Asset Sale" -> when {
+                t.payMode == "Bank / UPI" && bankMatch(t.bankName) -> t.total
+                sp != null && bankMatch(sp.bankName) -> sp.bankAmt
+                else -> 0.0
+            }
+            "Purchase" -> when {
+                t.payMode == "Bank / UPI" && bankMatch(t.bankName) -> -t.paidAmt
+                sp != null && bankMatch(sp.bankName) -> -sp.bankAmt
+                else -> 0.0
+            }
+            "Payment-Out", "Expense", "Loan EMI", "Asset Purchase", "Mfg Overhead" -> when {
+                t.payMode == "Bank / UPI" && bankMatch(t.bankName) -> -t.total
+                sp != null && bankMatch(sp.bankName) -> -sp.bankAmt
+                else -> 0.0
+            }
+            "Sale Return" -> when {
+                t.payMode == "Bank / UPI" && bankMatch(t.bankName) -> -t.paidAmt
+                sp != null && bankMatch(sp.bankName) -> -sp.bankAmt
+                else -> 0.0
+            }
+            "Purchase Return" -> when {
+                t.payMode == "Bank / UPI" && bankMatch(t.bankName) -> t.paidAmt
+                sp != null && bankMatch(sp.bankName) -> sp.bankAmt
+                else -> 0.0
+            }
             else -> 0.0
         }
     }
 
     fun isUnassignedBankTxn(t: TxnEntity, knownBankNamesLower: Set<String> = emptySet()): Boolean {
-        if (t.payMode != "Bank / UPI") return false
         val typeOk = t.type in setOf(
             "Sale", "Delivery Challan", "Payment-In", "Purchase", "Payment-Out",
             "Expense", "Other Income", "Sale Return", "Purchase Return",
             "Loan Receipt", "Loan EMI", "Asset Purchase", "Asset Sale", "Bank Adjust", "Mfg Overhead"
         )
         if (!typeOk) return false
-        if (t.bankName.isBlank()) return true
-        return knownBankNamesLower.isNotEmpty() && t.bankName.trim().lowercase() !in knownBankNamesLower
+        return when (t.payMode) {
+            "Bank / UPI" -> {
+                if (t.bankName.isBlank()) true
+                else knownBankNamesLower.isNotEmpty() && t.bankName.trim().lowercase() !in knownBankNamesLower
+            }
+            "Split" -> {
+                val sp = parseSplitPayment(t.note) ?: return false
+                if (sp.bankAmt <= 0.005) false
+                else if (sp.bankName.isBlank()) true
+                else knownBankNamesLower.isNotEmpty() && sp.bankName.trim().lowercase() !in knownBankNamesLower
+            }
+            else -> false
+        }
     }
 
     fun unassignedBankImpactOf(t: TxnEntity, knownBankNamesLower: Set<String> = emptySet()): Double {
         if (!isUnassignedBankTxn(t, knownBankNamesLower)) return 0.0
+        val sp = if (t.payMode == "Split") parseSplitPayment(t.note) else null
         return when (t.type) {
-            "Bank Adjust" -> if (t.partyName.contains("(-)") || t.note.startsWith("[-]")) -t.total else t.total
-            "Sale", "Delivery Challan" -> t.paidAmt
-            "Payment-In", "Other Income", "Loan Receipt", "Asset Sale" -> t.total
-            "Purchase" -> -t.paidAmt
-            "Payment-Out", "Expense", "Loan EMI", "Asset Purchase", "Mfg Overhead" -> -t.total
-            "Sale Return" -> -t.paidAmt
-            "Purchase Return" -> t.paidAmt
+            "Bank Adjust" -> if (isNegativeAdjust(t)) -t.total else t.total
+            "Sale", "Delivery Challan" -> sp?.bankAmt ?: t.paidAmt
+            "Payment-In", "Other Income", "Loan Receipt", "Asset Sale" -> sp?.bankAmt ?: t.total
+            "Purchase" -> -(sp?.bankAmt ?: t.paidAmt)
+            "Payment-Out", "Expense", "Loan EMI", "Asset Purchase", "Mfg Overhead" -> -(sp?.bankAmt ?: t.total)
+            "Sale Return" -> -(sp?.bankAmt ?: t.paidAmt)
+            "Purchase Return" -> sp?.bankAmt ?: t.paidAmt
             else -> 0.0
         }
     }
@@ -1440,14 +1761,13 @@ object AccountingEngine {
         val bDisc = round2(meta.billDiscAmt.coerceIn(0.0, grossTotal))
         val afterDisc = round2((grossTotal - bDisc).coerceAtLeast(0.0))
         val factor = if (grossTotal > 0.0) (afterDisc / grossTotal).coerceIn(0.0, 1.0) else 1.0
-        val billTaxExtra = if (meta.billTaxPct > 0.0) round2(afterDisc * (meta.billTaxPct / 100.0)) else 0.0
         val netTaxable = round2(grossTaxable * factor)
+        val billTaxExtra = if (meta.billTaxPct > 0.0) round2(netTaxable * (meta.billTaxPct / 100.0)) else 0.0
         val netTax = round2((grossTax * factor) + billTaxExtra)
         val tcsAmt = round2(meta.tcsAmt.coerceAtLeast(0.0))
         val tdsAmt = round2(meta.tdsAmt.coerceAtLeast(0.0))
+        val (cgstAmt, sgstAmt) = if (!txn.isInterState) splitCgstSgst(netTax) else (0.0 to 0.0)
         val igstAmt = if (txn.isInterState) netTax else 0.0
-        val cgstAmt = if (!txn.isInterState) round2(netTax / 2.0) else 0.0
-        val sgstAmt = if (!txn.isInterState) round2(netTax - cgstAmt) else 0.0
         return BillTaxBreakdown(
             grossLinesTaxable = grossTaxable,
             grossLinesTax = grossTax,
@@ -1471,10 +1791,33 @@ object AccountingEngine {
     /**
      * Prevents duplicate bill numbers when middle vouchers are deleted!
      */
-    fun nextVoucherNumber(txns: List<TxnEntity>, type: String, invStart: Int = 1): String {
-        val maxNum = txns.filter { it.type == type }.mapNotNull { t ->
-            Regex("(\\d+)\\s*$").find(t.no.trim())?.groupValues?.get(1)?.toIntOrNull()
-        }.maxOrNull() ?: 0
+    fun nextVoucherNumber(
+        txns: List<TxnEntity>,
+        type: String,
+        invStart: Int = 1,
+        prefix: String = "",
+        fyStartDate: String = ""
+    ): String {
+        val cleanPrefix = prefix.trim()
+        val scoped = txns.filter { t ->
+            t.type == type &&
+                (fyStartDate.isBlank() || t.date.isBlank() || t.date >= fyStartDate)
+        }
+        val candidates = if (cleanPrefix.isNotBlank()) {
+            scoped.mapNotNull { t ->
+                val noTrim = t.no.trim()
+                if (noTrim.startsWith(cleanPrefix, ignoreCase = true)) {
+                    noTrim.substring(cleanPrefix.length).trim()
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { Regex("(\\d+)\\s*$").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+                } else null
+            }
+        } else {
+            scoped.mapNotNull { t ->
+                Regex("(\\d+)\\s*$").find(t.no.trim())?.groupValues?.get(1)?.toIntOrNull()
+            }
+        }
+        val maxNum = candidates.maxOrNull() ?: 0
         return maxOf(maxNum + 1, invStart.coerceAtLeast(1)).toString()
     }
 
@@ -1483,14 +1826,19 @@ object AccountingEngine {
         return if (itm.purchRate > 0.0) itm.purchRate else itm.saleRate
     }
 
-    fun signedStockMovement(t: TxnEntity, itemId: Long): Double {
+    fun signedStockMovement(
+        t: TxnEntity,
+        itemId: Long,
+        excludeDeliveryChallans: Boolean = false
+    ): Double {
         if (t.type == "Stock Adjust") {
             val adj = parseStockAdjLink(t.note)
             return if (adj != null && adj.itemId == itemId) adj.signedDelta else 0.0
         }
         val dir = when (t.type) {
             "Purchase", "Sale Return" -> 1.0
-            "Sale", "Delivery Challan", "Purchase Return" -> -1.0
+            "Sale", "Purchase Return" -> -1.0
+            "Delivery Challan" -> if (excludeDeliveryChallans) 0.0 else -1.0
             else -> 0.0
         }
         if (dir == 0.0) return 0.0
@@ -1509,24 +1857,45 @@ object AccountingEngine {
         inclusive: Boolean, // true = closing as on date; false = opening before date
         items: List<ItemEntity>,
         allTxns: List<TxnEntity>,
-        allProds: List<ProductionEntity>
+        allProds: List<ProductionEntity>,
+        openingRates: Map<Long, Double> = emptyMap(),
+        excludeDeliveryChallans: Boolean = false,
+        useHistoricalCost: Boolean = true
     ): Double {
         if (items.isEmpty()) return 0.0
+        // Note: ItemEntity.stock already reflects Delivery Challans; add back unbilled DCs when P&L excludes DC dispatch from COGS.
+        fun dcAddBackQty(itemId: Long, txnsPool: List<TxnEntity>): Double {
+            if (!excludeDeliveryChallans) return 0.0
+            return txnsPool.filter { it.type == "Delivery Challan" }.sumOf { t ->
+                -signedStockMovement(t, itemId, excludeDeliveryChallans = false)
+            }
+        }
         if (asOnDate.isBlank()) {
-            return if (inclusive) items.sumOf { it.stock * itemCostRate(it) }
-            else {
-                // Opening before all recorded txns/prods
+            return if (inclusive) {
                 items.sumOf { itm ->
-                    val netTx = allTxns.sumOf { signedStockMovement(it, itm.id) }
+                    val qty = itm.stock + dcAddBackQty(itm.id, allTxns)
+                    qty * itemCostRate(itm)
+                }
+            } else {
+                // Opening before all recorded txns/prods (prefer explicit openingRates when provided)
+                items.sumOf { itm ->
+                    val netTx = allTxns.sumOf { signedStockMovement(it, itm.id, excludeDeliveryChallans = false) }
                     val netPr = allProds.sumOf { p ->
                         var d = 0.0
                         if (p.fgId == itm.id) d += p.qtyProduced
                         parseProdUsedList(p.note).filter { !it.isFg && it.itemId == itm.id }.forEach { u -> d -= u.qty }
                         d
                     }
-                    (itm.stock - netTx - netPr) * itemCostRate(itm)
+                    val rate = openingRates[itm.id]?.takeIf { it > 0.0 } ?: itemCostRate(itm)
+                    (itm.stock - netTx - netPr) * rate
                 }
             }
+        }
+        val upToTxns = allTxns.filter { t ->
+            if (inclusive) t.date <= asOnDate else t.date < asOnDate
+        }
+        val upToProds = allProds.filter { p ->
+            if (inclusive) p.date <= asOnDate else p.date < asOnDate
         }
         val laterTxns = allTxns.filter { t ->
             if (inclusive) t.date > asOnDate else t.date >= asOnDate
@@ -1534,16 +1903,69 @@ object AccountingEngine {
         val laterProds = allProds.filter { p ->
             if (inclusive) p.date > asOnDate else p.date >= asOnDate
         }
-        return items.sumOf { itm ->
-            val netTx = laterTxns.sumOf { signedStockMovement(it, itm.id) }
+        val rawQtyMap = HashMap<Long, Double>(items.size)
+        val itemsAsOn = items.map { itm ->
+            val netTx = laterTxns.sumOf { signedStockMovement(it, itm.id, excludeDeliveryChallans = false) }
             val netPr = laterProds.sumOf { p ->
                 var d = 0.0
                 if (p.fgId == itm.id) d += p.qtyProduced
                 parseProdUsedList(p.note).filter { !it.isFg && it.itemId == itm.id }.forEach { u -> d -= u.qty }
                 d
             }
-            (itm.stock - netTx - netPr) * itemCostRate(itm)
+            val rawQty = itm.stock - netTx - netPr
+            rawQtyMap[itm.id] = rawQty
+            itm.copy(stock = rawQty)
         }
+        val histRates = if (useHistoricalCost && (upToTxns.isNotEmpty() || upToProds.isNotEmpty() || openingRates.isNotEmpty())) {
+            computeRawMaterialCostRates(itemsAsOn, upToTxns, upToProds, openingRates)
+        } else emptyMap()
+
+        return items.sumOf { itm ->
+            val rawQty = rawQtyMap[itm.id] ?: itm.stock
+            val qtyOnDate = rawQty + dcAddBackQty(itm.id, upToTxns)
+            val lr = histRates[itm.id]
+            val rateOnDate = when {
+                !useHistoricalCost -> itemCostRate(itm)
+                lr != null && lr.hasCostHistory && lr.weightedAvgRate > 0.0 -> lr.weightedAvgRate
+                openingRates[itm.id]?.let { it > 0.0 } == true -> openingRates[itm.id] ?: itemCostRate(itm)
+                else -> itemCostRate(itm)
+            }
+            qtyOnDate * rateOnDate
+        }
+    }
+
+    fun loansBalanceAsOn(loans: List<LoanEntity>, allTxns: List<TxnEntity>, asOnDate: String): Double {
+        if (asOnDate.isBlank()) return loans.sumOf { it.balance }
+        return loans.sumOf { ln ->
+            if (ln.date.isNotBlank() && ln.date > asOnDate) return@sumOf 0.0
+            var bal = ln.balance
+            allTxns.filter { it.date > asOnDate && parseLoanId(it.note) == ln.id }.forEach { t ->
+                when {
+                    t.type == "Loan Receipt" -> bal -= t.total
+                    isLoanEmiTxn(t) -> bal += parseLoanEmiSplit(t).principal
+                }
+            }
+            bal.coerceAtLeast(0.0)
+        }
+    }
+
+    fun assetsValueAsOn(assets: List<AssetEntity>, allTxns: List<TxnEntity>, asOnDate: String): Double {
+        if (asOnDate.isBlank()) return assets.sumOf { it.value }
+        val activeIds = assets.map { it.id }.toHashSet()
+        var total = assets.filter { it.date.isBlank() || it.date <= asOnDate }.sumOf { it.value }
+        // Add back assets sold strictly AFTER asOnDate (so they were still held on asOnDate)
+        allTxns.filter { it.type == "Asset Sale" && it.date > asOnDate }.forEach { t ->
+            val link = parseAssetLink(t.note) ?: return@forEach
+            if (link.assetId != 0L && link.assetId !in activeIds) {
+                val snap = parseAssetSnap(t.note)
+                val acquiredDt = snap?.date.orEmpty()
+                if (acquiredDt.isBlank() || acquiredDt <= asOnDate) {
+                    val bv = if (link.bookValue > 0.0) link.bookValue else (snap?.value ?: 0.0)
+                    total += bv.coerceAtLeast(0.0)
+                }
+            }
+        }
+        return total
     }
 
     /**
@@ -1631,8 +2053,22 @@ object AccountingEngine {
         }
 
         val mfgOverhead = rangedProds.sumOf { parseProdOverhead(it) }
-        val opStockVal = computeStockValuationAsOn(fromDate, inclusive = false, items = items, allTxns = allTxns, allProds = allProds)
-        val clStockVal = computeStockValuationAsOn(toDate, inclusive = true, items = items, allTxns = allTxns, allProds = allProds)
+        val opStockVal = computeStockValuationAsOn(
+            asOnDate = fromDate,
+            inclusive = false,
+            items = items,
+            allTxns = allTxns,
+            allProds = allProds,
+            excludeDeliveryChallans = true
+        )
+        val clStockVal = computeStockValuationAsOn(
+            asOnDate = toDate,
+            inclusive = true,
+            items = items,
+            allTxns = allTxns,
+            allProds = allProds,
+            excludeDeliveryChallans = true
+        )
 
         val netSaleTxbl = grossSaleTxbl - saleRetTxbl
         val netPurchTxbl = grossPurchTxbl - purchRetTxbl
@@ -1707,8 +2143,8 @@ object AccountingEngine {
         val bankBal = banks.sumOf { b -> b.opening + asOnTxns.sumOf { bankImpactOf(it, b.name) } }
         val bankNamesLower = banks.map { it.name.trim().lowercase() }.toSet()
         val unassignedBank = asOnTxns.sumOf { unassignedBankImpactOf(it, bankNamesLower) }
-        val fixedAssetsVal = assets.sumOf { it.value }
-        val loansBal = loans.sumOf { it.balance }
+        val fixedAssetsVal = assetsValueAsOn(assets, allTxns, toDate)
+        val loansBal = loansBalanceAsOn(loans, allTxns, toDate)
         val opStockVal = computeStockValuationAsOn(fromDate, inclusive = false, items = items, allTxns = allTxns, allProds = allProds)
         val clStockVal = computeStockValuationAsOn(toDate, inclusive = true, items = items, allTxns = allTxns, allProds = allProds)
 
@@ -1904,6 +2340,26 @@ object AccountingEngine {
         return gson.toJson(gMap)
     }
 
+    /**
+     * Computes available stock inside a specific godown, matching `applyGodownStockDeltaJson` seeding rules:
+     * when `godownStocksJson` is empty, stock is treated as living in `defaultGodown`.
+     */
+    fun computeAvailableGodownStock(
+        godownStocksJson: String,
+        totalStock: Double,
+        targetGodown: String,
+        defaultGodown: String
+    ): Double {
+        val cleanTarget = targetGodown.trim()
+        if (cleanTarget.isEmpty()) return totalStock
+        val gMap = parseGodownMap(godownStocksJson)
+        if (gMap.isEmpty()) {
+            val cleanDef = defaultGodown.trim().ifBlank { cleanTarget }
+            return if (cleanTarget.equals(cleanDef, ignoreCase = true)) totalStock else 0.0
+        }
+        return gMap.entries.firstOrNull { it.key.trim().equals(cleanTarget, ignoreCase = true) }?.value ?: 0.0
+    }
+
     fun findGodownActiveStockItems(items: List<ItemEntity>, godownName: String): List<Pair<ItemEntity, Double>> {
         val clean = godownName.trim()
         if (clean.isEmpty()) return emptyList()
@@ -2069,7 +2525,50 @@ object AccountingEngine {
             }
         }
 
-        // 6. Cheque Cleared -> Reversing deletes/reverts cheque back to Pending!
+        // 6. Fixed Asset Purchase / Sale rollback symmetry
+        if (txn.type == "Asset Sale") {
+            val link = parseAssetLink(txn.note)
+            if (link != null && link.assetId != 0L) {
+                if (reverse) {
+                    if (dao.getAssetById(link.assetId) == null) {
+                        val snap = parseAssetSnap(txn.note, fallbackFirmId = txn.firmId)
+                        val restored = snap ?: AssetEntity(
+                            id = link.assetId,
+                            firmId = txn.firmId,
+                            name = txn.partyName.removePrefix("Sold Asset:").trim().ifBlank { "Fixed Asset" },
+                            category = "Equipment",
+                            value = if (link.bookValue > 0.0) link.bookValue else txn.total,
+                            date = txn.date
+                        )
+                        dao.insertAsset(restored)
+                    }
+                } else {
+                    dao.getAssetById(link.assetId)?.let { dao.deleteAsset(it) }
+                }
+            }
+        } else if (txn.type == "Asset Purchase") {
+            val link = parseAssetLink(txn.note)
+            if (link != null && link.assetId != 0L) {
+                if (reverse) {
+                    dao.getAssetById(link.assetId)?.let { dao.deleteAsset(it) }
+                } else {
+                    if (dao.getAssetById(link.assetId) == null) {
+                        val snap = parseAssetSnap(txn.note, fallbackFirmId = txn.firmId)
+                        val restored = snap ?: AssetEntity(
+                            id = link.assetId,
+                            firmId = txn.firmId,
+                            name = txn.partyName.removePrefix("Fixed Asset:").trim().ifBlank { "Fixed Asset" },
+                            category = "Equipment",
+                            value = if (link.bookValue > 0.0) link.bookValue else txn.total,
+                            date = txn.date
+                        )
+                        dao.insertAsset(restored)
+                    }
+                }
+            }
+        }
+
+        // 7. Cheque Cleared -> Reversing deletes/reverts cheque back to Pending!
         if (reverse) {
             val cid = parseChequeId(txn.note)
             if (cid != 0L) {
@@ -2199,6 +2698,11 @@ object AccountingEngine {
                     norm = norm.copy(note = encodeGodownTag(norm.note, defGdn))
                 }
             }
+            if (norm.type in INVOICE_TYPES && norm.partyId != 0L && parsePartyGstinTag(norm.note).isBlank()) {
+                dao.getPartyById(norm.partyId)?.gstin?.let { g ->
+                    if (g.isNotBlank()) norm = norm.copy(note = encodePartyGstinTag(norm.note, g))
+                }
+            }
             dao.insertTxn(norm)
             applyEffects(dao, norm, reverse = false)
             if (norm.type in COST_AFFECTING_TXN_TYPES) {
@@ -2215,9 +2719,20 @@ object AccountingEngine {
         openingRates: Map<Long, Double> = emptyMap()
     ): TxnEntity {
         val dao = db.dao()
-        val normNew = normalizeTxn(newRawTxn)
+        var normNew = normalizeTxn(newRawTxn)
         db.withTransaction {
             val latestOld = dao.getTxnById(oldTxn.id) ?: oldTxn
+            if (normNew.type in INVOICE_TYPES) {
+                val liveParty = if (normNew.partyId != 0L) dao.getPartyById(normNew.partyId) else null
+                if (liveParty != null) {
+                    normNew = normNew.copy(note = encodePartyGstinTag(normNew.note, liveParty.gstin))
+                } else {
+                    val preservedGstin = parsePartyGstinTag(normNew.note).ifBlank { parsePartyGstinTag(latestOld.note) }
+                    if (preservedGstin.isNotBlank()) {
+                        normNew = normNew.copy(note = encodePartyGstinTag(normNew.note, preservedGstin))
+                    }
+                }
+            }
             // Preserve linked cheque status when simply editing payment details (not deleting)
             val oldChqId = parseChequeId(latestOld.note)
             applyEffects(dao, latestOld, reverse = true)
@@ -2226,7 +2741,33 @@ object AccountingEngine {
             applyEffects(dao, normNew, reverse = false)
             if (oldChqId != 0L && parseChequeId(normNew.note) == oldChqId) {
                 dao.getChequeById(oldChqId)?.let { chq ->
-                    dao.insertCheque(chq.copy(status = "Cleared", amount = normNew.total, bankName = normNew.bankName))
+                    when (normNew.payMode) {
+                        "Bank / UPI" -> {
+                            dao.insertCheque(
+                                chq.copy(
+                                    status = "Cleared",
+                                    amount = normNew.total,
+                                    bankName = normNew.bankName.ifBlank { chq.bankName }
+                                )
+                            )
+                        }
+                        "Split" -> {
+                            val sp = parseSplitPayment(normNew.note)
+                            if (sp != null && sp.bankAmt > 0.005) {
+                                dao.insertCheque(
+                                    chq.copy(
+                                        status = "Cleared",
+                                        amount = normNew.total,
+                                        bankName = sp.bankName.ifBlank { chq.bankName }
+                                    )
+                                )
+                            }
+                            // Else leave Pending (no bank component) while preserving original bankName
+                        }
+                        else -> {
+                            // Switched away from Bank settlement (e.g. Cash): applyEffects(reverse) already reverted to Pending; preserve original bankName!
+                        }
+                    }
                 }
             }
             if (latestOld.type in COST_AFFECTING_TXN_TYPES || normNew.type in COST_AFFECTING_TXN_TYPES) {
@@ -2276,19 +2817,27 @@ object AccountingEngine {
         destType: String,
         newDate: String,
         customPrefix: String = "",
-        openingRates: Map<Long, Double> = emptyMap()
+        openingRates: Map<Long, Double> = emptyMap(),
+        keepOriginalDoc: Boolean = true,
+        fyStartDate: String = ""
     ): TxnEntity {
         val dao = db.dao()
         val existingTxns = dao.getTxnsForFirm(firm.id)
-        val freshNoNum = nextVoucherNumber(existingTxns, destType, firm.invStart)
         val effPrefix = customPrefix.trim().ifBlank { if (destType == "Sale") firm.invPrefix else "" }
+        val freshNoNum = nextVoucherNumber(existingTxns, destType, firm.invStart, prefix = effPrefix, fyStartDate = fyStartDate)
         val finalNo = if (effPrefix.isNotBlank()) "$effPrefix$freshNoNum" else freshNoNum
         val meta = parseTxnMeta(target.note, "")
-        val cleanNote = com.salab.accounting.ui.encodeTxnNote(
-            meta.copy(userNote = (meta.userNote + " [Converted from ${target.type} #${target.no}]").trim())
+        val preserveSource = keepOriginalDoc && target.type in NON_POSTING_TYPES
+        val srcCleanUserNote = stripInternalTags(meta.userNote)
+        val baseNote = com.salab.accounting.ui.encodeTxnNote(
+            meta.copy(userNote = (srcCleanUserNote + " (From ${target.type} #${target.no})").trim())
         )
+        val withConvTag = encodeTag(baseNote, "CONV_FROM", "${target.id}:${target.type}:${target.no.trim()}")
+        val srcGstin = parsePartyGstinTag(target.note)
+        val cleanNote = if (srcGstin.isNotBlank()) encodePartyGstinTag(withConvTag, srcGstin) else withConvTag
         val converted = normalizeTxn(
             target.copy(
+                id = if (preserveSource) nextId() else target.id,
                 type = destType,
                 no = finalNo,
                 date = newDate.ifBlank { target.date },
@@ -2304,7 +2853,14 @@ object AccountingEngine {
                     savedConverted = savedConverted.copy(note = encodeGodownTag(savedConverted.note, defGdn))
                 }
             }
-            applyEffects(dao, latestOld, reverse = true) // No-op for Quotation/SO/PO; reverses DC cleanly before re-applying as Sale!
+            if (preserveSource) {
+                val taggedSource = latestOld.copy(
+                    note = encodeTag(latestOld.note, "CONV_TO", "$destType#$finalNo")
+                )
+                dao.insertTxn(taggedSource)
+            } else {
+                applyEffects(dao, latestOld, reverse = true) // Reverses DC cleanly before re-applying as Sale!
+            }
             dao.insertTxn(savedConverted)
             applyEffects(dao, savedConverted, reverse = false)
             if (latestOld.type in COST_AFFECTING_TXN_TYPES || savedConverted.type in COST_AFFECTING_TXN_TYPES) {
@@ -3141,16 +3697,19 @@ object AccountingEngine {
         }
     }
 
-    suspend fun deleteLoanWithOptionalRollback(db: AppDatabase, loan: LoanEntity, rollbackLinkedTxns: Boolean) {
+    suspend fun deleteLoanWithOptionalRollback(db: AppDatabase, loan: LoanEntity, rollbackLinkedTxns: Boolean): List<TxnEntity> {
         val dao = db.dao()
+        val deletedTxns = mutableListOf<TxnEntity>()
         db.withTransaction {
             if (rollbackLinkedTxns) {
                 dao.getTxnsForFirm(loan.firmId).filter { parseLoanId(it.note) == loan.id }.forEach { t ->
                     dao.deleteTxn(t)
+                    deletedTxns.add(t)
                 }
             }
             dao.deleteLoan(loan)
         }
+        return deletedTxns
     }
 
     // ---------- FIXED ASSETS (OPENING VS PURCHASED NOW VS SOLD!) ----------
@@ -3179,7 +3738,7 @@ object AccountingEngine {
                         balDue = 0.0,
                         payMode = payMode,
                         bankName = if (payMode == "Bank / UPI") bankName else "",
-                        note = "Asset Purchased [ASSET_ID:${asset.id}] [ASSET_OP:PURCH] [ASSET_BV:${"%.2f".format(java.util.Locale.US, asset.value)}]"
+                        note = "Asset Purchased [ASSET_ID:${asset.id}] [ASSET_OP:PURCH] [ASSET_BV:${"%.2f".format(java.util.Locale.US, asset.value)}] ${encodeAssetSnapTag(asset)}"
                     )
                 )
                 dao.insertTxn(pTxn)
@@ -3209,7 +3768,7 @@ object AccountingEngine {
                 balDue = 0.0,
                 payMode = payMode,
                 bankName = if (payMode == "Bank / UPI") bankName else "",
-                note = "Asset Sold (Book ₹%.0f) [ASSET_ID:${asset.id}] [ASSET_OP:SALE] [ASSET_BV:${"%.2f".format(java.util.Locale.US, asset.value)}]".format(asset.value)
+                note = "Asset Sold (Book ₹%.0f) [ASSET_ID:${asset.id}] [ASSET_OP:SALE] [ASSET_BV:${"%.2f".format(java.util.Locale.US, asset.value)}] ${encodeAssetSnapTag(asset)}".format(asset.value)
             )
         )
         db.withTransaction {
@@ -3218,17 +3777,22 @@ object AccountingEngine {
         }
     }
 
-    suspend fun deleteAssetWithOptionalRollback(db: AppDatabase, asset: AssetEntity, rollbackPurchase: Boolean) {
+    suspend fun deleteAssetWithOptionalRollback(db: AppDatabase, asset: AssetEntity, rollbackPurchase: Boolean): List<TxnEntity> {
         val dao = db.dao()
+        val deletedTxns = mutableListOf<TxnEntity>()
         db.withTransaction {
             if (rollbackPurchase) {
                 dao.getTxnsForFirm(asset.firmId).filter {
                     val l = parseAssetLink(it.note)
                     l != null && l.assetId == asset.id && l.op == "PURCH"
-                }.forEach { dao.deleteTxn(it) }
+                }.forEach { t ->
+                    dao.deleteTxn(t)
+                    deletedTxns.add(t)
+                }
             }
             dao.deleteAsset(asset)
         }
+        return deletedTxns
     }
 
     // ---------- CROSS-TABLE RENAME SYNC (PARTY / BANK / ITEM) ----------
@@ -3244,13 +3808,25 @@ object AccountingEngine {
                     if (t.partyId == party.id && t.type != "Transfer" && t.partyName != party.name) {
                         upd = upd.copy(partyName = party.name); changed = true
                     }
-                    if (t.type == "Transfer" && t.partyName.contains(" → ")) {
-                        val parts = t.partyName.split(" → ")
-                        if (parts.size == 2) {
-                            val p0 = if (parts[0].trim().equals(oldName.trim(), true)) party.name else parts[0].trim()
-                            val p1 = if (parts[1].trim().equals(oldName.trim(), true)) party.name else parts[1].trim()
-                            if (p0 != parts[0].trim() || p1 != parts[1].trim()) {
-                                upd = upd.copy(partyName = "$p0 → $p1"); changed = true
+                    if (t.type == "Transfer") {
+                        val xLink = parsePartyXferLink(t.note)
+                        if (xLink != null && (xLink.fromPartyId == party.id || xLink.toPartyId == party.id)) {
+                            val fromNm = if (xLink.fromPartyId == party.id) party.name
+                            else dao.getPartyById(xLink.fromPartyId)?.name.orEmpty().ifBlank { oldName }
+                            val toNm = if (xLink.toPartyId == party.id) party.name
+                            else dao.getPartyById(xLink.toPartyId)?.name.orEmpty().ifBlank { oldName }
+                            val nextLabel = "$fromNm → $toNm"
+                            if (t.partyName != nextLabel) {
+                                upd = upd.copy(partyName = nextLabel); changed = true
+                            }
+                        } else if (xLink == null && t.partyName.contains(" → ")) {
+                            val parts = t.partyName.split(" → ")
+                            if (parts.size == 2) {
+                                val p0 = if (parts[0].trim().equals(oldName.trim(), true)) party.name else parts[0].trim()
+                                val p1 = if (parts[1].trim().equals(oldName.trim(), true)) party.name else parts[1].trim()
+                                if (p0 != parts[0].trim() || p1 != parts[1].trim()) {
+                                    upd = upd.copy(partyName = "$p0 → $p1"); changed = true
+                                }
                             }
                         }
                     }
@@ -3274,13 +3850,22 @@ object AccountingEngine {
                     var upd = t
                     var changed = false
                     if (t.bankName.equals(oldName, true)) { upd = upd.copy(bankName = bank.name); changed = true }
-                    if (t.type == "Bank Transfer" && t.partyName.contains(" → ")) {
-                        val parts = t.partyName.split(" → ")
-                        if (parts.size == 2) {
-                            val p0 = if (parts[0].trim().equals(oldName.trim(), true)) bank.name else parts[0].trim()
-                            val p1 = if (parts[1].trim().equals(oldName.trim(), true)) bank.name else parts[1].trim()
-                            if (p0 != parts[0].trim() || p1 != parts[1].trim()) {
-                                upd = upd.copy(partyName = "$p0 → $p1"); changed = true
+                    if (t.type == "Bank Transfer") {
+                        parseBankTransferLink(t)?.let { (fromLbl, toLbl) ->
+                            val p0 = if (fromLbl.equals(oldName.trim(), true)) bank.name else fromLbl
+                            val p1 = if (toLbl.equals(oldName.trim(), true)) bank.name else toLbl
+                            if (p0 != fromLbl || p1 != toLbl) {
+                                val nextNote = encodeTag(upd.note, "BXFER", "${b64Enc(p0)}:${b64Enc(p1)}")
+                                upd = upd.copy(partyName = "$p0 → $p1", note = nextNote)
+                                changed = true
+                            }
+                        }
+                    }
+                    if (t.payMode == "Split") {
+                        parseSplitPayment(upd.note)?.let { sp ->
+                            if (sp.bankName.trim().equals(oldName.trim(), true)) {
+                                upd = upd.copy(note = encodeTag(upd.note, "SPLIT_PAY", "${"%.2f".format(Locale.US, sp.cashAmt)}:${"%.2f".format(Locale.US, sp.bankAmt)}:${b64Enc(bank.name.trim())}"))
+                                changed = true
                             }
                         }
                     }
@@ -3414,7 +3999,14 @@ object AccountingEngine {
         val unassignedOnlyTxns = txns.filter { isUnassignedBankTxn(it) }
         val unassignedNet = txns.sumOf { unassignedBankImpactOf(it, bankNamesLower) }
         val orphanedBanks = txns.count { t ->
-            t.payMode == "Bank / UPI" && t.bankName.isNotBlank() && t.bankName.trim().lowercase() !in bankNamesLower
+            when (t.payMode) {
+                "Bank / UPI" -> t.bankName.isNotBlank() && t.bankName.trim().lowercase() !in bankNamesLower
+                "Split" -> {
+                    val sp = parseSplitPayment(t.note)
+                    sp != null && sp.bankAmt > 0.005 && sp.bankName.isNotBlank() && sp.bankName.trim().lowercase() !in bankNamesLower
+                }
+                else -> false
+            }
         }
         val unassignedTxns = unassignedOnlyTxns
         val badPayRows = txns.count { t ->
@@ -3512,6 +4104,18 @@ object AccountingEngine {
                     val orphaned = upd.bankName.isNotBlank() && upd.bankName.trim().lowercase() !in bankNamesLower
                     if (isUnassignedBankTxn(upd) || orphaned) {
                         upd = upd.copy(bankName = defaultBankName); changed = true
+                    }
+                } else if (!defaultBankName.isNullOrBlank() && upd.payMode == "Split") {
+                    val sp = parseSplitPayment(upd.note)
+                    if (sp != null && sp.bankAmt > 0.005) {
+                        val orphaned = sp.bankName.isNotBlank() && sp.bankName.trim().lowercase() !in bankNamesLower
+                        if (sp.bankName.isBlank() || orphaned) {
+                            upd = upd.copy(
+                                bankName = defaultBankName,
+                                note = encodeTag(upd.note, "SPLIT_PAY", "${"%.2f".format(Locale.US, sp.cashAmt)}:${"%.2f".format(Locale.US, sp.bankAmt)}:${b64Enc(defaultBankName.trim())}")
+                            )
+                            changed = true
+                        }
                     }
                 }
                 if (changed) {
