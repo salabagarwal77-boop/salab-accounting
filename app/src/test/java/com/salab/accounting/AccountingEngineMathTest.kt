@@ -9,9 +9,13 @@ import com.salab.accounting.data.ReportDataset
 import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
 import java.io.File
+import com.salab.accounting.data.AssetEntity
 import com.salab.accounting.data.ItemEntity
+import com.salab.accounting.data.LoanEntity
+import com.salab.accounting.data.PartyEntity
 import com.salab.accounting.data.TxnEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -808,5 +812,536 @@ class AccountingEngineMathTest {
 
         assertTrue(AccountingEngine.findGodownActiveStockItems(listOf(i1, i3), "Shop").isEmpty())
         assertTrue(AccountingEngine.findGodownActiveStockItems(listOf(i1, i2), "   ").isEmpty())
+    }
+
+    @Test
+    fun billTaxPct_appliesOnNetTaxableNotTaxInclusiveTotal() {
+        val lines = """[{"itemId":1,"name":"Cotton Box","qty":10,"rate":112,"taxable":1000,"tax":120,"gst":12,"total":1120}]"""
+        val txn = TxnEntity(
+            id = 9001L,
+            firmId = 1L,
+            type = "Sale",
+            no = "1",
+            date = "2026-04-10",
+            total = 1170.0,
+            itemsJson = lines,
+            note = "[TXNTX:5.00]"
+        )
+        val b = AccountingEngine.effectiveBillTaxBreakdown(txn)
+        assertEquals(1000.0, b.netTaxable, 0.001)
+        assertEquals(50.0, b.billTaxExtra, 0.001)
+        assertEquals(170.0, b.netTax, 0.001)
+    }
+
+    @Test
+    fun pnl_excludesUnbilledDeliveryChallanFromCogsDistortion() {
+        val item = ItemEntity(id = 10L, firmId = 1L, name = "Bloomer", purchRate = 100.0, saleRate = 150.0, stock = 6.0)
+        val purch = TxnEntity(
+            id = 1L, firmId = 1L, type = "Purchase", no = "P1", date = "2026-04-01",
+            total = 1000.0,
+            itemsJson = """[{"itemId":10,"name":"Bloomer","qty":10,"rate":100,"taxable":1000,"tax":0,"gst":0,"total":1000}]"""
+        )
+        val dc = TxnEntity(
+            id = 2L, firmId = 1L, type = "Delivery Challan", no = "DC1", date = "2026-04-05",
+            total = 600.0,
+            itemsJson = """[{"itemId":10,"name":"Bloomer","qty":4,"rate":150,"taxable":600,"tax":0,"gst":0,"total":600}]"""
+        )
+        val pnl = AccountingEngine.computePnLSummary("2026-04-01", "2026-04-30", listOf(item), listOf(purch, dc), emptyList())
+        assertEquals(1000.0, pnl.closingStockVal, 0.001)
+        assertEquals(0.0, pnl.cogs, 0.001)
+        assertEquals(0.0, pnl.grossProfit, 0.001)
+    }
+
+    @Test
+    fun computeStockValuationAsOn_usesHistoricalPurchaseCostNotLatestRate() {
+        val item = ItemEntity(id = 20L, firmId = 1L, name = "Elastic", purchRate = 200.0, stock = 20.0)
+        val janPurch = TxnEntity(
+            id = 1L, firmId = 1L, type = "Purchase", no = "1", date = "2026-01-05",
+            total = 1000.0,
+            itemsJson = """[{"itemId":20,"name":"Elastic","qty":10,"rate":100,"taxable":1000,"tax":0,"gst":0,"total":1000}]"""
+        )
+        val febPurch = TxnEntity(
+            id = 2L, firmId = 1L, type = "Purchase", no = "2", date = "2026-02-05",
+            total = 2000.0,
+            itemsJson = """[{"itemId":20,"name":"Elastic","qty":10,"rate":200,"taxable":2000,"tax":0,"gst":0,"total":2000}]"""
+        )
+        val valJan = AccountingEngine.computeStockValuationAsOn("2026-01-31", true, listOf(item), listOf(janPurch, febPurch), emptyList())
+        val valFeb = AccountingEngine.computeStockValuationAsOn("2026-02-28", true, listOf(item), listOf(janPurch, febPurch), emptyList())
+        assertEquals(1000.0, valJan, 0.01)
+        assertEquals(3000.0, valFeb, 0.01)
+    }
+
+    @Test
+    fun assetsAndLoansAsOn_reversePostCutoffMovements() {
+        val loanJan = LoanEntity(id = 1L, firmId = 1L, title = "CC Loan", principal = 10000.0, balance = 7000.0, date = "2026-01-01")
+        val loanMar = LoanEntity(id = 2L, firmId = 1L, title = "New Loan", principal = 5000.0, balance = 5000.0, date = "2026-03-01")
+        val emiFeb = TxnEntity(
+            id = 10L, firmId = 1L, type = "Loan EMI", date = "2026-02-15", total = 3200.0, paidAmt = 3200.0,
+            note = "[LOAN_ID:1] [LOAN_PRIN:3000.00] [LOAN_INT:200.00]"
+        )
+        assertEquals(10000.0, AccountingEngine.loansBalanceAsOn(listOf(loanJan, loanMar), listOf(emiFeb), "2026-01-31"), 0.01)
+        assertEquals(7000.0, AccountingEngine.loansBalanceAsOn(listOf(loanJan, loanMar), listOf(emiFeb), "2026-02-28"), 0.01)
+
+        val soldAsset = AssetEntity(id = 5L, firmId = 1L, name = "Machine A", value = 50000.0, date = "2026-01-10")
+        val activeMar = AssetEntity(id = 6L, firmId = 1L, name = "Printer B", value = 12000.0, date = "2026-03-05")
+        val saleFeb = TxnEntity(
+            id = 11L, firmId = 1L, type = "Asset Sale", date = "2026-02-20", total = 45000.0, paidAmt = 45000.0,
+            note = "Asset Sold [ASSET_ID:5] [ASSET_OP:SALE] [ASSET_BV:50000.00] ${AccountingEngine.encodeAssetSnapTag(soldAsset)}"
+        )
+        assertEquals(50000.0, AccountingEngine.assetsValueAsOn(listOf(activeMar), listOf(saleFeb), "2026-01-31"), 0.01)
+        assertEquals(0.0, AccountingEngine.assetsValueAsOn(listOf(activeMar), listOf(saleFeb), "2026-02-28"), 0.01)
+        assertEquals(12000.0, AccountingEngine.assetsValueAsOn(listOf(activeMar), listOf(saleFeb), "2026-03-31"), 0.01)
+    }
+
+    @Test
+    fun structuredAdjustDirAndBankTransferTags_handleArrowsInBankNames() {
+        val adjNeg = TxnEntity(
+            id = 1L, firmId = 1L, type = "Cash Adjust", partyName = "Cash Adjust", total = 250.0, paidAmt = 250.0,
+            note = AccountingEngine.encodeAdjustDirTag("tea", isAdd = false)
+        )
+        assertTrue(AccountingEngine.isNegativeAdjust(adjNeg))
+        assertEquals(-250.0, AccountingEngine.cashImpactOf(adjNeg), 0.001)
+
+        val trickyBank = "HDFC → Main"
+        val bxfer = TxnEntity(
+            id = 2L, firmId = 1L, type = "Bank Transfer", partyName = "Cash → $trickyBank", total = 1500.0, paidAmt = 1500.0,
+            note = AccountingEngine.encodeBankTransferTag("Cash", trickyBank)
+        )
+        assertEquals(-1500.0, AccountingEngine.cashImpactOf(bxfer), 0.001)
+        assertEquals(1500.0, AccountingEngine.bankImpactOf(bxfer, trickyBank), 0.001)
+        assertEquals("Cash" to trickyBank, AccountingEngine.parseBankTransferLink(bxfer))
+    }
+
+    @Test
+    fun splitPayment_splitsCashAndBankAndDetectsUnassignedBank() {
+        val sale = TxnEntity(
+            id = 50L, firmId = 1L, type = "Sale", payMode = "Split", total = 1000.0, paidAmt = 700.0, balDue = 300.0,
+            bankName = "HDFC",
+            note = AccountingEngine.encodeSplitPayTag(300.0, 400.0, "HDFC")
+        )
+        assertEquals(300.0, AccountingEngine.cashImpactOf(sale), 0.001)
+        assertEquals(400.0, AccountingEngine.bankImpactOf(sale, "HDFC"), 0.001)
+        assertEquals(0.0, AccountingEngine.bankImpactOf(sale, "SBI"), 0.001)
+        assertFalse(AccountingEngine.isUnassignedBankTxn(sale, setOf("hdfc")))
+        assertTrue(AccountingEngine.isUnassignedBankTxn(sale, setOf("sbi")))
+        assertEquals(400.0, AccountingEngine.unassignedBankImpactOf(sale, setOf("sbi")), 0.001)
+    }
+
+    @Test
+    fun nextVoucherNumber_respectsPrefixAndFyStartDate() {
+        val txns = listOf(
+            TxnEntity(id = 1L, firmId = 1L, type = "Sale", no = "INV-12", date = "2025-11-10"),
+            TxnEntity(id = 2L, firmId = 1L, type = "Sale", no = "OM-3", date = "2026-04-02"),
+            TxnEntity(id = 3L, firmId = 1L, type = "Sale", no = "INV-2", date = "2026-04-05")
+        )
+        assertEquals("3", AccountingEngine.nextVoucherNumber(txns, "Sale", invStart = 1, prefix = "INV-", fyStartDate = "2026-04-01"))
+        assertEquals("4", AccountingEngine.nextVoucherNumber(txns, "Sale", invStart = 1, prefix = "OM-", fyStartDate = "2026-04-01"))
+        assertEquals("13", AccountingEngine.nextVoucherNumber(txns, "Sale", invStart = 1, prefix = "INV-", fyStartDate = ""))
+        assertEquals("2026-04-01", AccountingEngine.fyStartDateFromLabel("FY26-27"))
+    }
+
+    @Test
+    fun gstinValidation_checksExact15CharFormatAndStateCodes() {
+        assertTrue(AccountingEngine.isValidGstin("09BRZPA7477E1Z5"))
+        assertTrue(AccountingEngine.isValidGstin("07abcde1234f1z5")) // normalized uppercase
+        assertTrue(AccountingEngine.isValidGstin("27AAACH7409R1ZZ"))
+        assertFalse(AccountingEngine.isValidGstin("09ABCDE1234"))     // 11 chars — incomplete
+        assertFalse(AccountingEngine.isValidGstin("00ABCDE1234F1Z5")) // invalid state code 00
+        assertFalse(AccountingEngine.isValidGstin("09ABCDE1234F1X5")) // 14th char must be Z
+        assertFalse(AccountingEngine.isValidGstin("09ABCDE1234F0Z5")) // 13th char cannot be 0
+        assertEquals("09BRZPA7477E1Z5", AccountingEngine.normalizeGstin(" 09brzpa7477e1z5 "))
+    }
+
+    @Test
+    fun partyGstinSnapshot_fallsBackWhenPartyDeletedAndStripsFromNote() {
+        val base = "Urgent delivery"
+        val tagged = AccountingEngine.encodePartyGstinTag(base, "09brzpa7477e1z5")
+        assertEquals("09BRZPA7477E1Z5", AccountingEngine.parsePartyGstinTag(tagged))
+        assertEquals(base, AccountingEngine.stripInternalTags(tagged))
+
+        val txn = TxnEntity(id = 1L, firmId = 1L, type = "Sale", partyId = 99L, partyName = "Deleted Trader", note = tagged)
+        // Deleted party (not in map) -> snapshot keeps B2B intact
+        assertEquals("09BRZPA7477E1Z5", AccountingEngine.resolvePartyGstinForTxn(txn, emptyMap()))
+
+        // Live party takes priority over stale snapshot
+        val live = PartyEntity(id = 99L, firmId = 1L, name = "Updated Trader", gstin = "07ABCDE1234F1Z5")
+        assertEquals("07ABCDE1234F1Z5", AccountingEngine.resolvePartyGstinForTxn(txn, mapOf(99L to live)))
+
+        // Clearing PGSTIN tag removes it cleanly
+        val cleared = AccountingEngine.encodePartyGstinTag(tagged, "")
+        assertEquals("", AccountingEngine.parsePartyGstinTag(cleared))
+        assertEquals(base, cleared)
+    }
+
+    @Test
+    fun splitCgstSgst_handlesOddPaiseSymmetricallyForSaleAndReturn() {
+        val (cp, sp) = AccountingEngine.splitCgstSgst(1.01)
+        assertEquals(0.51, cp, 0.0001)
+        assertEquals(0.50, sp, 0.0001)
+        assertEquals(1.01, AccountingEngine.round2(cp + sp), 0.0001)
+
+        val (cn, sn) = AccountingEngine.splitCgstSgst(-1.01)
+        assertEquals(-0.51, cn, 0.0001)
+        assertEquals(-0.50, sn, 0.0001)
+        assertEquals(0.0, AccountingEngine.round2(cp + cn), 0.0001)
+        assertEquals(0.0, AccountingEngine.round2(sp + sn), 0.0001)
+
+        val (cz, sz) = AccountingEngine.splitCgstSgst(0.0)
+        assertEquals(0.0, cz, 0.0001)
+        assertEquals(0.0, sz, 0.0001)
+    }
+
+    @Test
+    fun effectiveBillTaxBreakdown_emptyLinesAndBillTaxExtraIntraSplit() {
+        val emptySale = TxnEntity(id = 1L, firmId = 1L, type = "Sale", total = 500.0, extraCharge = 20.0, roundOff = 0.0, itemsJson = "[]")
+        val bEmpty = AccountingEngine.effectiveBillTaxBreakdown(emptySale)
+        assertEquals(480.0, bEmpty.netTaxable, 0.001)
+        assertEquals(0.0, bEmpty.netTax, 0.001)
+
+        val oddExtra = TxnEntity(
+            id = 2L, firmId = 1L, type = "Sale", total = 101.01, isInterState = false,
+            itemsJson = """[{"itemId":1,"name":"S","qty":1,"rate":100,"taxable":100,"tax":0,"gst":0,"total":100}]""",
+            note = "[TXNTX:1.01]"
+        )
+        val bExtra = AccountingEngine.effectiveBillTaxBreakdown(oddExtra)
+        assertEquals(1.01, bExtra.billTaxExtra, 0.001)
+        assertEquals(1.01, bExtra.netTax, 0.001)
+        assertEquals(0.51, bExtra.cgst, 0.001)
+        assertEquals(0.50, bExtra.sgst, 0.001)
+    }
+
+    @Test
+    fun isNegativeAdjust_handlesLegacyAndStructuredDirTag() {
+        val legacyNeg = TxnEntity(id = 1L, firmId = 1L, type = "Cash Adjust", partyName = "Cash Adjust (-)", total = 100.0)
+        val legacyBracket = TxnEntity(id = 2L, firmId = 1L, type = "Bank Adjust", partyName = "Bank Adjust", note = "[-] fee", total = 50.0)
+        val dirNeg = TxnEntity(id = 3L, firmId = 1L, type = "Cash Adjust", partyName = "Shortage", note = AccountingEngine.encodeAdjustDirTag("audit", isAdd = false), total = 75.0)
+        val dirPos = TxnEntity(id = 4L, firmId = 1L, type = "Cash Adjust", partyName = "Owner (-) note", note = AccountingEngine.encodeAdjustDirTag("deposit", isAdd = true), total = 200.0)
+
+        assertTrue(AccountingEngine.isNegativeAdjust(legacyNeg))
+        assertTrue(AccountingEngine.isNegativeAdjust(legacyBracket))
+        assertTrue(AccountingEngine.isNegativeAdjust(dirNeg))
+        assertFalse(AccountingEngine.isNegativeAdjust(dirPos))
+    }
+
+    @Test
+    fun resolvePartyGstinForTxn_prefersIdThenSnapshotThenLegacyName() {
+        val p1 = PartyEntity(id = 1L, firmId = 1L, name = "Alpha Traders", gstin = "09ABCDE1234F1Z5")
+        val p2 = PartyEntity(id = 2L, firmId = 1L, name = "Old Name", gstin = "07XYZAB1234C1Z2")
+        val byId = mapOf(1L to p1, 2L to p2)
+        val byName = mapOf("alpha traders" to p1, "old name" to p2)
+
+        // Legacy bill saved with partyId = 0L resolves by name
+        val legacy = TxnEntity(id = 10L, firmId = 1L, type = "Sale", partyId = 0L, partyName = "alpha traders")
+        assertEquals("09ABCDE1234F1Z5", AccountingEngine.resolvePartyGstinForTxn(legacy, byId, byName))
+
+        // Deleted partyId = 77L with snapshot does NOT accidentally grab a different party with same name
+        val deletedWithSnap = TxnEntity(
+            id = 11L, firmId = 1L, type = "Sale", partyId = 77L, partyName = "Alpha Traders",
+            note = AccountingEngine.encodePartyGstinTag("", "27AAACH7409R1ZZ")
+        )
+        assertEquals("27AAACH7409R1ZZ", AccountingEngine.resolvePartyGstinForTxn(deletedWithSnap, byId, byName))
+    }
+
+    @Test
+    fun formatPayModeDisplay_formatsSplitCashBankAndLegacyModes() {
+        val splitFull = TxnEntity(
+            id = 1L, firmId = 1L, type = "Sale", payMode = "Split",
+            note = AccountingEngine.encodeSplitPayTag(300.0, 450.5, "HDFC")
+        )
+        assertEquals("Split (Cash ₹300 + Bank ₹450.50 HDFC)", AccountingEngine.formatPayModeDisplay(splitFull))
+        assertEquals("Split (Cash Rs.300 + Bank Rs.450.50)", AccountingEngine.formatPayModeDisplay(splitFull, currencySymbol = "Rs.", includeBankName = false))
+
+        val bankMode = TxnEntity(id = 2L, firmId = 1L, type = "Payment-In", payMode = "Bank / UPI", bankName = "ICICI")
+        assertEquals("Bank / UPI (ICICI)", AccountingEngine.formatPayModeDisplay(bankMode))
+        assertEquals("Bank / UPI", AccountingEngine.formatPayModeDisplay(bankMode, includeBankName = false))
+
+        val cashMode = TxnEntity(id = 3L, firmId = 1L, type = "Sale", payMode = "Cash")
+        assertEquals("Cash", AccountingEngine.formatPayModeDisplay(cashMode))
+
+        val legacySplitNoTag = TxnEntity(id = 4L, firmId = 1L, type = "Sale", payMode = "Split", note = "")
+        assertEquals("Split", AccountingEngine.formatPayModeDisplay(legacySplitNoTag))
+    }
+
+    @Test
+    fun stripInternalTags_cleansAllPhase96To98TagsIncludingPgstinAndSplitPay() {
+        val note = listOf(
+            "Urgent bill",
+            AccountingEngine.encodeAdjustDirTag("", false),
+            AccountingEngine.encodeBankTransferTag("Cash", "HDFC → Main"),
+            AccountingEngine.encodeSplitPayTag(100.0, 200.0, "SBI"),
+            AccountingEngine.encodePartyGstinTag("", "09BRZPA7477E1Z5"),
+            "[CONV_FROM:12:Quotation:Q-1]",
+            "[CONV_TO:Sale#INV-5]",
+            "[BILL_ALLOC:101=500.00]"
+        ).filter { it.isNotBlank() }.joinToString(" ")
+        assertEquals("Urgent bill", AccountingEngine.stripInternalTags(note))
+        assertEquals("", AccountingEngine.stripInternalTags(AccountingEngine.encodeAdjustDirTag("", true)))
+    }
+
+    @Test
+    fun encodeAdjustDirTag_preservesSignForFyCloseOpeningEntries() {
+        val negCash = TxnEntity(
+            id = 1L, firmId = 1L, type = "Cash Adjust", no = "OP-1",
+            partyName = "Custom Renamed Opening",
+            total = 250.0, paidAmt = 250.0, payMode = "Cash",
+            note = AccountingEngine.encodeAdjustDirTag("Brought forward from FY25-26", false)
+        )
+        assertTrue(AccountingEngine.isNegativeAdjust(negCash))
+        assertEquals(-250.0, AccountingEngine.cashImpactOf(negCash), 0.001)
+        assertEquals("Brought forward from FY25-26", AccountingEngine.stripInternalTags(negCash.note))
+
+        val posBank = TxnEntity(
+            id = 2L, firmId = 1L, type = "Bank Adjust", no = "OP-B1",
+            partyName = "Opening Bank (-)",
+            total = 500.0, paidAmt = 500.0, payMode = "Bank / UPI", bankName = "HDFC",
+            note = AccountingEngine.encodeAdjustDirTag("Unassigned Bank/UPI brought forward from FY25-26", true)
+        )
+        assertFalse(AccountingEngine.isNegativeAdjust(posBank))
+        assertEquals(500.0, AccountingEngine.bankImpactOf(posBank, "HDFC"), 0.001)
+    }
+
+    @Test
+    fun splitCgstSgst_exactIntegerPaiseAndNoNegativeZero() {
+        assertEquals(0.52 to 0.51, AccountingEngine.splitCgstSgst(1.03))
+        assertEquals(-0.52 to -0.51, AccountingEngine.splitCgstSgst(-1.03))
+        assertEquals(0.01 to 0.0, AccountingEngine.splitCgstSgst(0.01))
+        val (cz, sz) = AccountingEngine.splitCgstSgst(-0.004)
+        assertEquals(0.0, cz, 0.0)
+        assertEquals(0.0, sz, 0.0)
+        assertFalse(java.lang.Double.doubleToRawLongBits(cz) == java.lang.Double.doubleToRawLongBits(-0.0))
+        assertFalse(java.lang.Double.doubleToRawLongBits(sz) == java.lang.Double.doubleToRawLongBits(-0.0))
+    }
+
+    @Test
+    fun splitPaymentInOut_withDiscountAndBillAlloc_impactsPartyCashBankAndPendingBills() {
+        val sale = TxnEntity(
+            id = 501L, firmId = 1L, type = "Sale", date = "2026-12-01",
+            partyId = 7L, partyName = "Sharma Store", total = 1500.0, paidAmt = 0.0, balDue = 1500.0, no = "INV-1"
+        )
+        val payNote = listOf(
+            "Part cash + UPI",
+            "[PDISC:100.00]",
+            AccountingEngine.encodeSplitPayTag(400.0, 600.0, "HDFC"),
+            AccountingEngine.encodeBillAllocTag(mapOf(501L to 1100.0))
+        ).joinToString(" ")
+        val payIn = TxnEntity(
+            id = 502L, firmId = 1L, type = "Payment-In", date = "2026-12-10",
+            partyId = 7L, partyName = "Sharma Store", total = 1000.0, paidAmt = 1000.0, balDue = 0.0,
+            payMode = "Split", bankName = "HDFC", note = payNote
+        )
+        assertEquals(-1100.0, AccountingEngine.partyBalanceDelta(payIn), 0.001)
+        assertEquals(400.0, AccountingEngine.cashImpactOf(payIn), 0.001)
+        assertEquals(600.0, AccountingEngine.bankImpactOf(payIn, "HDFC"), 0.001)
+        assertEquals(0.0, AccountingEngine.bankImpactOf(payIn, "SBI"), 0.001)
+        assertFalse(AccountingEngine.isUnassignedBankTxn(payIn, setOf("hdfc")))
+        assertEquals("Split (Cash ₹400 + Bank ₹600 HDFC)", AccountingEngine.formatPayModeDisplay(payIn))
+        assertEquals("Part cash + UPI", AccountingEngine.stripInternalTags(payIn.note))
+
+        val pending = AccountingEngine.computePendingBills(7L, true, listOf(sale, payIn), "2026-12-28")
+        assertEquals(1, pending.size)
+        assertEquals(400.0, pending[0].remainingDue, 0.001)
+    }
+
+    @Test
+    fun splitExpenseAndOtherIncome_splitCashAndBankAndDetectUnassignedBank() {
+        val exp = TxnEntity(
+            id = 601L, firmId = 1L, type = "Expense", date = "2026-12-20",
+            partyName = "Tea & Diesel", total = 1200.0, paidAmt = 1200.0,
+            payMode = "Split", bankName = "", note = AccountingEngine.encodeSplitPayTag(500.0, 700.0, "")
+        )
+        assertEquals(-500.0, AccountingEngine.cashImpactOf(exp), 0.001)
+        assertEquals(-700.0, AccountingEngine.unassignedBankImpactOf(exp, setOf("hdfc")), 0.001)
+        assertTrue(AccountingEngine.isUnassignedBankTxn(exp, setOf("hdfc")))
+
+        val inc = TxnEntity(
+            id = 602L, firmId = 1L, type = "Other Income", date = "2026-12-21",
+            partyName = "Scrap Sale", total = 900.0, paidAmt = 900.0,
+            payMode = "Split", bankName = "ICICI", note = AccountingEngine.encodeSplitPayTag(300.0, 600.0, "ICICI")
+        )
+        assertEquals(300.0, AccountingEngine.cashImpactOf(inc), 0.001)
+        assertEquals(600.0, AccountingEngine.bankImpactOf(inc, "ICICI"), 0.001)
+        assertFalse(AccountingEngine.isUnassignedBankTxn(inc, setOf("icici")))
+    }
+
+    @Test
+    fun splitPayment_cashOnlyZeroBankDoesNotFlagUnassignedBank() {
+        val payOut = TxnEntity(
+            id = 701L, firmId = 1L, type = "Payment-Out", date = "2026-12-25",
+            partyId = 3L, partyName = "Raw Supplier", total = 850.0, paidAmt = 850.0,
+            payMode = "Split", bankName = "", note = AccountingEngine.encodeSplitPayTag(850.0, 0.0, "")
+        )
+        assertEquals(850.0, AccountingEngine.partyBalanceDelta(payOut), 0.001)
+        assertEquals(-850.0, AccountingEngine.cashImpactOf(payOut), 0.001)
+        assertEquals(0.0, AccountingEngine.bankImpactOf(payOut, "HDFC"), 0.001)
+        assertFalse(AccountingEngine.isUnassignedBankTxn(payOut, setOf("hdfc")))
+        assertEquals("Split (Cash ₹850)", AccountingEngine.formatPayModeDisplay(payOut))
+    }
+
+    @Test
+    fun parseFiniteDoubleOrNull_rejectsBlankNaNInfinityAndMalformedText() {
+        assertEquals(12.5, AccountingEngine.parseFiniteDoubleOrNull("12.5") ?: -1.0, 0.0001)
+        assertEquals(0.0, AccountingEngine.parseFiniteDoubleOrNull(" 0 ") ?: -1.0, 0.0001)
+        assertEquals(-4.2, AccountingEngine.parseFiniteDoubleOrNull("-4.2") ?: 0.0, 0.0001)
+        assertEquals(null, AccountingEngine.parseFiniteDoubleOrNull(""))
+        assertEquals(null, AccountingEngine.parseFiniteDoubleOrNull("."))
+        assertEquals(null, AccountingEngine.parseFiniteDoubleOrNull("-"))
+        assertEquals(null, AccountingEngine.parseFiniteDoubleOrNull("abc"))
+        assertEquals(null, AccountingEngine.parseFiniteDoubleOrNull("NaN"))
+        assertEquals(null, AccountingEngine.parseFiniteDoubleOrNull("Infinity"))
+        assertEquals(null, AccountingEngine.parseFiniteDoubleOrNull("-Infinity"))
+    }
+
+    @Test
+    fun computeSafeBomSyncFactor_preventsZeroWipeOnCorruptBomOutQty() {
+        val (outNormal, fNormal) = AccountingEngine.computeSafeBomSyncFactor(10.0, 25.0)
+        assertEquals(10.0, outNormal, 0.0001)
+        assertEquals(0.4, fNormal, 0.0001)
+
+        val (outZero, fZero) = AccountingEngine.computeSafeBomSyncFactor(0.0, 15.0)
+        assertEquals(15.0, outZero, 0.0001)
+        assertEquals(1.0, fZero, 0.0001)
+
+        val (outNeg, fNeg) = AccountingEngine.computeSafeBomSyncFactor(-5.0, 8.0)
+        assertEquals(8.0, outNeg, 0.0001)
+        assertEquals(1.0, fNeg, 0.0001)
+
+        val (outNan, fNan) = AccountingEngine.computeSafeBomSyncFactor(Double.NaN, 12.0)
+        assertEquals(12.0, outNan, 0.0001)
+        assertEquals(1.0, fNan, 0.0001)
+
+        val (outBadBatch, fBadBatch) = AccountingEngine.computeSafeBomSyncFactor(10.0, 0.0)
+        assertEquals(1.0, outBadBatch, 0.0001)
+        assertEquals(1.0, fBadBatch, 0.0001)
+    }
+
+    @Test
+    fun prodUserNote_roundTripsThroughEncodeProdFullNoteAndStripInternalTags() {
+        val note = AccountingEngine.encodeProdFullNote(
+            baseNote = "Lot #42 checked by supervisor",
+            used = listOf(AccountingEngine.ProdUsedItem(itemId = 1L, qty = 5.0, isFg = false)),
+            extraOverhead = 250.0,
+            variantName = "70",
+            payMode = "Cash",
+            bankName = "",
+            matsUsedForBatch = emptyList(),
+            extrasForBatch = emptyList()
+        )
+        assertTrue(note.contains("[USED:"))
+        assertTrue(note.contains("[MFG_OH:250.00]"))
+        assertEquals("Lot #42 checked by supervisor", AccountingEngine.stripInternalTags(note))
+        assertEquals("Lot #42 checked by supervisor", AccountingEngine.stripInternalTags(AccountingEngine.encodeGodownTag(note, "Main Godown")))
+    }
+
+    @Test
+    fun batchDisplayFactor_andNormalizeScaledValue_preserveTinyChemicalRatios() {
+        val fTiny = AccountingEngine.computeBatchDisplayFactor(0.001, 10.0)
+        assertEquals(0.0001, fTiny, 1e-10)
+        // Old coerceAtLeast(0.001) bug made 0.005 / 0.001 = 5 instead of 50!
+        assertEquals(50.0, AccountingEngine.normalizeScaledBatchValue(0.005, fTiny), 1e-6)
+
+        assertEquals(1.0, AccountingEngine.computeBatchDisplayFactor(0.0, 10.0), 1e-9)
+        assertEquals(1.0, AccountingEngine.computeBatchDisplayFactor(5.0, 0.0), 1e-9)
+        assertEquals(1.0, AccountingEngine.computeBatchDisplayFactor(Double.NaN, 10.0), 1e-9)
+        assertEquals(0.0, AccountingEngine.normalizeScaledBatchValue(Double.POSITIVE_INFINITY, 2.0), 1e-9)
+    }
+
+    @Test
+    fun computeAvailableGodownStock_matchesSeedingAndCaseInsensitiveLookup() {
+        // Empty map: total stock belongs to default godown, other godowns are 0
+        assertEquals(50.0, AccountingEngine.computeAvailableGodownStock("{}", 50.0, "Main Godown", "Main Godown"), 0.001)
+        assertEquals(0.0, AccountingEngine.computeAvailableGodownStock("{}", 50.0, "Shop", "Main Godown"), 0.001)
+
+        // Populated map: case-insensitive match, missing key returns 0
+        val gJson = """{"Main Godown":12.5,"Shop":37.5}"""
+        assertEquals(12.5, AccountingEngine.computeAvailableGodownStock(gJson, 50.0, "main godown", "Main Godown"), 0.001)
+        assertEquals(37.5, AccountingEngine.computeAvailableGodownStock(gJson, 50.0, "SHOP", "Main Godown"), 0.001)
+        assertEquals(0.0, AccountingEngine.computeAvailableGodownStock(gJson, 50.0, "Warehouse", "Main Godown"), 0.001)
+
+        // Blank target godown falls back to total stock
+        assertEquals(50.0, AccountingEngine.computeAvailableGodownStock(gJson, 50.0, "", "Main Godown"), 0.001)
+    }
+
+    @Test
+    fun convertRmSecondaryToBase_preservesTotalCostAndHandlesPrimaryUnit() {
+        // 500 Grm @ ₹0.20/Grm (1 Kg = 1000 Grm) -> 0.5 Kg @ ₹200/Kg (total ₹100)
+        val (bq, br) = AccountingEngine.convertRmSecondaryToBase(500.0, 0.20, 1000.0, usingSecondaryUnit = true)
+        assertEquals(0.5, bq, 1e-6)
+        assertEquals(200.0, br, 1e-6)
+        assertEquals(100.0, bq * br, 1e-6)
+
+        // Primary unit untouched
+        val (pq, pr) = AccountingEngine.convertRmSecondaryToBase(2.5, 180.0, 1000.0, usingSecondaryUnit = false)
+        assertEquals(2.5, pq, 1e-6)
+        assertEquals(180.0, pr, 1e-6)
+
+        // Invalid convFactor leaves values untouched
+        val (zq, zr) = AccountingEngine.convertRmSecondaryToBase(5.0, 10.0, 0.0, usingSecondaryUnit = true)
+        assertEquals(5.0, zq, 1e-6)
+        assertEquals(10.0, zr, 1e-6)
+    }
+
+    @Test
+    fun formatProdOverheadBreakup_expandsSplitCashBankAndCostOnly() {
+        val extras = listOf(
+            com.salab.accounting.ui.BomExtraCost("Labour", 500.0, payMode = "Cash"),
+            com.salab.accounting.ui.BomExtraCost("Packing", 300.0, payMode = "Bank / UPI", bankName = "HDFC"),
+            com.salab.accounting.ui.BomExtraCost("Transport", 200.0, payMode = "Bank / UPI", bankName = "ICICI"),
+            com.salab.accounting.ui.BomExtraCost("Rent Share", 150.0, payMode = "Cost Only")
+        )
+        val note = AccountingEngine.encodeProdFullNote(
+            baseNote = "",
+            used = emptyList(),
+            extraOverhead = 1150.0,
+            variantName = "",
+            payMode = "Split",
+            bankName = "",
+            matsUsedForBatch = emptyList(),
+            extrasForBatch = extras
+        )
+        val prod = com.salab.accounting.data.ProductionEntity(
+            id = 801L, firmId = 1L, bomId = 1L, fgId = 10L, fgName = "Floor Cleaner",
+            qtyProduced = 50.0, totalCost = 5000.0, unitCost = 100.0, date = "2026-12-28", note = note
+        )
+        assertEquals(
+            "Split (Cash ₹500 + Bank HDFC ₹300 + Bank ICICI ₹200 + Unpaid ₹150)",
+            AccountingEngine.formatProdOverheadBreakup(prod)
+        )
+        assertEquals(
+            "Split (Cash Rs.500 + Bank HDFC Rs.300 + Bank ICICI Rs.200 + Unpaid Rs.150)",
+            AccountingEngine.formatProdOverheadBreakup(prod, currencySymbol = "Rs.")
+        )
+    }
+
+    @Test
+    fun formatProdOverheadBreakup_handlesSingleModesAndLegacySplitWithoutSnapshot() {
+        val costOnly = com.salab.accounting.data.ProductionEntity(
+            id = 802L, firmId = 1L, bomId = 1L, fgId = 10L, fgName = "Item",
+            qtyProduced = 10.0, totalCost = 100.0, unitCost = 10.0, date = "2026-12-28", note = ""
+        )
+        assertEquals("", AccountingEngine.formatProdOverheadBreakup(costOnly))
+
+        val bankOnly = costOnly.copy(
+            id = 803L,
+            note = "[PAY:Bank / UPI] [BANK:${AccountingEngine.b64Enc("SBI")}]"
+        )
+        assertEquals("Bank: SBI", AccountingEngine.formatProdOverheadBreakup(bankOnly))
+
+        val legacySplit = costOnly.copy(id = 804L, note = "[PAY:Split]")
+        assertEquals("Split", AccountingEngine.formatProdOverheadBreakup(legacySplit))
+    }
+
+    @Test
+    fun parseBomHelpers_reuseSharedGsonAndHandleMalformedJsonSafely() {
+        val matsJson = """[{"itemId":1,"name":"SLES","unit":"Kg","qty":2.5,"rate":120.0}]"""
+        val extrasJson = """[{"name":"Labour","amount":300.0,"payMode":"Cash"}]"""
+        val mats = com.salab.accounting.ui.parseBomMaterials(matsJson)
+        val extras = com.salab.accounting.ui.parseBomExtras(extrasJson)
+        assertEquals(1, mats.size)
+        assertEquals("SLES", mats[0].name)
+        assertEquals(2.5, mats[0].qty, 0.001)
+        assertEquals(1, extras.size)
+        assertEquals("Cash", extras[0].payMode)
+        assertTrue(com.salab.accounting.ui.parseBomMaterials("{bad json").isEmpty())
+        assertTrue(com.salab.accounting.ui.parseBomExtras("not-an-array").isEmpty())
     }
 }
