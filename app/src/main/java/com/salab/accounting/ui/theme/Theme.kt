@@ -32,51 +32,46 @@ val SaleRedLight = Color(0xFFFEF2F2)
 
 val APP_THEME_OPTIONS = listOf("Trending", "Classic Blue", "Emerald", "Slate", "Crimson")
 
+// Keep color unspecified in Typography so Button / OutlinedButton / TextButton / Chip
+// contentColor (LocalContentColor) is never overridden by bodyLarge's merged TextDark color.
 private val SalabTypography = Typography(
     headlineSmall = TextStyle(
         fontSize = 20.sp,
         lineHeight = 26.sp,
         fontWeight = FontWeight.ExtraBold,
-        letterSpacing = (-0.3).sp,
-        color = TextDark
+        letterSpacing = (-0.3).sp
     ),
     titleLarge = TextStyle(
         fontSize = 18.sp,
         lineHeight = 24.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.2).sp,
-        color = TextDark
+        letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
         fontSize = 15.sp,
         lineHeight = 21.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.1).sp,
-        color = TextDark
+        letterSpacing = (-0.1).sp
     ),
     titleSmall = TextStyle(
         fontSize = 13.5.sp,
         lineHeight = 18.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = TextDark
+        fontWeight = FontWeight.SemiBold
     ),
     bodyLarge = TextStyle(
         fontSize = 14.5.sp,
         lineHeight = 20.sp,
-        fontWeight = FontWeight.Normal,
-        color = TextDark
+        fontWeight = FontWeight.Normal
     ),
     bodyMedium = TextStyle(
         fontSize = 13.sp,
         lineHeight = 18.sp,
-        fontWeight = FontWeight.Normal,
-        color = TextDark
+        fontWeight = FontWeight.Normal
     ),
     bodySmall = TextStyle(
         fontSize = 11.5.sp,
         lineHeight = 15.sp,
-        fontWeight = FontWeight.Normal,
-        color = TextMuted
+        fontWeight = FontWeight.Normal
     ),
     labelLarge = TextStyle(
         fontSize = 13.5.sp,
@@ -119,11 +114,13 @@ private fun colorSchemeFor(themeName: String) = when (themeName) {
         background = Color(0xFFF2F9F7),
         surface = CardWhite,
         surfaceVariant = Color(0xFFEEF5F3),
+        onBackground = TextDark,
         onSurface = TextDark,
         onSurfaceVariant = TextMuted,
         outline = Color(0xFFCBD5E1),
         outlineVariant = Color(0xFFD9E6E2),
         error = SaleRed,
+        onError = Color.White,
         errorContainer = SaleRedLight,
         onErrorContainer = Color(0xFF991B1B)
     )
@@ -139,11 +136,13 @@ private fun colorSchemeFor(themeName: String) = when (themeName) {
         background = Color(0xFFF1F5F9),
         surface = CardWhite,
         surfaceVariant = Color(0xFFF8FAFC),
+        onBackground = TextDark,
         onSurface = TextDark,
         onSurfaceVariant = TextMuted,
         outline = Color(0xFFCBD5E1),
         outlineVariant = BorderSubtle,
         error = SaleRed,
+        onError = Color.White,
         errorContainer = SaleRedLight,
         onErrorContainer = Color(0xFF991B1B)
     )
@@ -159,11 +158,13 @@ private fun colorSchemeFor(themeName: String) = when (themeName) {
         background = Color(0xFFFBF6F6),
         surface = CardWhite,
         surfaceVariant = Color(0xFFF9F2F2),
+        onBackground = TextDark,
         onSurface = TextDark,
         onSurfaceVariant = TextMuted,
         outline = Color(0xFFD1D5DB),
         outlineVariant = Color(0xFFEBDADA),
         error = SaleRed,
+        onError = Color.White,
         errorContainer = SaleRedLight,
         onErrorContainer = Color(0xFF991B1B)
     )
@@ -179,11 +180,13 @@ private fun colorSchemeFor(themeName: String) = when (themeName) {
         background = Color(0xFFF3F6FB),
         surface = CardWhite,
         surfaceVariant = SurfaceTonal,
+        onBackground = TextDark,
         onSurface = TextDark,
         onSurfaceVariant = TextMuted,
         outline = Color(0xFFCBD5E1),
         outlineVariant = BorderSubtle,
         error = SaleRed,
+        onError = Color.White,
         errorContainer = SaleRedLight,
         onErrorContainer = Color(0xFF991B1B)
     )
@@ -199,11 +202,13 @@ private fun colorSchemeFor(themeName: String) = when (themeName) {
         background = BgLight,
         surface = CardWhite,
         surfaceVariant = SurfaceTonal,
+        onBackground = TextDark,
         onSurface = TextDark,
         onSurfaceVariant = TextMuted,
         outline = Color(0xFFCBD5E1),
         outlineVariant = BorderSubtle,
         error = SaleRed,
+        onError = Color.White,
         errorContainer = SaleRedLight,
         onErrorContainer = Color(0xFF991B1B)
     )
