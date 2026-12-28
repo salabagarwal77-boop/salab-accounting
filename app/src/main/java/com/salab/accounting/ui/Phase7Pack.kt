@@ -656,9 +656,35 @@ fun DeskCrudManagerSheet(
                         deletingLoan = null
                         return@Button
                     }
+                    val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
                     scope.launch(Dispatchers.IO) {
-                        AccountingEngine.deleteLoanWithOptionalRollback(db, l, rollbackLinks)
-                        AppPrefs.recordAuditLog(context, firmId, "DELETE", "Loan", "", l.title, l.balance, 0.0, "Lender: ${l.lender.ifBlank { "-" }} • RollbackTxns: $rollbackLinks")
+                        val deletedTxns = AccountingEngine.deleteLoanWithOptionalRollback(db, l, rollbackLinks)
+                        val gTrash = Gson()
+                        deletedTxns.forEach { t ->
+                            AppPrefs.addTrashEntry(
+                                context,
+                                TrashEntry(
+                                    id = t.id,
+                                    firmId = firmId,
+                                    kind = "TXN",
+                                    title = "${t.type} #${t.no.ifBlank { "-" }}",
+                                    subtitle = t.partyName.ifBlank { t.date },
+                                    amount = t.total,
+                                    deletedAt = delTime,
+                                    payloadJson = gTrash.toJson(t)
+                                )
+                            )
+                            AppPrefs.removeReconciledTxnId(context, firmId, t.id)
+                            AppPrefs.recordAuditLog(context, firmId, "DELETE", t.type, t.no, t.partyName, t.total, 0.0, "Loan deleted (${l.title}) • Date: ${t.date}")
+                        }
+                        AppPrefs.recordAuditLog(context, firmId, "DELETE", "Loan", "", l.title, l.balance, 0.0, "Lender: ${l.lender.ifBlank { "-" }} • RollbackTxns: ${deletedTxns.size}")
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                context,
+                                if (deletedTxns.isNotEmpty()) "Loan deleted (${deletedTxns.size} linked txn moved to Recycle Bin)" else "Loan deleted",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                     deletingLoan = null
                 }) { Text("Delete") }
@@ -742,9 +768,35 @@ fun DeskCrudManagerSheet(
                         deletingAsset = null
                         return@Button
                     }
+                    val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
                     scope.launch(Dispatchers.IO) {
-                        AccountingEngine.deleteAssetWithOptionalRollback(db, a, rollbackPurch)
-                        AppPrefs.recordAuditLog(context, firmId, "DELETE", "Fixed Asset", "", a.name, a.value, 0.0, "Cat: ${a.category} • RollbackPurch: $rollbackPurch")
+                        val deletedTxns = AccountingEngine.deleteAssetWithOptionalRollback(db, a, rollbackPurch)
+                        val gTrash = Gson()
+                        deletedTxns.forEach { t ->
+                            AppPrefs.addTrashEntry(
+                                context,
+                                TrashEntry(
+                                    id = t.id,
+                                    firmId = firmId,
+                                    kind = "TXN",
+                                    title = "${t.type} #${t.no.ifBlank { "-" }}",
+                                    subtitle = t.partyName.ifBlank { t.date },
+                                    amount = t.total,
+                                    deletedAt = delTime,
+                                    payloadJson = gTrash.toJson(t)
+                                )
+                            )
+                            AppPrefs.removeReconciledTxnId(context, firmId, t.id)
+                            AppPrefs.recordAuditLog(context, firmId, "DELETE", t.type, t.no, t.partyName, t.total, 0.0, "Asset deleted (${a.name}) • Date: ${t.date}")
+                        }
+                        AppPrefs.recordAuditLog(context, firmId, "DELETE", "Fixed Asset", "", a.name, a.value, 0.0, "Cat: ${a.category} • RollbackPurch: ${deletedTxns.size}")
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                context,
+                                if (deletedTxns.isNotEmpty()) "Asset deleted (${deletedTxns.size} linked txn moved to Recycle Bin)" else "Asset deleted",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                     deletingAsset = null
                 }) { Text("Delete") }

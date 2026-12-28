@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,24 +59,38 @@ data class BomExtraCost(
     val bankName: String? = null
 )
 
+private val mfgGson = Gson()
+private val bomMaterialListType = object : TypeToken<List<BomMaterial>>() {}.type
+private val bomExtraCostListType = object : TypeToken<List<BomExtraCost>>() {}.type
+
 fun parseBomMaterials(json: String): List<BomMaterial> = try {
-    val type = object : TypeToken<List<BomMaterial>>() {}.type
-    Gson().fromJson<List<BomMaterial>>(json, type) ?: emptyList()
+    mfgGson.fromJson<List<BomMaterial>>(json, bomMaterialListType) ?: emptyList()
 } catch (_: Exception) { emptyList() }
 
 fun parseBomExtras(json: String): List<BomExtraCost> = try {
-    val type = object : TypeToken<List<BomExtraCost>>() {}.type
-    Gson().fromJson<List<BomExtraCost>>(json, type) ?: emptyList()
+    mfgGson.fromJson<List<BomExtraCost>>(json, bomExtraCostListType) ?: emptyList()
 } catch (_: Exception) { emptyList() }
 
 private fun fmtMfgNum(v: Double): String {
-    return if (v % 1.0 == 0.0) "%.0f".format(Locale.US, v)
-    else "%.3f".format(Locale.US, v).trimEnd('0').trimEnd('.')
+    if (!v.isFinite()) return "0"
+    val clean = kotlin.math.round(v * 10000.0) / 10000.0
+    val norm = if (kotlin.math.abs(clean) < 1e-9) 0.0 else clean
+    return if (norm % 1.0 == 0.0) "%.0f".format(Locale.US, norm)
+    else "%.4f".format(Locale.US, norm).trimEnd('0').trimEnd('.')
 }
+
+private fun rmRateKey(m: BomMaterial): String =
+    "${m.itemId}_${m.variantName?.trim().orEmpty().lowercase(Locale.US)}"
 
 private fun fmtMfgAmt(v: Double): String {
     return if (v % 1.0 == 0.0) "₹ %.0f".format(Locale.US, v)
     else "₹ %.2f".format(Locale.US, v)
+}
+
+private fun sanitizeMfgDecimalInput(oldValue: String, newValue: String): String {
+    val filtered = newValue.filter { it.isDigit() || it == '.' }
+    if (filtered.count { it == '.' } > 1) return oldValue
+    return cleanNumericTyping(oldValue, filtered)
 }
 
 private val MfgPeachBg = Color(0xFFFFF4E6)
@@ -256,7 +271,7 @@ fun ManufacturingSheet(
         note: String,
         alsoUpdateBom: Boolean,
         godownName: String
-    ) -> Unit,
+    ) -> Boolean,
     onUpdateProduction: (
         oldProd: ProductionEntity,
         bom: BomEntity,
@@ -269,7 +284,7 @@ fun ManufacturingSheet(
         bankName: String,
         note: String,
         godownName: String
-    ) -> Unit,
+    ) -> Boolean,
     onDeleteProduction: (ProductionEntity) -> Unit
 ) {
     val context = LocalContext.current
@@ -279,7 +294,7 @@ fun ManufacturingSheet(
     val liveRmRates = remember(items, txns, productions, openingRates, boms) {
         AccountingEngine.computeRawMaterialCostRates(items, txns, productions, openingRates, boms)
     }
-    var selectedSubTab by remember { mutableStateOf("boms") }
+    var selectedSubTab by rememberSaveable { mutableStateOf("boms") }
 
     var showBomEditor by remember(startInBomEditor, initialFgItemId) { mutableStateOf(startInBomEditor) }
     var editingBom by remember { mutableStateOf<BomEntity?>(null) }
@@ -381,15 +396,17 @@ fun ManufacturingSheet(
             },
             onConfirmProduce = { bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoSaveBom, gdnName ->
                 val curEdit = editingProd
-                if (curEdit != null) {
+                val accepted = if (curEdit != null) {
                     onUpdateProduction(curEdit, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, gdnName)
                 } else {
                     onProduceBatch(bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoSaveBom, gdnName)
                 }
-                showProduceScreen = false
-                producingBom = null
-                editingProd = null
-                if (startInProduce || initialEditingProd != null) onBack()
+                if (accepted) {
+                    showProduceScreen = false
+                    producingBom = null
+                    editingProd = null
+                    if (startInProduce || initialEditingProd != null) onBack()
+                }
             }
         )
         return
@@ -978,13 +995,8 @@ fun ManufacturingSheet(
                                                     val oh = AccountingEngine.parseProdOverhead(p)
                                                     val pv = AccountingEngine.parseProdVariant(p)
                                                     val gdn = AccountingEngine.parseProdGodownName(p.note)
-                                                    val payM = AccountingEngine.parseProdPayMode(p)
-                                                    val payBank = AccountingEngine.parseProdBankName(p)
-                                                    val payTag = when {
-                                                        payM == "Cost Only" -> ""
-                                                        payM == "Bank / UPI" && payBank.isNotBlank() -> " (Bank: $payBank)"
-                                                        else -> " ($payM)"
-                                                    }
+                                                    val payBreakup = AccountingEngine.formatProdOverheadBreakup(p)
+                                                    val payTag = if (payBreakup.isNotBlank()) " ($payBreakup)" else ""
                                                     HorizontalDivider(color = Color(0xFFE2E8F0))
                                                     Column(
                                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
@@ -1024,7 +1036,8 @@ fun ManufacturingSheet(
                                                                 "Unit: ${fmtMfgAmt(p.unitCost)}${if (oh > 0.01) " • OH: ${fmtMfgAmt(oh)}" else ""}$payTag",
                                                                 fontSize = 11.sp,
                                                                 color = TextMuted,
-                                                                maxLines = 1,
+                                                                maxLines = 2,
+                                                                lineHeight = 14.sp,
                                                                 overflow = TextOverflow.Ellipsis,
                                                                 modifier = Modifier.weight(1f).padding(end = 6.dp)
                                                             )
@@ -1038,9 +1051,16 @@ fun ManufacturingSheet(
                                                             IconButton(modifier = Modifier.size(30.dp), onClick = {
                                                                 val fgMatch = items.find { it.id == p.fgId }
                                                                 val bomMatch = boms.find { it.id == p.bomId }
+                                                                NativeExportUtils.shareProductionSlipText(context, firm, p, fgMatch, bomMatch)
+                                                            }) {
+                                                                Icon(Icons.Default.Share, contentDescription = "Share Production Slip", tint = SuccessGreen, modifier = Modifier.size(16.dp))
+                                                            }
+                                                            IconButton(modifier = Modifier.size(30.dp), onClick = {
+                                                                val fgMatch = items.find { it.id == p.fgId }
+                                                                val bomMatch = boms.find { it.id == p.bomId }
                                                                 NativeExportUtils.generateProductionSlipPdf(context, firm, p, fgMatch, bomMatch)
                                                             }) {
-                                                                Icon(Icons.Default.PictureAsPdf, contentDescription = "Production Slip PDF", tint = SuccessGreen, modifier = Modifier.size(17.dp))
+                                                                Icon(Icons.Default.PictureAsPdf, contentDescription = "Production Slip PDF", tint = primaryTone, modifier = Modifier.size(17.dp))
                                                             }
                                                             IconButton(modifier = Modifier.size(30.dp), onClick = {
                                                                 runWithPinGuard("Edit Manufacturing Batch") {
@@ -1124,31 +1144,39 @@ fun BomFormulaEditorScreen(
     onSave: (BomEntity) -> Unit
 ) {
     val context = LocalContext.current
-    var selectedFg by remember(existingBom?.id, preselectFgId) {
-        mutableStateOf(
-            existingBom?.let { eb -> items.find { it.id == eb.fgId } }
-                ?: preselectFgId?.let { id -> items.find { it.id == id } }
-                ?: items.firstOrNull()
-        )
+    val initialFgObj = remember(existingBom?.id, preselectFgId) {
+        existingBom?.let { eb -> items.find { it.id == eb.fgId } }
+            ?: preselectFgId?.let { id -> items.find { it.id == id } }
+            ?: items.firstOrNull()
     }
-    var fgExp by remember { mutableStateOf(false) }
+    var selectedFg by remember(existingBom?.id, preselectFgId) {
+        mutableStateOf(initialFgObj)
+    }
+    var showFgPicker by remember { mutableStateOf(false) }
 
     val fgVariants = remember(selectedFg?.id) {
         selectedFg?.let { parseVariants(it.variantsJson) } ?: emptyList()
     }
-    var selectedVariant by remember(existingBom?.id, preselectVariant, selectedFg?.id) {
+    // Keyed strictly on initial args so switching FG dropdown never snaps back to preselectVariant
+    var selectedVariant by remember(existingBom?.id, preselectFgId, preselectVariant) {
+        val initVars = initialFgObj?.let { parseVariants(it.variantsJson) } ?: emptyList()
         mutableStateOf(
             when {
-                existingBom != null && existingBom.fgId == selectedFg?.id -> existingBom.variantName
-                preselectVariant.isNotBlank() -> preselectVariant
+                existingBom != null && existingBom.fgId == initialFgObj?.id -> existingBom.variantName
+                preselectVariant.isNotBlank() && (initVars.isEmpty() || initVars.any { it.name.equals(preselectVariant, true) }) -> preselectVariant
                 else -> ""
             }
         )
     }
+    var loadedBomId by remember(existingBom?.id, preselectFgId) {
+        mutableStateOf(existingBom?.id)
+    }
+    var pendingOverwriteBom by remember { mutableStateOf<Pair<BomEntity, BomEntity>?>(null) }
 
-    fun withAutoMovingAvg(rawMats: List<BomMaterial>): Pair<List<BomMaterial>, Int> {
+    fun withAutoMovingAvg(rawMats: List<BomMaterial>, skipKeys: Set<String> = emptySet()): Pair<List<BomMaterial>, Int> {
         var updatedCnt = 0
         val out = rawMats.map { m ->
+            if (rmRateKey(m) in skipKeys) return@map m
             val r = liveRmRates[m.itemId]
             if (r != null && r.hasCostHistory && r.weightedAvgRate > 0.0 && kotlin.math.abs(m.rate - r.weightedAvgRate) > 0.005) {
                 updatedCnt++
@@ -1163,13 +1191,18 @@ fun BomFormulaEditorScreen(
         val cleanV = selectedVariant.trim()
         allBoms.find { it.fgId == fgId && it.variantName.trim().equals(cleanV, ignoreCase = true) }
     }
-    val isEditingMatchedBom = matchedExistingBom != null
-    val isCloningToNewVariant = existingBom != null && matchedExistingBom == null &&
-        !existingBom.variantName.trim().equals(selectedVariant.trim(), ignoreCase = true)
+    val isEditingMatchedBom = matchedExistingBom != null && matchedExistingBom.id == loadedBomId
+    val isConflictOverwrite = matchedExistingBom != null && matchedExistingBom.id != loadedBomId
+    val isCloningToNewVariant = loadedBomId != null && matchedExistingBom == null &&
+        allBoms.find { it.id == loadedBomId }?.let { src ->
+            src.fgId != selectedFg?.id || !src.variantName.trim().equals(selectedVariant.trim(), ignoreCase = true)
+        } == true
 
     var outQtyText by remember(existingBom?.id) { mutableStateOf(existingBom?.let { fmtMfgNum(it.outQty) } ?: "1") }
     var autoUpdatedRmCount by remember(existingBom?.id) { mutableStateOf(0) }
-    var activeRateMode by remember(existingBom?.id) { mutableStateOf("WEIGHTED_AVG") }
+    // Per-row override map: absent = Auto Avg, "LATEST" = follow latest purchase rate, "MANUAL" = locked custom rate
+    val rmRateOverrides = remember(existingBom?.id) { mutableStateMapOf<String, String>() }
+    var showConfirmResetAvg by remember { mutableStateOf(false) }
 
     val mats = remember(existingBom?.id) {
         mutableStateListOf<BomMaterial>().apply {
@@ -1187,17 +1220,17 @@ fun BomFormulaEditorScreen(
     }
 
     fun applyBomIntoEditor(b: BomEntity?) {
+        loadedBomId = b?.id
+        rmRateOverrides.clear()
         if (b != null) {
-            outQtyText = fmtMfgNum(b.outQty)
+            outQtyText = if (b.outQty.isFinite() && b.outQty > 0.0) fmtMfgNum(b.outQty) else "1"
             val (synced, cnt) = withAutoMovingAvg(parseBomMaterials(b.materialsJson))
             autoUpdatedRmCount = cnt
-            activeRateMode = "WEIGHTED_AVG"
             mats.clear(); mats.addAll(synced)
             extras.clear(); extras.addAll(parseBomExtras(b.extraListJson))
         } else {
             outQtyText = "1"
             autoUpdatedRmCount = 0
-            activeRateMode = "WEIGHTED_AVG"
             mats.clear()
             extras.clear()
         }
@@ -1213,14 +1246,27 @@ fun BomFormulaEditorScreen(
         }
     }
 
-    // Re-sync live Moving Avg whenever purchase/production history updates while editor is open in Auto Avg mode
-    LaunchedEffect(liveRmRates, activeRateMode) {
-        if (activeRateMode == "WEIGHTED_AVG" && mats.isNotEmpty() && liveRmRates.isNotEmpty()) {
-            val (synced, cnt) = withAutoMovingAvg(mats.toList())
-            if (cnt > 0) {
+    // Per-row live sync: manual-locked rows stay untouched while other RMs continue tracking Moving Avg / Latest
+    LaunchedEffect(liveRmRates, rmRateOverrides.size) {
+        if (mats.isNotEmpty() && liveRmRates.isNotEmpty()) {
+            var changedAny = false
+            var autoCnt = 0
+            val synced = mats.map { m ->
+                val mode = rmRateOverrides[rmRateKey(m)] ?: "WEIGHTED_AVG"
+                if (mode == "MANUAL") return@map m
+                val r = liveRmRates[m.itemId] ?: return@map m
+                if (!r.hasCostHistory) return@map m
+                val targetRate = if (mode == "LATEST") r.latestRate else r.weightedAvgRate
+                if (targetRate > 0.0 && kotlin.math.abs(m.rate - targetRate) > 0.005) {
+                    changedAny = true
+                    if (mode == "WEIGHTED_AVG") autoCnt++
+                    m.copy(rate = targetRate)
+                } else m
+            }
+            if (changedAny) {
                 mats.clear()
                 mats.addAll(synced)
-                autoUpdatedRmCount = cnt
+                if (autoCnt > 0) autoUpdatedRmCount = autoCnt
             }
         }
     }
@@ -1234,8 +1280,9 @@ fun BomFormulaEditorScreen(
     val rmCostSum = mats.sumOf { it.qty * it.rate }
     val exCostSum = extras.sumOf { it.amount }
     val totalBatchCost = rmCostSum + exCostSum
-    val outQtyVal = (outQtyText.toDoubleOrNull() ?: 1.0).coerceAtLeast(0.001)
-    val unitCost = totalBatchCost / outQtyVal
+    val parsedOutQty = AccountingEngine.parseFiniteDoubleOrNull(outQtyText)
+    val outQtyVal = parsedOutQty?.takeIf { it > 0.0 } ?: 1.0
+    val unitCost = if (outQtyVal > 0.0 && totalBatchCost.isFinite()) totalBatchCost / outQtyVal else 0.0
 
     val primaryTone = MaterialTheme.colorScheme.primary
     val primarySoft = MaterialTheme.colorScheme.primaryContainer
@@ -1251,7 +1298,12 @@ fun BomFormulaEditorScreen(
                     },
                     title = {
                         Text(
-                            when { isEditingMatchedBom -> "Edit BOM Formula"; isCloningToNewVariant -> "New BOM (${selectedVariant.ifBlank { "Common" }})"; else -> "New BOM Formula" },
+                            when {
+                                isEditingMatchedBom -> "Edit BOM Formula"
+                                isConflictOverwrite -> "Replace BOM (${selectedVariant.ifBlank { "Common" }})"
+                                isCloningToNewVariant -> "New BOM (${selectedVariant.ifBlank { "Common" }})"
+                                else -> "New BOM Formula"
+                            },
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 17.sp,
                             letterSpacing = (-0.2).sp,
@@ -1294,7 +1346,8 @@ fun BomFormulaEditorScreen(
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        val targetToDelete = matchedExistingBom
+                        // Only allow direct Delete when the displayed formula is actually the matched BOM
+                        val targetToDelete = if (isEditingMatchedBom) matchedExistingBom else null
                         OutlinedButton(
                             onClick = {
                                 if (targetToDelete != null && onDelete != null) onDelete(targetToDelete) else onBack()
@@ -1318,30 +1371,44 @@ fun BomFormulaEditorScreen(
                                 val fg = selectedFg
                                 if (fg == null) {
                                     Toast.makeText(context, "Finished Good select karein", Toast.LENGTH_SHORT).show()
+                                    return@Button
+                                }
+                                val validOutQty = parsedOutQty?.takeIf { it > 0.0 }
+                                if (validOutQty == null) {
+                                    Toast.makeText(context, "Valid Output Quantity (> 0) dalein", Toast.LENGTH_SHORT).show()
+                                    return@Button
+                                }
+                                if (!totalBatchCost.isFinite() || !unitCost.isFinite()) {
+                                    Toast.makeText(context, "Cost values invalid hain — RM / Extra rates check karein", Toast.LENGTH_SHORT).show()
+                                    return@Button
+                                }
+                                // Strictly use matchedExistingBom.id OR fresh ID — confirm before replacing an unopened BOM!
+                                val conflict = if (isConflictOverwrite) matchedExistingBom else null
+                                val targetId = matchedExistingBom?.id ?: AccountingEngine.nextId()
+                                val draftBom = BomEntity(
+                                    id = targetId,
+                                    firmId = firmId,
+                                    fgId = fg.id,
+                                    fgName = fg.name,
+                                    variantName = selectedVariant.trim(),
+                                    outQty = validOutQty,
+                                    materialsJson = mfgGson.toJson(mats.toList()),
+                                    extraListJson = mfgGson.toJson(extras.toList())
+                                )
+                                if (conflict != null) {
+                                    pendingOverwriteBom = conflict to draftBom
                                 } else {
-                                    // Strictly use matchedExistingBom.id OR fresh ID — NEVER overwrite another variant's BOM!
-                                    val targetId = matchedExistingBom?.id ?: AccountingEngine.nextId()
-                                    onSave(
-                                        BomEntity(
-                                            id = targetId,
-                                            firmId = firmId,
-                                            fgId = fg.id,
-                                            fgName = fg.name,
-                                            variantName = selectedVariant.trim(),
-                                            outQty = outQtyVal,
-                                            materialsJson = Gson().toJson(mats.toList()),
-                                            extraListJson = Gson().toJson(extras.toList())
-                                        )
-                                    )
+                                    onSave(draftBom)
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = primaryTone, contentColor = Color.White),
+                            colors = ButtonDefaults.buttonColors(containerColor = if (isConflictOverwrite) WarningOrange else primaryTone, contentColor = Color.White),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1.35f).height(48.dp)
                         ) {
                             Text(
                                 when {
                                     isEditingMatchedBom -> "Update Formula"
+                                    isConflictOverwrite -> "Replace Existing"
                                     isCloningToNewVariant -> "Save New (${selectedVariant.ifBlank { "Common" }})"
                                     else -> "Save Formula"
                                 },
@@ -1368,31 +1435,21 @@ fun BomFormulaEditorScreen(
             // Finished Good & Variant Card
             Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ExposedDropdownMenuBox(expanded = fgExp, onExpandedChange = { fgExp = !fgExp }) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = selectedFg?.name ?: "Select Finished Good",
                             onValueChange = {},
                             readOnly = true,
+                            singleLine = true,
                             label = { Text("Finished Good Item *") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = fgExp) },
-                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                            trailingIcon = { Icon(Icons.Default.Search, contentDescription = "Search Item", tint = BrandBlue, modifier = Modifier.size(19.dp)) },
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        ExposedDropdownMenu(expanded = fgExp, onDismissRequest = { fgExp = false }) {
-                            items.forEach { itm ->
-                                DropdownMenuItem(
-                                    text = { Text(itm.name) },
-                                    onClick = {
-                                        selectedFg = itm
-                                        selectedVariant = ""
-                                        fgExp = false
-                                        if (existingBom == null) {
-                                            val hit = allBoms.find { it.fgId == itm.id && it.variantName.isBlank() }
-                                            applyBomIntoEditor(hit)
-                                        }
-                                    }
-                                )
-                            }
-                        }
+                        Spacer(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clickable { showFgPicker = true }
+                        )
                     }
 
                     if (fgVariants.isNotEmpty()) {
@@ -1436,6 +1493,28 @@ fun BomFormulaEditorScreen(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
+                    } else if (isConflictOverwrite && matchedExistingBom != null) {
+                        Surface(color = WarningOrange.copy(alpha = 0.14f), shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.55f)), modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    "${selectedFg?.name.orEmpty()} (${selectedVariant.ifBlank { "Common" }}) ka alag BOM pehle se bana hai — Save karne par wo formula replace hoga.",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextDark,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = { applyBomIntoEditor(matchedExistingBom) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text("Load Existing", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                                }
+                            }
+                        }
                     } else if (matchedExistingBom != null && (existingBom == null || existingBom.id != matchedExistingBom.id)) {
                         Surface(color = BrandBlueLight, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                             Text(
@@ -1450,7 +1529,7 @@ fun BomFormulaEditorScreen(
 
                     OutlinedTextField(
                         value = outQtyText,
-                        onValueChange = { outQtyText = it },
+                        onValueChange = { outQtyText = sanitizeMfgDecimalInput(outQtyText, it) },
                         label = { Text("Output Quantity (${selectedFg?.unit ?: "Unit"})") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -1480,36 +1559,51 @@ fun BomFormulaEditorScreen(
                     }
                     Text("Unit Cost: ${fmtMfgAmt(unitCost)} / ${selectedFg?.unit ?: "Unit"}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = SuccessGreen)
                     if (mats.isNotEmpty() && liveRmRates.isNotEmpty()) {
+                        val manualLockedCount = mats.count { rmRateOverrides[rmRateKey(it)] == "MANUAL" }
+                        val latestCount = mats.count { rmRateOverrides[rmRateKey(it)] == "LATEST" }
+                        val allAutoAvg = manualLockedCount == 0 && latestCount == 0
+                        val allLatest = mats.isNotEmpty() && latestCount == mats.size
                         val statusText = when {
-                            activeRateMode == "LATEST" -> "Viewing Latest Purchase Rate (tap Auto Avg to restore)"
-                            activeRateMode == "MANUAL" -> "Custom manual rate active"
+                            allLatest -> "Viewing Latest Purchase Rate (tap Auto Avg to restore)"
+                            manualLockedCount > 0 && latestCount > 0 -> "$manualLockedCount manual locked • $latestCount latest • rest Auto Avg"
+                            manualLockedCount > 0 -> "$manualLockedCount RM manual locked (rest Auto Avg)"
+                            latestCount > 0 -> "$latestCount RM on Latest Rate (rest Auto Avg)"
                             autoUpdatedRmCount > 0 -> "Auto Moving Avg applied ($autoUpdatedRmCount RM auto-updated)"
                             else -> "Rates synced with Moving Weighted Avg"
                         }
-                        Text(statusText, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = if (activeRateMode == "WEIGHTED_AVG") BrandBlue else WarningOrange)
+                        Text(statusText, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = if (allAutoAvg) BrandBlue else WarningOrange)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
                             FilterChip(
-                                selected = activeRateMode == "WEIGHTED_AVG",
+                                selected = allAutoAvg,
                                 onClick = {
-                                    activeRateMode = "WEIGHTED_AVG"
-                                    val (updated, cnt) = withAutoMovingAvg(mats.toList())
-                                    mats.clear()
-                                    mats.addAll(updated)
-                                    autoUpdatedRmCount = cnt
-                                    Toast.makeText(context, "Auto Moving Avg applied!", Toast.LENGTH_SHORT).show()
+                                    if (manualLockedCount > 0) {
+                                        showConfirmResetAvg = true
+                                    } else {
+                                        rmRateOverrides.clear()
+                                        val (updated, cnt) = withAutoMovingAvg(mats.toList())
+                                        mats.clear()
+                                        mats.addAll(updated)
+                                        autoUpdatedRmCount = cnt
+                                        Toast.makeText(context, "Auto Moving Avg applied!", Toast.LENGTH_SHORT).show()
+                                    }
                                 },
                                 label = { Text("Auto Avg", fontSize = 10.5.sp) }
                             )
                             FilterChip(
-                                selected = activeRateMode == "LATEST",
+                                selected = allLatest,
                                 onClick = {
-                                    activeRateMode = "LATEST"
                                     val updated = mats.map { m ->
-                                        m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "LATEST", liveRmRates))
+                                        val k = rmRateKey(m)
+                                        if (rmRateOverrides[k] == "MANUAL") m
+                                        else {
+                                            rmRateOverrides[k] = "LATEST"
+                                            m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "LATEST", liveRmRates))
+                                        }
                                     }
                                     mats.clear()
                                     mats.addAll(updated)
-                                    Toast.makeText(context, "Switched to Latest Purchase Rate", Toast.LENGTH_SHORT).show()
+                                    val msg = if (manualLockedCount > 0) "Latest Rate applied ($manualLockedCount manual locked safe)" else "Switched to Latest Purchase Rate"
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 },
                                 label = { Text("Latest Rate", fontSize = 10.5.sp) }
                             )
@@ -1556,11 +1650,16 @@ fun BomFormulaEditorScreen(
                 }
             } else {
                 mats.forEachIndexed { idx, m ->
+                    val rKey = rmRateKey(m)
                     MfgRawMaterialCard(
                         mat = m,
                         liveRateInfo = liveRmRates[m.itemId],
+                        isRateLocked = rmRateOverrides[rKey] == "MANUAL",
                         onEdit = { editingRmIdx = idx; showAddRmDialog = true },
-                        onDelete = { mats.removeAt(idx) }
+                        onDelete = {
+                            mats.removeAt(idx)
+                            if (mats.none { rmRateKey(it) == rKey }) rmRateOverrides.remove(rKey)
+                        }
                     )
                 }
             }
@@ -1753,7 +1852,7 @@ fun BomFormulaEditorScreen(
                                                             mats.clear(); mats.addAll(syncedCopy)
                                                             extras.clear(); extras.addAll(oExtras)
                                                             outQtyText = fmtMfgNum(other.outQty)
-                                                            activeRateMode = "WEIGHTED_AVG"
+                                                            rmRateOverrides.clear()
                                                             autoUpdatedRmCount = cntCopy
                                                             val vTag = if (other.variantName.isNotBlank()) " (${other.variantName})" else ""
                                                             val hasSelf = syncedCopy.any { isSelfRefMaterial(it.itemId, it.name, selectedFg?.id, selectedFg?.name.orEmpty()) }
@@ -1819,12 +1918,23 @@ fun BomFormulaEditorScreen(
             fgItemName = selectedFg?.name.orEmpty(),
             onDismiss = { showAddRmDialog = false; editingRmIdx = null },
             onSave = { updated ->
-                val rInfo = liveRmRates[updated.itemId]
-                if (rInfo != null && rInfo.hasCostHistory && kotlin.math.abs(updated.rate - rInfo.weightedAvgRate) > 0.01) {
-                    activeRateMode = if (kotlin.math.abs(updated.rate - rInfo.latestRate) <= 0.01) "LATEST" else "MANUAL"
-                }
                 val idx = editingRmIdx
+                val prevKey = idx?.let { mats.getOrNull(it) }?.let { rmRateKey(it) }
+                val newKey = rmRateKey(updated)
                 if (idx != null && idx in mats.indices) mats[idx] = updated else mats.add(updated)
+                if (prevKey != null && prevKey != newKey && mats.none { rmRateKey(it) == prevKey }) {
+                    rmRateOverrides.remove(prevKey)
+                }
+                val rInfo = liveRmRates[updated.itemId]
+                if (rInfo != null && rInfo.hasCostHistory) {
+                    when {
+                        kotlin.math.abs(updated.rate - rInfo.weightedAvgRate) <= 0.01 -> rmRateOverrides.remove(newKey)
+                        kotlin.math.abs(updated.rate - rInfo.latestRate) <= 0.01 -> rmRateOverrides[newKey] = "LATEST"
+                        else -> rmRateOverrides[newKey] = "MANUAL"
+                    }
+                } else {
+                    rmRateOverrides.remove(newKey)
+                }
                 showAddRmDialog = false
                 editingRmIdx = null
             }
@@ -1845,6 +1955,105 @@ fun BomFormulaEditorScreen(
                 showAddExtraDialog = false
                 editingExtraIdx = null
             }
+        )
+    }
+
+    pendingOverwriteBom?.let { (existingTarget, newDraft) ->
+        AlertDialog(
+            onDismissRequest = { pendingOverwriteBom = null },
+            title = { Text("Replace Existing BOM?", fontWeight = FontWeight.Bold, color = WarningOrange) },
+            text = {
+                Text(
+                    "\"${existingTarget.fgName}${if (existingTarget.variantName.isNotBlank()) " (${existingTarget.variantName})" else ""}\" ka saved BOM pehle se maujood hai. Kya aap use screen par dikh rahi nayi recipe se replace karna chahte hain?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = WarningOrange),
+                    onClick = {
+                        pendingOverwriteBom = null
+                        onSave(newDraft)
+                    }
+                ) { Text("Replace BOM") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        pendingOverwriteBom = null
+                        applyBomIntoEditor(existingTarget)
+                    }) { Text("Load Existing") }
+                    TextButton(onClick = { pendingOverwriteBom = null }) { Text("Cancel") }
+                }
+            }
+        )
+    }
+
+    if (showConfirmResetAvg) {
+        val manualLockedCnt = mats.count { rmRateOverrides[rmRateKey(it)] == "MANUAL" }
+        AlertDialog(
+            onDismissRequest = { showConfirmResetAvg = false },
+            title = { Text("Reset Manual Rates?", fontWeight = FontWeight.Bold, color = WarningOrange) },
+            text = {
+                Text("$manualLockedCnt raw material par custom manual rate locked hai. Kya sabhi ko Auto Moving Avg par reset karna chahte hain?")
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                    onClick = {
+                        showConfirmResetAvg = false
+                        rmRateOverrides.clear()
+                        val (updated, cnt) = withAutoMovingAvg(mats.toList())
+                        mats.clear()
+                        mats.addAll(updated)
+                        autoUpdatedRmCount = cnt
+                        Toast.makeText(context, "Sabhi rates Moving Avg par reset ho gaye!", Toast.LENGTH_SHORT).show()
+                    }
+                ) { Text("Reset All") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        showConfirmResetAvg = false
+                        val lockedKeys = rmRateOverrides.filterValues { it == "MANUAL" }.keys.toSet()
+                        rmRateOverrides.keys.toList().forEach { k ->
+                            if (rmRateOverrides[k] != "MANUAL") rmRateOverrides.remove(k)
+                        }
+                        val (updated, cnt) = withAutoMovingAvg(mats.toList(), skipKeys = lockedKeys)
+                        mats.clear()
+                        mats.addAll(updated)
+                        autoUpdatedRmCount = cnt
+                        Toast.makeText(context, "Unlocked rows Auto Avg par update ho gaye", Toast.LENGTH_SHORT).show()
+                    }) { Text("Keep Manual") }
+                    TextButton(onClick = { showConfirmResetAvg = false }) { Text("Cancel") }
+                }
+            }
+        )
+    }
+
+    if (showFgPicker) {
+        MfgItemSearchPickerDialog(
+            title = "Select Finished Good",
+            items = items,
+            selectedItemId = selectedFg?.id,
+            subtitleFor = { itm ->
+                val vc = parseVariants(itm.variantsJson).size
+                val bomCnt = allBoms.count { it.fgId == itm.id }
+                buildList {
+                    add("Stk: ${fmtMfgNum(itm.stock)} ${itm.unit.ifBlank { "Unit" }}")
+                    if (vc > 0) add("$vc Sizes")
+                    if (bomCnt > 0) add("$bomCnt BOM")
+                }.joinToString(" • ")
+            },
+            onSelect = { itm ->
+                selectedFg = itm
+                selectedVariant = ""
+                showFgPicker = false
+                if (existingBom == null) {
+                    val hit = allBoms.find { it.fgId == itm.id && it.variantName.isBlank() }
+                    applyBomIntoEditor(hit)
+                }
+            },
+            onDismiss = { showFgPicker = false }
         )
     }
 }
@@ -1883,27 +2092,37 @@ fun ManufacturingProduceScreen(
 ) {
     val context = LocalContext.current
     val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
-    var pendingRmWarning by remember { mutableStateOf<Pair<List<String>, () -> Unit>?>(null) }
+    var pendingRmWarning by remember { mutableStateOf<Triple<String, List<String>, () -> Unit>?>(null) }
+    var pendingSplitBankOverride by remember { mutableStateOf<Pair<BankEntity, List<String>>?>(null) }
+    val prodManualRateKeys = remember(editingProduction?.id) { mutableStateListOf<String>() }
+    var showProdConfirmResetAvg by remember { mutableStateOf(false) }
+    var hasBatchEdits by remember(editingProduction?.id, initialFgItemId, initialBom?.id) { mutableStateOf(false) }
+    var pendingSavedSlipAction by remember { mutableStateOf<String?>(null) }
+    var showConfirmLeaveForBom by remember { mutableStateOf(false) }
 
-    var selectedFg by remember(editingProduction?.id, initialFgItemId, initialBom?.id) {
-        mutableStateOf(
-            editingProduction?.let { ep -> items.find { it.id == ep.fgId } }
-                ?: initialBom?.let { b -> items.find { it.id == b.fgId } }
-                ?: initialFgItemId?.let { id -> items.find { it.id == id } }
-                ?: items.firstOrNull()
-        )
+    val initialFgObj = remember(editingProduction?.id, initialFgItemId, initialBom?.id) {
+        editingProduction?.let { ep -> items.find { it.id == ep.fgId } }
+            ?: initialBom?.let { b -> items.find { it.id == b.fgId } }
+            ?: initialFgItemId?.let { id -> items.find { it.id == id } }
+            ?: items.firstOrNull()
     }
-    var fgExp by remember { mutableStateOf(false) }
+    var selectedFg by remember(editingProduction?.id, initialFgItemId, initialBom?.id) {
+        mutableStateOf(initialFgObj)
+    }
+    var showFgPicker by remember { mutableStateOf(false) }
 
     val fgVariants = remember(selectedFg?.id) {
         selectedFg?.let { parseVariants(it.variantsJson) } ?: emptyList()
     }
-    var selectedVariant by remember(editingProduction?.id, selectedFg?.id, initialVariantName) {
+    // Keyed strictly on initial args so switching FG dropdown never snaps back to initialVariantName
+    var selectedVariant by remember(editingProduction?.id, initialFgItemId, initialVariantName, initialBom?.id) {
+        val initVars = initialFgObj?.let { parseVariants(it.variantsJson) } ?: emptyList()
+        val matchesInitBom = initialBom != null && initialBom.variantName.trim().equals(initialVariantName.trim(), true)
         mutableStateOf(
             when {
                 editingProduction != null -> AccountingEngine.parseProdVariant(editingProduction)
-                initialVariantName.isNotBlank() -> initialVariantName
-                fgVariants.isNotEmpty() -> fgVariants.first().name
+                initialVariantName.isNotBlank() && (initVars.isEmpty() || matchesInitBom || initVars.any { it.name.equals(initialVariantName, true) }) -> initialVariantName
+                initVars.isNotEmpty() -> initVars.first().name
                 else -> ""
             }
         )
@@ -1921,25 +2140,29 @@ fun ManufacturingProduceScreen(
         }
     }
 
-    var activeBom by remember(editingProduction?.id, selectedFg?.id, selectedVariant, boms.size) {
+    // Never key on boms.size so background Room updates never wipe unsaved edits
+    var activeBom by remember(editingProduction?.id, initialFgItemId, initialBom?.id) {
         mutableStateOf(
-            if (editingProduction != null) boms.find { it.id == editingProduction.bomId } ?: pickMatchingBom(selectedFg?.id, selectedVariant)
-            else if (initialBom != null && initialBom.fgId == selectedFg?.id && initialBom.variantName.trim().equals(selectedVariant.trim(), true)) initialBom
-            else pickMatchingBom(selectedFg?.id, selectedVariant)
+            if (editingProduction != null) boms.find { it.id == editingProduction.bomId } ?: pickMatchingBom(initialFgObj?.id, selectedVariant)
+            else if (initialBom != null && initialBom.fgId == initialFgObj?.id && initialBom.variantName.trim().equals(selectedVariant.trim(), true)) initialBom
+            else pickMatchingBom(initialFgObj?.id, selectedVariant)
         )
     }
 
-    var qtyText by remember(editingProduction?.id) {
+    var qtyText by remember(editingProduction?.id, initialFgItemId, initialBom?.id) {
         mutableStateOf(
             editingProduction?.let { fmtMfgNum(it.qtyProduced) }
-                ?: activeBom?.let { fmtMfgNum(it.outQty) }
+                ?: activeBom?.takeIf { it.outQty.isFinite() && it.outQty > 0.0 }?.let { fmtMfgNum(it.outQty) }
                 ?: "1"
         )
+    }
+    var batchNote by remember(editingProduction?.id) {
+        mutableStateOf(editingProduction?.let { AccountingEngine.stripInternalTags(it.note) }.orEmpty())
     }
     var dateIso by remember(editingProduction?.id) {
         mutableStateOf(editingProduction?.date?.ifBlank { today } ?: today)
     }
-    var unit by remember(selectedFg?.id) { mutableStateOf(selectedFg?.unit?.ifBlank { "Box" } ?: "Box") }
+    var unit by remember(selectedFg?.id) { mutableStateOf(selectedFg?.unit?.ifBlank { "Unit" } ?: "Unit") }
     var payMode by remember(editingProduction?.id) {
         val saved = editingProduction?.let { AccountingEngine.parseProdPayMode(it) } ?: "Cost Only"
         mutableStateOf(if (saved == "Split") "Cash" else saved)
@@ -1981,8 +2204,9 @@ fun ManufacturingProduceScreen(
     fun loadFromBom(bom: BomEntity?) {
         baseMats.clear()
         baseExtras.clear()
+        prodManualRateKeys.clear()
         if (bom != null) {
-            baseOutQty = bom.outQty.coerceAtLeast(0.001)
+            baseOutQty = bom.outQty.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
             val parsedMats = parseBomMaterials(bom.materialsJson).map { m ->
                 if (rmRateMode == "LATEST" || rmRateMode == "WEIGHTED_AVG") {
                     m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, rmRateMode, liveRmRates))
@@ -1995,9 +2219,9 @@ fun ManufacturingProduceScreen(
                 val (sumMode, sumBank) = AccountingEngine.summarizeExtraPayMode(loadedExtras, "Cash", selectedBank?.name ?: "")
                 if (!payModeTouched) {
                     payMode = if (sumMode == "Split") "Cash" else sumMode
-                }
-                if (sumBank.isNotBlank()) {
-                    banks.find { it.name.equals(sumBank, true) }?.let { selectedBank = it }
+                    if (sumBank.isNotBlank()) {
+                        banks.find { it.name.equals(sumBank, true) }?.let { selectedBank = it }
+                    }
                 }
             } else if (!payModeTouched) {
                 payMode = if (baseExtras.any { it.amount > 0.005 }) "Cash" else "Cost Only"
@@ -2008,12 +2232,13 @@ fun ManufacturingProduceScreen(
         }
     }
 
-    LaunchedEffect(editingProduction?.id, selectedFg?.id, selectedVariant, boms.size) {
+    // Initial load only — FG dropdown & variant chip onClick handlers drive reloads explicitly so Room emits never wipe edits
+    LaunchedEffect(editingProduction?.id, initialFgItemId, initialBom?.id) {
         if (editingProduction != null) {
             val savedMats = AccountingEngine.parseProdMatsSnapshot(editingProduction)
             val savedExtras = AccountingEngine.parseProdExtrasSnapshot(editingProduction)
             if (savedMats.isNotEmpty() || savedExtras.isNotEmpty()) {
-                baseOutQty = editingProduction.qtyProduced.coerceAtLeast(0.001)
+                baseOutQty = editingProduction.qtyProduced.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
                 baseMats.clear(); baseMats.addAll(savedMats)
                 baseExtras.clear(); baseExtras.addAll(savedExtras)
             } else {
@@ -2023,6 +2248,7 @@ fun ManufacturingProduceScreen(
             val matched = pickMatchingBom(selectedFg?.id, selectedVariant)
             activeBom = matched
             loadFromBom(matched)
+            qtyText = matched?.takeIf { it.outQty.isFinite() && it.outQty > 0.0 }?.let { fmtMfgNum(it.outQty) } ?: "1"
         }
     }
 
@@ -2031,8 +2257,9 @@ fun ManufacturingProduceScreen(
     var showExtraDialog by remember { mutableStateOf(false) }
     var editingExtraIdx by remember { mutableStateOf<Int?>(null) }
 
-    val qtyProducedVal = qtyText.toDoubleOrNull() ?: 0.0
-    val displayFactor = if (qtyProducedVal > 0.0) qtyProducedVal / baseOutQty else 1.0
+    val parsedQtyProduced = AccountingEngine.parseFiniteDoubleOrNull(qtyText)
+    val qtyProducedVal = parsedQtyProduced?.takeIf { it > 0.0 } ?: 0.0
+    val displayFactor = AccountingEngine.computeBatchDisplayFactor(qtyProducedVal, baseOutQty)
     val scaledMats = baseMats.map { m -> m.copy(qty = m.qty * displayFactor) }
     val scaledExtras = baseExtras.map { ex -> ex.copy(amount = ex.amount * displayFactor) }
 
@@ -2040,6 +2267,25 @@ fun ManufacturingProduceScreen(
     val exTotalCost = scaledExtras.sumOf { it.amount }
     val grandTotalCost = rmTotalCost + exTotalCost
     val unitCostVal = if (qtyProducedVal > 0.0) grandTotalCost / qtyProducedVal else grandTotalCost
+    val origProdNoteClean = remember(editingProduction?.id) {
+        editingProduction?.let { AccountingEngine.stripInternalTags(it.note).trim() }.orEmpty()
+    }
+    val origProdVariantClean = remember(editingProduction?.id) {
+        editingProduction?.let { AccountingEngine.parseProdVariant(it) }.orEmpty()
+    }
+    val origProdDateClean = remember(editingProduction?.id) {
+        editingProduction?.date?.ifBlank { today }.orEmpty()
+    }
+    val hasUnsavedBatchChanges = if (editingProduction != null) {
+        hasBatchEdits ||
+            selectedVariant != origProdVariantClean ||
+            dateIso != origProdDateClean ||
+            selectedGodown.trim() != oldProdGodown.trim() ||
+            AccountingEngine.stripInternalTags(batchNote).trim() != origProdNoteClean ||
+            (parsedQtyProduced != null && kotlin.math.abs(parsedQtyProduced - editingProduction.qtyProduced) > 0.0001)
+    } else {
+        hasBatchEdits
+    }
 
     val primaryTone = MaterialTheme.colorScheme.primary
     val canvasBg = MaterialTheme.colorScheme.background
@@ -2064,18 +2310,23 @@ fun ManufacturingProduceScreen(
                     actions = {
                         editingProduction?.let { ep ->
                             IconButton(onClick = {
-                                NativeExportUtils.shareProductionSlipText(context, firm, ep, selectedFg, activeBom)
+                                if (hasUnsavedBatchChanges) pendingSavedSlipAction = "TEXT"
+                                else NativeExportUtils.shareProductionSlipText(context, firm, ep, selectedFg, activeBom)
                             }) {
                                 Icon(Icons.Default.Share, contentDescription = "Share Production Slip", tint = SuccessGreen)
                             }
                             IconButton(onClick = {
-                                NativeExportUtils.generateProductionSlipPdf(context, firm, ep, selectedFg, activeBom)
+                                if (hasUnsavedBatchChanges) pendingSavedSlipAction = "PDF"
+                                else NativeExportUtils.generateProductionSlipPdf(context, firm, ep, selectedFg, activeBom)
                             }) {
                                 Icon(Icons.Default.PictureAsPdf, contentDescription = "Production Slip PDF", tint = primaryTone)
                             }
                         }
                         selectedFg?.let { fg ->
-                            IconButton(onClick = { onEditBomFormula(fg.id, selectedVariant, activeBom) }) {
+                            IconButton(onClick = {
+                                if (hasUnsavedBatchChanges) showConfirmLeaveForBom = true
+                                else onEditBomFormula(fg.id, selectedVariant, activeBom)
+                            }) {
                                 Icon(Icons.Default.Edit, contentDescription = "Edit BOM Formula", tint = primaryTone)
                             }
                         }
@@ -2099,8 +2350,12 @@ fun ManufacturingProduceScreen(
                             Toast.makeText(context, "Finished Good select karein", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
-                        if (qtyProducedVal <= 0.0) {
-                            Toast.makeText(context, "Manufacturing Quantity enter karein", Toast.LENGTH_SHORT).show()
+                        if (parsedQtyProduced == null || parsedQtyProduced <= 0.0) {
+                            Toast.makeText(context, "Valid Manufacturing Quantity (> 0) dalein", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        if (!grandTotalCost.isFinite() || !unitCostVal.isFinite()) {
+                            Toast.makeText(context, "Batch cost invalid hai — RM / Extra rates check karein", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
                         if (fgVariants.isNotEmpty() && selectedVariant.isBlank()) {
@@ -2132,8 +2387,8 @@ fun ManufacturingProduceScreen(
                             fgName = fg.name,
                             variantName = selectedVariant,
                             outQty = qtyProducedVal,
-                            materialsJson = Gson().toJson(scaledMats),
-                            extraListJson = Gson().toJson(scaledExtras)
+                            materialsJson = mfgGson.toJson(scaledMats),
+                            extraListJson = mfgGson.toJson(scaledExtras)
                         )
                         val proceedAction = {
                             onConfirmProduce(
@@ -2145,38 +2400,71 @@ fun ManufacturingProduceScreen(
                                 selectedVariant,
                                 payMode,
                                 if (payMode == "Bank / UPI") (selectedBank?.name ?: "") else "",
-                                "",
+                                AccountingEngine.stripInternalTags(batchNote).trim(),
                                 alsoUpdateBom,
                                 selectedGodown
                             )
                         }
-                        val oldUsedMap = editingProduction?.let { ep ->
-                            AccountingEngine.parseProdUsedList(ep.note)
-                                .filter { !it.isFg && it.itemId != 0L }
-                                .groupBy { it.itemId to it.variantName.trim().lowercase(Locale.US) }
-                                .mapValues { (_, list) -> list.sumOf { it.qty } }
-                        } ?: emptyMap()
-                        val warnings = scaledMats.mapNotNull { sm ->
-                            if (sm.itemId == 0L || sm.qty <= 0.0) null
-                            else {
-                                val rmItem = items.find { it.id == sm.itemId }
-                                val vKey = sm.variantName?.trim().orEmpty()
-                                val rmVars = rmItem?.let { parseVariants(it.variantsJson) } ?: emptyList()
-                                val baseAvail = if (vKey.isNotBlank() && rmVars.isNotEmpty()) {
-                                    rmVars.find { it.name.trim().equals(vKey, true) }?.stock ?: 0.0
-                                } else {
-                                    rmItem?.stock ?: 0.0
+                        val defaultGodownName = godowns.firstOrNull()?.name.orEmpty()
+                        val oldUsedItems = editingProduction?.let { ep ->
+                            AccountingEngine.parseProdUsedList(ep.note).filter { !it.isFg && it.itemId != 0L }
+                        } ?: emptyList()
+                        val oldUsedVarMap = oldUsedItems
+                            .groupBy { it.itemId to it.variantName.trim().lowercase(Locale.US) }
+                            .mapValues { (_, list) -> list.sumOf { it.qty } }
+                        val oldUsedGdnMap = oldUsedItems
+                            .groupBy { it.itemId to it.godownName.orEmpty().ifBlank { oldProdGodown }.trim().lowercase(Locale.US) }
+                            .mapValues { (_, list) -> list.sumOf { it.qty } }
+
+                        val selfRefWarnings = scaledMats
+                            .filter { isSelfRefMaterial(it.itemId, it.name, fg.id, fg.name) }
+                            .map { sm -> "Self-RM: ${sm.name} (Finished Good khud raw material ke roop me hai — circular stock!)" }
+
+                        val stockWarnings = mutableListOf<String>()
+                        scaledMats.forEach { sm ->
+                            if (sm.itemId == 0L || sm.qty <= 0.0) return@forEach
+                            val rmItem = items.find { it.id == sm.itemId } ?: return@forEach
+                            val vKey = sm.variantName?.trim().orEmpty()
+                            val rmVars = parseVariants(rmItem.variantsJson)
+                            val unitLbl = rmItem.unit.ifBlank { sm.unit }
+                            var warnedVariant = false
+                            if (vKey.isNotBlank() && rmVars.isNotEmpty()) {
+                                val varStock = rmVars.find { it.name.trim().equals(vKey, true) }?.stock ?: 0.0
+                                val availVar = varStock + (oldUsedVarMap[sm.itemId to vKey.lowercase(Locale.US)] ?: 0.0)
+                                val afterVar = availVar - sm.qty
+                                if (availVar <= 0.0 || afterVar < -0.0001) {
+                                    stockWarnings.add("${rmItem.name} ($vKey): Avail ${fmtMfgNum(availVar)} → After ${fmtMfgNum(afterVar)} $unitLbl")
+                                    warnedVariant = true
                                 }
-                                val avail = baseAvail + (oldUsedMap[sm.itemId to vKey.lowercase(Locale.US)] ?: 0.0)
-                                val after = avail - sm.qty
-                                if (avail <= 0.0 || after < -0.0001) {
-                                    val lbl = if (vKey.isNotBlank()) "${rmItem?.name ?: sm.name} ($vKey)" else (rmItem?.name ?: sm.name)
-                                    "$lbl: Avail ${fmtMfgNum(avail)} → After ${fmtMfgNum(after)} ${rmItem?.unit ?: sm.unit}"
-                                } else null
+                            }
+                            if (selectedGodown.isNotBlank()) {
+                                val gdnRaw = AccountingEngine.computeAvailableGodownStock(
+                                    rmItem.godownStocksJson,
+                                    rmItem.stock,
+                                    selectedGodown,
+                                    defaultGodownName
+                                )
+                                val availGdn = gdnRaw + (oldUsedGdnMap[sm.itemId to selectedGodown.trim().lowercase(Locale.US)] ?: 0.0)
+                                val afterGdn = availGdn - sm.qty
+                                if (availGdn <= 0.0 || afterGdn < -0.0001) {
+                                    stockWarnings.add("${rmItem.name} [$selectedGodown]: Avail ${fmtMfgNum(availGdn)} → After ${fmtMfgNum(afterGdn)} $unitLbl (Total: ${fmtMfgNum(rmItem.stock)})")
+                                }
+                            } else if (!warnedVariant && (vKey.isBlank() || rmVars.isEmpty())) {
+                                val availTot = rmItem.stock + (oldUsedVarMap[sm.itemId to vKey.lowercase(Locale.US)] ?: 0.0)
+                                val afterTot = availTot - sm.qty
+                                if (availTot <= 0.0 || afterTot < -0.0001) {
+                                    stockWarnings.add("${rmItem.name}: Avail ${fmtMfgNum(availTot)} → After ${fmtMfgNum(afterTot)} $unitLbl")
+                                }
                             }
                         }
-                        if (warnings.isNotEmpty()) {
-                            pendingRmWarning = warnings to proceedAction
+                        val allWarnings = selfRefWarnings + stockWarnings
+                        if (allWarnings.isNotEmpty()) {
+                            val dlgTitle = when {
+                                selfRefWarnings.isNotEmpty() && stockWarnings.isNotEmpty() -> "Production Warnings"
+                                selfRefWarnings.isNotEmpty() -> "Self-Reference Raw Material Warning"
+                                else -> "Low / Zero Raw Material Warning"
+                            }
+                            pendingRmWarning = Triple(dlgTitle, allWarnings, proceedAction)
                         } else {
                             proceedAction()
                         }
@@ -2213,29 +2501,21 @@ fun ManufacturingProduceScreen(
                     )
 
                     if (editingProduction == null && items.size > 1) {
-                        ExposedDropdownMenuBox(expanded = fgExp, onExpandedChange = { fgExp = !fgExp }) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
                             OutlinedTextField(
                                 value = selectedFg?.name ?: "Select Finished Good",
                                 onValueChange = {},
                                 readOnly = true,
+                                singleLine = true,
                                 label = { Text("Finished Good Item") },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = fgExp) },
-                                modifier = Modifier.menuAnchor().fillMaxWidth()
+                                trailingIcon = { Icon(Icons.Default.Search, contentDescription = "Search Item", tint = BrandBlue, modifier = Modifier.size(19.dp)) },
+                                modifier = Modifier.fillMaxWidth()
                             )
-                            ExposedDropdownMenu(expanded = fgExp, onDismissRequest = { fgExp = false }) {
-                                items.forEach { itm ->
-                                    DropdownMenuItem(text = { Text(itm.name) }, onClick = {
-                                        selectedFg = itm
-                                        unit = itm.unit.ifBlank { "Box" }
-                                        val vars = parseVariants(itm.variantsJson)
-                                        selectedVariant = vars.firstOrNull()?.name ?: ""
-                                        val matched = pickMatchingBom(itm.id, selectedVariant)
-                                        activeBom = matched
-                                        loadFromBom(matched)
-                                        fgExp = false
-                                    })
-                                }
-                            }
+                            Spacer(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .clickable { showFgPicker = true }
+                            )
                         }
                     }
 
@@ -2254,6 +2534,10 @@ fun ManufacturingProduceScreen(
                                                 val matched = pickMatchingBom(selectedFg?.id, v.name)
                                                 activeBom = matched
                                                 loadFromBom(matched)
+                                                qtyText = matched?.takeIf { it.outQty.isFinite() && it.outQty > 0.0 }?.let { fmtMfgNum(it.outQty) } ?: "1"
+                                                hasBatchEdits = false
+                                            } else {
+                                                hasBatchEdits = true
                                             }
                                         },
                                         label = { Text("${v.name} (Stk: ${fmtMfgNum(v.stock)})", fontSize = 11.5.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal) }
@@ -2265,7 +2549,13 @@ fun ManufacturingProduceScreen(
 
                     OutlinedTextField(
                         value = qtyText,
-                        onValueChange = { qtyText = it },
+                        onValueChange = {
+                            val clean = sanitizeMfgDecimalInput(qtyText, it)
+                            if (clean != qtyText) {
+                                qtyText = clean
+                                hasBatchEdits = true
+                            }
+                        },
                         label = { Text("Manufacturing Quantity") },
                         placeholder = { Text("Enter batch qty") },
                         singleLine = true,
@@ -2282,20 +2572,31 @@ fun ManufacturingProduceScreen(
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
-                        OutlinedTextField(
-                            value = formatDisplayDateSlash(dateIso),
-                            onValueChange = { },
-                            readOnly = true,
-                            label = { Text("Date") },
-                            trailingIcon = {
-                                IconButton(onClick = { showAndroidDatePicker(context, dateIso) { picked -> dateIso = picked } }) {
-                                    Icon(Icons.Default.CalendarToday, null, tint = TextMuted, modifier = Modifier.size(18.dp))
-                                }
-                            },
-                            modifier = Modifier.weight(1.2f).clickable {
-                                showAndroidDatePicker(context, dateIso) { picked -> dateIso = picked }
-                            }
-                        )
+                        Box(modifier = Modifier.weight(1.2f)) {
+                            OutlinedTextField(
+                                value = formatDisplayDateSlash(dateIso),
+                                onValueChange = { },
+                                readOnly = true,
+                                singleLine = true,
+                                label = { Text("Date") },
+                                trailingIcon = {
+                                    Icon(Icons.Default.CalendarToday, null, tint = BrandBlue, modifier = Modifier.size(18.dp))
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .clickable {
+                                        showAndroidDatePicker(context, dateIso) { picked ->
+                                            if (picked != dateIso) {
+                                                dateIso = picked
+                                                hasBatchEdits = true
+                                            }
+                                        }
+                                    }
+                            )
+                        }
                     }
 
                     if (godowns.isNotEmpty()) {
@@ -2316,7 +2617,12 @@ fun ManufacturingProduceScreen(
                                     val isSel = selectedGodown.equals(g.name, ignoreCase = true)
                                     FilterChip(
                                         selected = isSel,
-                                        onClick = { selectedGodown = g.name },
+                                        onClick = {
+                                            if (!isSel) {
+                                                selectedGodown = g.name
+                                                hasBatchEdits = true
+                                            }
+                                        },
                                         label = { Text(g.name, fontSize = 11.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal) }
                                     )
                                 }
@@ -2340,26 +2646,38 @@ fun ManufacturingProduceScreen(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         FilterChip(
-                                            selected = rmRateMode == "WEIGHTED_AVG",
+                                            selected = rmRateMode == "WEIGHTED_AVG" && prodManualRateKeys.isEmpty(),
                                             onClick = {
-                                                rmRateMode = "WEIGHTED_AVG"
-                                                val updated = baseMats.map { m ->
-                                                    m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "WEIGHTED_AVG", liveRmRates))
+                                                val hasManual = baseMats.any { rmRateKey(it) in prodManualRateKeys }
+                                                if (hasManual) {
+                                                    showProdConfirmResetAvg = true
+                                                } else {
+                                                    rmRateMode = "WEIGHTED_AVG"
+                                                    val updated = baseMats.map { m ->
+                                                        m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "WEIGHTED_AVG", liveRmRates))
+                                                    }
+                                                    baseMats.clear()
+                                                    baseMats.addAll(updated)
+                                                    hasBatchEdits = true
                                                 }
-                                                baseMats.clear()
-                                                baseMats.addAll(updated)
                                             },
                                             label = { Text("Auto Avg", fontSize = 9.5.sp) }
                                         )
                                         FilterChip(
-                                            selected = rmRateMode == "LATEST",
+                                            selected = rmRateMode == "LATEST" && prodManualRateKeys.isEmpty(),
                                             onClick = {
                                                 rmRateMode = "LATEST"
+                                                val lockedCnt = baseMats.count { rmRateKey(it) in prodManualRateKeys }
                                                 val updated = baseMats.map { m ->
-                                                    m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "LATEST", liveRmRates))
+                                                    if (rmRateKey(m) in prodManualRateKeys) m
+                                                    else m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "LATEST", liveRmRates))
                                                 }
                                                 baseMats.clear()
                                                 baseMats.addAll(updated)
+                                                hasBatchEdits = true
+                                                if (lockedCnt > 0) {
+                                                    Toast.makeText(context, "Latest Rate applied ($lockedCnt manual locked safe)", Toast.LENGTH_SHORT).show()
+                                                }
                                             },
                                             label = { Text("Latest Rate", fontSize = 9.5.sp) }
                                         )
@@ -2409,17 +2727,40 @@ fun ManufacturingProduceScreen(
                     }
                 }
 
+                val prodSelfRefMats = scaledMats.filter { isSelfRefMaterial(it.itemId, it.name, selectedFg?.id, selectedFg?.name.orEmpty()) }
+                if (prodSelfRefMats.isNotEmpty()) {
+                    Surface(
+                        color = WarningOrange.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Warning: ${prodSelfRefMats.size} raw material Finished Good se hi match karta hai (self-reference / circular stock). Agar repacking nahi hai to ise remove ya replace karein.",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextDark,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
                 if (scaledMats.isEmpty()) {
                     Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Text("Koi raw material add nahi hai. '+ Add More' se raw material dalein.", fontSize = 12.sp, color = TextMuted, modifier = Modifier.padding(16.dp))
                     }
                 } else {
                     scaledMats.forEachIndexed { idx, sm ->
+                        val rKey = rmRateKey(sm)
                         MfgRawMaterialCard(
                             mat = sm,
                             liveRateInfo = liveRmRates[sm.itemId],
+                            isRateLocked = rKey in prodManualRateKeys,
                             onEdit = { editingRmIdx = idx; showRmDialog = true },
-                            onDelete = { baseMats.removeAt(idx) }
+                            onDelete = {
+                                baseMats.removeAt(idx)
+                                if (baseMats.none { rmRateKey(it) == rKey }) prodManualRateKeys.remove(rKey)
+                                hasBatchEdits = true
+                            }
                         )
                     }
                 }
@@ -2508,6 +2849,7 @@ fun ManufacturingProduceScreen(
                                         for (i in baseExtras.indices) {
                                             baseExtras[i] = baseExtras[i].copy(payMode = pmKey, bankName = bTarget)
                                         }
+                                        hasBatchEdits = true
                                     },
                                     label = {
                                         Text(
@@ -2523,23 +2865,41 @@ fun ManufacturingProduceScreen(
                             if (banks.isNotEmpty()) {
                                 val shownBank = if (summaryExtraBank.isNotBlank()) summaryExtraBank else (selectedBank?.name ?: "Select Bank")
                                 ExposedDropdownMenuBox(expanded = bankExp, onExpandedChange = { bankExp = !bankExp }) {
+                                    val distinctSplitBanks = scaledExtras
+                                        .filter { it.amount > 0.009 && AccountingEngine.resolveExtraPayMode(it, payMode) == "Bank / UPI" }
+                                        .map { AccountingEngine.resolveExtraBankName(it, fbBank, payMode).ifBlank { "Unassigned" } }
+                                        .distinct()
                                     OutlinedTextField(
                                         value = shownBank,
                                         onValueChange = {},
                                         readOnly = true,
-                                        label = { Text(if (isSplitMode) "Default Bank (Apply to Bank items)" else "Paid From Bank Account *") },
+                                        label = {
+                                            Text(
+                                                when {
+                                                    isSplitMode && distinctSplitBanks.size > 1 -> "Default Bank (Confirm to Apply All)"
+                                                    isSplitMode -> "Bank for Bank/UPI Items"
+                                                    else -> "Paid From Bank Account *"
+                                                }
+                                            )
+                                        },
                                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = bankExp) },
                                         modifier = Modifier.menuAnchor().fillMaxWidth()
                                     )
                                     ExposedDropdownMenu(expanded = bankExp, onDismissRequest = { bankExp = false }) {
                                         banks.forEach { b ->
                                             DropdownMenuItem(text = { Text(b.name) }, onClick = {
-                                                selectedBank = b
                                                 bankExp = false
-                                                for (i in baseExtras.indices) {
-                                                    if (AccountingEngine.resolveExtraPayMode(baseExtras[i], payMode) == "Bank / UPI") {
-                                                        baseExtras[i] = baseExtras[i].copy(payMode = "Bank / UPI", bankName = b.name)
+                                                if (isSplitMode && distinctSplitBanks.size > 1) {
+                                                    pendingSplitBankOverride = b to distinctSplitBanks
+                                                } else {
+                                                    payModeTouched = true
+                                                    selectedBank = b
+                                                    for (i in baseExtras.indices) {
+                                                        if (AccountingEngine.resolveExtraPayMode(baseExtras[i], payMode) == "Bank / UPI") {
+                                                            baseExtras[i] = baseExtras[i].copy(payMode = "Bank / UPI", bankName = b.name)
+                                                        }
                                                     }
+                                                    hasBatchEdits = true
                                                 }
                                             })
                                         }
@@ -2597,7 +2957,10 @@ fun ManufacturingProduceScreen(
                             fallbackPayMode = payMode,
                             fallbackBankName = fbBank,
                             onEdit = { editingExtraIdx = idx; showExtraDialog = true },
-                            onDelete = { baseExtras.removeAt(idx) }
+                            onDelete = {
+                                baseExtras.removeAt(idx)
+                                hasBatchEdits = true
+                            }
                         )
                     }
                 }
@@ -2610,6 +2973,30 @@ fun ManufacturingProduceScreen(
                         Checkbox(checked = alsoUpdateBom, onCheckedChange = { alsoUpdateBom = it })
                         Text("Ye changes saved BOM formula me bhi save karein", fontSize = 11.5.sp, color = TextMuted)
                     }
+                }
+            }
+
+            Surface(
+                color = Color.White,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, BorderSubtle),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Batch Note / Remarks (Optional)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                    OutlinedTextField(
+                        value = batchNote,
+                        onValueChange = {
+                            if (it != batchNote) {
+                                batchNote = it
+                                hasBatchEdits = true
+                            }
+                        },
+                        placeholder = { Text("e.g. Lot / batch no., operator name, remarks...") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -2626,23 +3013,40 @@ fun ManufacturingProduceScreen(
             fgItemName = selectedFg?.name.orEmpty(),
             onDismiss = { showRmDialog = false; editingRmIdx = null },
             onSave = { updatedBatchRm ->
-                val f = displayFactor.coerceAtLeast(0.001)
-                val normalizedRm = updatedBatchRm.copy(qty = updatedBatchRm.qty / f)
+                val normalizedRm = updatedBatchRm.copy(
+                    qty = AccountingEngine.normalizeScaledBatchValue(updatedBatchRm.qty, displayFactor)
+                )
                 val idx = editingRmIdx
+                val prevKey = idx?.let { baseMats.getOrNull(it) }?.let { rmRateKey(it) }
+                val newKey = rmRateKey(normalizedRm)
                 if (idx != null && idx in baseMats.indices) baseMats[idx] = normalizedRm else baseMats.add(normalizedRm)
+                if (prevKey != null && prevKey != newKey && baseMats.none { rmRateKey(it) == prevKey }) {
+                    prodManualRateKeys.remove(prevKey)
+                }
+                val rInfo = liveRmRates[normalizedRm.itemId]
+                if (rInfo != null && rInfo.hasCostHistory) {
+                    val isAvg = kotlin.math.abs(normalizedRm.rate - rInfo.weightedAvgRate) <= 0.01
+                    val isLatest = kotlin.math.abs(normalizedRm.rate - rInfo.latestRate) <= 0.01
+                    if (!isAvg && !isLatest) {
+                        if (newKey !in prodManualRateKeys) prodManualRateKeys.add(newKey)
+                    } else {
+                        prodManualRateKeys.remove(newKey)
+                    }
+                }
+                hasBatchEdits = true
                 showRmDialog = false
                 editingRmIdx = null
             }
         )
     }
 
-    pendingRmWarning?.let { (warnLines, proceed) ->
+    pendingRmWarning?.let { (warnTitle, warnLines, proceed) ->
         AlertDialog(
             onDismissRequest = { pendingRmWarning = null },
-            title = { Text("Low / Zero Raw Material Warning", fontWeight = FontWeight.Bold, color = WarningOrange) },
+            title = { Text(warnTitle, fontWeight = FontWeight.Bold, color = WarningOrange) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Is batch se yeh raw materials 0 ya negative stock me ja rahe hain:", fontSize = 12.5.sp, color = TextDark)
+                    Text("Batch save karne se pehle yeh alerts check karein:", fontSize = 12.5.sp, color = TextDark)
                     warnLines.forEach { w ->
                         Text("• $w", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SaleRed)
                     }
@@ -2665,6 +3069,85 @@ fun ManufacturingProduceScreen(
         )
     }
 
+    pendingSplitBankOverride?.let { (targetBank, oldBanksList) ->
+        AlertDialog(
+            onDismissRequest = { pendingSplitBankOverride = null },
+            title = { Text("Update All Bank Items?", fontWeight = FontWeight.Bold, color = BrandBlue) },
+            text = {
+                Text(
+                    "Is batch me alag-alag banks selected hain (${oldBanksList.joinToString(", ")}). Kya sabhi Bank/UPI cost heads ko \"${targetBank.name}\" par set karna chahte hain?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                    onClick = {
+                        pendingSplitBankOverride = null
+                        payModeTouched = true
+                        selectedBank = targetBank
+                        for (i in baseExtras.indices) {
+                            if (AccountingEngine.resolveExtraPayMode(baseExtras[i], payMode) == "Bank / UPI") {
+                                baseExtras[i] = baseExtras[i].copy(payMode = "Bank / UPI", bankName = targetBank.name)
+                            }
+                        }
+                        Toast.makeText(context, "Sabhi Bank/UPI items ${targetBank.name} par update ho gaye", Toast.LENGTH_SHORT).show()
+                    }
+                ) { Text("Apply to All") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        pendingSplitBankOverride = null
+                        payModeTouched = true
+                        selectedBank = targetBank
+                    }) { Text("Only Default") }
+                    TextButton(onClick = { pendingSplitBankOverride = null }) { Text("Cancel") }
+                }
+            }
+        )
+    }
+
+    if (showProdConfirmResetAvg) {
+        val lockCnt = baseMats.count { rmRateKey(it) in prodManualRateKeys }
+        AlertDialog(
+            onDismissRequest = { showProdConfirmResetAvg = false },
+            title = { Text("Reset Manual Rates?", fontWeight = FontWeight.Bold, color = WarningOrange) },
+            text = { Text("$lockCnt raw material par custom manual rate set hai. Kya sabhi ko Auto Moving Avg par reset karna chahte hain?") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                    onClick = {
+                        showProdConfirmResetAvg = false
+                        prodManualRateKeys.clear()
+                        rmRateMode = "WEIGHTED_AVG"
+                        val updated = baseMats.map { m ->
+                            m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "WEIGHTED_AVG", liveRmRates))
+                        }
+                        baseMats.clear()
+                        baseMats.addAll(updated)
+                        Toast.makeText(context, "Sabhi batch rates Moving Avg par reset ho gaye!", Toast.LENGTH_SHORT).show()
+                    }
+                ) { Text("Reset All") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        showProdConfirmResetAvg = false
+                        rmRateMode = "WEIGHTED_AVG"
+                        val updated = baseMats.map { m ->
+                            if (rmRateKey(m) in prodManualRateKeys) m
+                            else m.copy(rate = AccountingEngine.resolveLiveRmRate(m.itemId, m.rate, "WEIGHTED_AVG", liveRmRates))
+                        }
+                        baseMats.clear()
+                        baseMats.addAll(updated)
+                        Toast.makeText(context, "Unlocked rows Auto Avg par update ho gaye", Toast.LENGTH_SHORT).show()
+                    }) { Text("Keep Manual") }
+                    TextButton(onClick = { showProdConfirmResetAvg = false }) { Text("Cancel") }
+                }
+            }
+        )
+    }
+
     if (showExtraDialog) {
         val currentEditScaled = editingExtraIdx?.let { scaledExtras.getOrNull(it) }
         AddEditExtraCostDialog(
@@ -2675,8 +3158,9 @@ fun ManufacturingProduceScreen(
             helperNote = "Is batch me isi account se amount adjust hoga (baaki cost heads alag rakh sakte hain).",
             onDismiss = { showExtraDialog = false; editingExtraIdx = null },
             onSave = { updatedBatchEx ->
-                val f = displayFactor.coerceAtLeast(0.001)
-                val normalizedEx = updatedBatchEx.copy(amount = updatedBatchEx.amount / f)
+                val normalizedEx = updatedBatchEx.copy(
+                    amount = AccountingEngine.normalizeScaledBatchValue(updatedBatchEx.amount, displayFactor)
+                )
                 val idx = editingExtraIdx
                 if (idx != null && idx in baseExtras.indices) baseExtras[idx] = normalizedEx else baseExtras.add(normalizedEx)
                 if (!updatedBatchEx.payMode.isNullOrBlank()) {
@@ -2688,8 +3172,91 @@ fun ManufacturingProduceScreen(
                         }
                     }
                 }
+                hasBatchEdits = true
                 showExtraDialog = false
                 editingExtraIdx = null
+            }
+        )
+    }
+
+    if (showFgPicker && editingProduction == null) {
+        MfgItemSearchPickerDialog(
+            title = "Select Finished Good",
+            items = items,
+            selectedItemId = selectedFg?.id,
+            subtitleFor = { itm ->
+                val vc = parseVariants(itm.variantsJson).size
+                val bomCnt = boms.count { it.fgId == itm.id }
+                buildList {
+                    add("Stk: ${fmtMfgNum(itm.stock)} ${itm.unit.ifBlank { "Unit" }}")
+                    if (vc > 0) add("$vc Sizes")
+                    if (bomCnt > 0) add("$bomCnt BOM")
+                }.joinToString(" • ")
+            },
+            onSelect = { itm ->
+                selectedFg = itm
+                unit = itm.unit.ifBlank { "Unit" }
+                val vars = parseVariants(itm.variantsJson)
+                selectedVariant = vars.firstOrNull()?.name ?: ""
+                val matched = pickMatchingBom(itm.id, selectedVariant)
+                activeBom = matched
+                loadFromBom(matched)
+                qtyText = matched?.takeIf { it.outQty.isFinite() && it.outQty > 0.0 }?.let { fmtMfgNum(it.outQty) } ?: "1"
+                hasBatchEdits = false
+                showFgPicker = false
+            },
+            onDismiss = { showFgPicker = false }
+        )
+    }
+
+    pendingSavedSlipAction?.let { actionKind ->
+        val ep = editingProduction
+        if (ep != null) {
+            AlertDialog(
+                onDismissRequest = { pendingSavedSlipAction = null },
+                title = { Text("Unsaved Batch Changes", fontWeight = FontWeight.Bold, color = WarningOrange) },
+                text = {
+                    Text("Is batch me unsaved changes hain. Abhi Share / PDF last saved batch snapshot dikhayega. Kya aap saved snapshot share karna chahte hain?")
+                },
+                confirmButton = {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                        onClick = {
+                            pendingSavedSlipAction = null
+                            if (actionKind == "TEXT") {
+                                NativeExportUtils.shareProductionSlipText(context, firm, ep, selectedFg, activeBom)
+                            } else {
+                                NativeExportUtils.generateProductionSlipPdf(context, firm, ep, selectedFg, activeBom)
+                            }
+                        }
+                    ) { Text(if (actionKind == "TEXT") "Share Saved" else "Open Saved PDF") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingSavedSlipAction = null }) { Text("Cancel") }
+                }
+            )
+        } else {
+            pendingSavedSlipAction = null
+        }
+    }
+
+    if (showConfirmLeaveForBom) {
+        val fgTarget = selectedFg
+        AlertDialog(
+            onDismissRequest = { showConfirmLeaveForBom = false },
+            title = { Text("Discard Unsaved Changes?", fontWeight = FontWeight.Bold, color = WarningOrange) },
+            text = { Text("BOM Formula kholne par is batch ke unsaved changes discard ho jayenge. Continue karein?") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
+                    onClick = {
+                        showConfirmLeaveForBom = false
+                        fgTarget?.let { fg -> onEditBomFormula(fg.id, selectedVariant, activeBom) }
+                    }
+                ) { Text("Open BOM Editor") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmLeaveForBom = false }) { Text("Stay") }
             }
         )
     }
@@ -2701,6 +3268,7 @@ fun ManufacturingProduceScreen(
 private fun MfgRawMaterialCard(
     mat: BomMaterial,
     liveRateInfo: AccountingEngine.LiveRmRate? = null,
+    isRateLocked: Boolean = false,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -2739,6 +3307,7 @@ private fun MfgRawMaterialCard(
                 val isAvg = kotlin.math.abs(mat.rate - liveRateInfo.weightedAvgRate) <= 0.01
                 val isLatest = !isAvg && kotlin.math.abs(mat.rate - liveRateInfo.latestRate) <= 0.01
                 val badgeText = when {
+                    isRateLocked -> "Manual (Locked)  •  Avg: ${fmtMfgAmt(liveRateInfo.weightedAvgRate)}  •  Latest: ${fmtMfgAmt(liveRateInfo.latestRate)}"
                     isAvg && kotlin.math.abs(liveRateInfo.latestRate - liveRateInfo.weightedAvgRate) > 0.01 ->
                         "Moving Avg (Auto)  •  Latest: ${fmtMfgAmt(liveRateInfo.latestRate)}"
                     isAvg -> "Moving Avg (Auto)"
@@ -2749,7 +3318,7 @@ private fun MfgRawMaterialCard(
                     badgeText,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = if (isAvg) SuccessGreen else BrandBlue
+                    color = if (isRateLocked) WarningOrange else if (isAvg) SuccessGreen else BrandBlue
                 )
             }
         }
@@ -2843,7 +3412,7 @@ private fun AddEditRawMaterialDialog(
             existing?.let { ex -> items.find { it.id == ex.itemId } } ?: items.firstOrNull()
         )
     }
-    var exp by remember { mutableStateOf(false) }
+    var showRmPicker by remember { mutableStateOf(false) }
     val selItemVariants = remember(selItem?.id) {
         selItem?.let { parseVariants(it.variantsJson) } ?: emptyList()
     }
@@ -2857,6 +3426,9 @@ private fun AddEditRawMaterialDialog(
             }
         )
     }
+    var useSecUnit by remember(existing, selItem?.id) { mutableStateOf(false) }
+    val hasSecUnit = selItem?.let { it.secUnit.isNotBlank() && it.conv.isFinite() && it.conv > 0.0 } == true
+    val activeUnitLabel = if (useSecUnit && hasSecUnit) selItem?.secUnit.orEmpty() else (selItem?.unit ?: "Unit")
     var qtyText by remember(existing) { mutableStateOf(existing?.let { fmtMfgNum(it.qty) } ?: "1") }
     var rateText by remember(existing) {
         mutableStateOf(existing?.let { fmtMfgNum(it.rate) } ?: selItem?.let { fmtMfgNum(bestRateFor(it)) } ?: "0")
@@ -2867,28 +3439,21 @@ private fun AddEditRawMaterialDialog(
         title = { Text(if (existing == null) "Add Raw Material" else "Edit Raw Material", fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ExposedDropdownMenuBox(expanded = exp, onExpandedChange = { exp = !exp }) {
+                Box(modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
                         value = selItem?.name ?: "Select Item",
                         onValueChange = {},
                         readOnly = true,
+                        singleLine = true,
                         label = { Text("Raw Material Item") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = exp) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                        trailingIcon = { Icon(Icons.Default.Search, contentDescription = "Search Raw Material", tint = BrandBlue, modifier = Modifier.size(19.dp)) },
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    ExposedDropdownMenu(expanded = exp, onDismissRequest = { exp = false }) {
-                        items.forEach { itm ->
-                            val dispRate = bestRateFor(itm)
-                            DropdownMenuItem(
-                                text = { Text("${itm.name} (Stk: ${fmtMfgNum(itm.stock)} ${itm.unit} • ₹${fmtMfgNum(dispRate)})") },
-                                onClick = {
-                                    selItem = itm
-                                    rateText = fmtMfgNum(dispRate)
-                                    exp = false
-                                }
-                            )
-                        }
-                    }
+                    Spacer(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clickable { showRmPicker = true }
+                    )
                 }
                 val isSelfSelected = selItem?.let { isSelfRefMaterial(it.id, it.name, fgItemId, fgItemName) } == true
                 if (isSelfSelected) {
@@ -2929,54 +3494,270 @@ private fun AddEditRawMaterialDialog(
                         }
                     }
                 }
+                val curItmSec = selItem
+                if (curItmSec != null && hasSecUnit) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            "Entry Unit (1 ${curItmSec.unit} = ${fmtMfgNum(curItmSec.conv)} ${curItmSec.secUnit})",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BrandBlue
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = !useSecUnit,
+                                onClick = {
+                                    if (useSecUnit) {
+                                        val cq = AccountingEngine.parseFiniteDoubleOrNull(qtyText)
+                                        val cr = AccountingEngine.parseFiniteDoubleOrNull(rateText)
+                                        val (bq, br) = AccountingEngine.convertRmSecondaryToBase(cq ?: 0.0, cr ?: 0.0, curItmSec.conv, true)
+                                        if (cq != null) qtyText = fmtMfgNum(bq)
+                                        if (cr != null) rateText = fmtMfgNum(br)
+                                        useSecUnit = false
+                                    }
+                                },
+                                label = { Text(curItmSec.unit, fontSize = 11.sp) }
+                            )
+                            FilterChip(
+                                selected = useSecUnit,
+                                onClick = {
+                                    if (!useSecUnit) {
+                                        val cq = AccountingEngine.parseFiniteDoubleOrNull(qtyText)
+                                        val cr = AccountingEngine.parseFiniteDoubleOrNull(rateText)
+                                        if (cq != null) qtyText = fmtMfgNum(cq * curItmSec.conv)
+                                        if (cr != null) rateText = fmtMfgNum(cr / curItmSec.conv)
+                                        useSecUnit = true
+                                    }
+                                },
+                                label = { Text(curItmSec.secUnit, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = qtyText,
-                    onValueChange = { qtyText = it },
-                    label = { Text("Qty Required (${selItem?.unit ?: "Unit"})") },
+                    onValueChange = { qtyText = sanitizeMfgDecimalInput(qtyText, it) },
+                    label = { Text("Qty Required ($activeUnitLabel)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = rateText,
-                    onValueChange = { rateText = it },
-                    label = { Text("Purchase Rate (₹)") },
+                    onValueChange = { rateText = sanitizeMfgDecimalInput(rateText, it) },
+                    label = { Text("Purchase Rate (₹ / $activeUnitLabel)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
                 )
                 val liveInfo = selItem?.let { liveRmRates[it.id] }
                 if (liveInfo != null && (liveInfo.latestRate > 0.0 || liveInfo.weightedAvgRate > 0.0)) {
+                    val unitDiv = if (useSecUnit && curItmSec != null && hasSecUnit) curItmSec.conv else 1.0
+                    val dispAvg = liveInfo.weightedAvgRate / unitDiv
+                    val dispLatest = liveInfo.latestRate / unitDiv
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         AssistChip(
-                            onClick = { rateText = fmtMfgNum(liveInfo.weightedAvgRate) },
-                            label = { Text("Avg: ${fmtMfgAmt(liveInfo.weightedAvgRate)}", fontSize = 10.5.sp, color = SuccessGreen) }
+                            onClick = { rateText = fmtMfgNum(dispAvg) },
+                            label = { Text("Avg: ${fmtMfgAmt(dispAvg)}/$activeUnitLabel", fontSize = 10.5.sp, color = SuccessGreen) }
                         )
                         AssistChip(
-                            onClick = { rateText = fmtMfgNum(liveInfo.latestRate) },
-                            label = { Text("Latest: ${fmtMfgAmt(liveInfo.latestRate)}", fontSize = 10.5.sp, color = BrandBlue) }
+                            onClick = { rateText = fmtMfgNum(dispLatest) },
+                            label = { Text("Latest: ${fmtMfgAmt(dispLatest)}/$activeUnitLabel", fontSize = 10.5.sp, color = BrandBlue) }
                         )
                     }
                 }
-                val q = qtyText.toDoubleOrNull() ?: 0.0
-                val r = rateText.toDoubleOrNull() ?: 0.0
-                Text("Estimated Cost: ${fmtMfgAmt(q * r)}", fontWeight = FontWeight.Bold, color = BrandBlue, fontSize = 13.sp)
+                val qRawPrev = AccountingEngine.parseFiniteDoubleOrNull(qtyText) ?: 0.0
+                val rRawPrev = AccountingEngine.parseFiniteDoubleOrNull(rateText) ?: 0.0
+                if (useSecUnit && curItmSec != null && hasSecUnit && qRawPrev > 0.0) {
+                    val (bQtyPrev, bRatePrev) = AccountingEngine.convertRmSecondaryToBase(qRawPrev, rRawPrev, curItmSec.conv, true)
+                    Text(
+                        "Saves as: ${fmtMfgNum(bQtyPrev)} ${curItmSec.unit} @ ${fmtMfgAmt(bRatePrev)}/${curItmSec.unit}",
+                        fontSize = 10.5.sp,
+                        color = TextMuted,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Text("Estimated Cost: ${fmtMfgAmt(if ((qRawPrev * rRawPrev).isFinite()) qRawPrev * rRawPrev else 0.0)}", fontWeight = FontWeight.Bold, color = BrandBlue, fontSize = 13.sp)
             }
         },
         confirmButton = {
+            val rmCtx = LocalContext.current
             Button(onClick = {
                 val itm = selItem
-                val q = qtyText.toDoubleOrNull() ?: 0.0
-                val r = rateText.toDoubleOrNull() ?: 0.0
-                if (itm != null && q > 0.0) {
-                    onSave(BomMaterial(itm.id, itm.name, itm.unit, q, r, variantName = selVariantName.trim().takeIf { it.isNotBlank() }))
+                if (itm == null) {
+                    Toast.makeText(rmCtx, "Raw Material select karein", Toast.LENGTH_SHORT).show()
+                    return@Button
                 }
+                val q = AccountingEngine.parseFiniteDoubleOrNull(qtyText)
+                if (q == null || q <= 0.0) {
+                    Toast.makeText(rmCtx, "Valid Qty Required (> 0) dalein", Toast.LENGTH_SHORT).show()
+                    return@Button
+                }
+                val r = if (rateText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(rateText)
+                if (r == null || r < 0.0) {
+                    Toast.makeText(rmCtx, "Valid Purchase Rate (≥ 0) dalein", Toast.LENGTH_SHORT).show()
+                    return@Button
+                }
+                val (baseQ, baseR) = AccountingEngine.convertRmSecondaryToBase(q, r, itm.conv, useSecUnit && hasSecUnit)
+                if (!(q * r).isFinite() || !baseQ.isFinite() || !baseR.isFinite() || baseQ <= 0.0) {
+                    Toast.makeText(rmCtx, "Converted qty/rate bahut zyada ya invalid hai", Toast.LENGTH_SHORT).show()
+                    return@Button
+                }
+                onSave(BomMaterial(itm.id, itm.name, itm.unit, baseQ, baseR, variantName = selVariantName.trim().takeIf { it.isNotBlank() }))
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+
+    if (showRmPicker) {
+        MfgItemSearchPickerDialog(
+            title = "Select Raw Material",
+            items = items,
+            selectedItemId = selItem?.id,
+            subtitleFor = { itm ->
+                val dispRate = bestRateFor(itm)
+                val vc = parseVariants(itm.variantsJson).size
+                buildList {
+                    add("Stk: ${fmtMfgNum(itm.stock)} ${itm.unit.ifBlank { "Unit" }}")
+                    add("₹${fmtMfgNum(dispRate)}")
+                    if (vc > 0) add("$vc Sizes")
+                }.joinToString(" • ")
+            },
+            warningFor = { itm ->
+                if (isSelfRefMaterial(itm.id, itm.name, fgItemId, fgItemName)) "Same as Finished Good (self-RM)"
+                else null
+            },
+            onSelect = { itm ->
+                selItem = itm
+                rateText = fmtMfgNum(bestRateFor(itm))
+                showRmPicker = false
+            },
+            onDismiss = { showRmPicker = false }
+        )
+    }
+}
+
+@Composable
+private fun MfgItemSearchPickerDialog(
+    title: String,
+    items: List<ItemEntity>,
+    selectedItemId: Long?,
+    subtitleFor: (ItemEntity) -> String,
+    warningFor: ((ItemEntity) -> String?)? = null,
+    onSelect: (ItemEntity) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(items, query) {
+        val q = query.trim()
+        if (q.isEmpty()) items.sortedBy { it.name.lowercase(Locale.US) }
+        else items.filter { itm ->
+            itm.name.contains(q, ignoreCase = true) ||
+                itm.hsn.contains(q, ignoreCase = true) ||
+                itm.code.contains(q, ignoreCase = true)
+        }.sortedBy { it.name.lowercase(Locale.US) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextDark)
+                Text("${filtered.size}/${items.size}", fontSize = 11.5.sp, color = TextMuted)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search name, HSN, code...", fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (filtered.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            if (items.isEmpty()) "Abhi koi item add nahi hai." else "No item matched \"$query\"",
+                            fontSize = 12.5.sp,
+                            color = TextMuted
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { itm ->
+                            val isSel = itm.id == selectedItemId
+                            val sub = subtitleFor(itm)
+                            val warn = warningFor?.invoke(itm)
+                            Surface(
+                                color = if (isSel) BrandBlueLight else BgLight,
+                                shape = RoundedCornerShape(10.dp),
+                                border = if (isSel) BorderStroke(1.2.dp, BrandBlue) else null,
+                                modifier = Modifier.fillMaxWidth().clickable { onSelect(itm) }
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        itm.name,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSel) BrandBlue else TextDark,
+                                        maxLines = 2,
+                                        lineHeight = 17.sp,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (sub.isNotBlank()) {
+                                        Text(
+                                            sub,
+                                            fontSize = 10.5.sp,
+                                            color = if (itm.stock <= 0.0) SaleRed else TextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (!warn.isNullOrBlank()) {
+                                        Text(
+                                            "Warning: $warn",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = WarningOrange
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
 }
 
@@ -3006,7 +3787,7 @@ private fun AddEditExtraCostDialog(
     }
     var bankMenuExp by remember { mutableStateOf(false) }
 
-    val parsedAmt = amtText.toDoubleOrNull() ?: 0.0
+    val parsedAmt = AccountingEngine.parseFiniteDoubleOrNull(amtText) ?: 0.0
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -3025,7 +3806,7 @@ private fun AddEditExtraCostDialog(
                 )
                 OutlinedTextField(
                     value = amtText,
-                    onValueChange = { amtText = it },
+                    onValueChange = { amtText = sanitizeMfgDecimalInput(amtText, it) },
                     label = { Text("Estimated Cost (₹)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -3093,9 +3874,9 @@ private fun AddEditExtraCostDialog(
         },
         confirmButton = {
             Button(onClick = {
-                val a = amtText.toDoubleOrNull() ?: 0.0
-                if (name.isBlank() || a < 0.0) {
-                    Toast.makeText(context, "Cost Name aur valid amount dalein", Toast.LENGTH_SHORT).show()
+                val a = if (amtText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(amtText)
+                if (name.isBlank() || a == null || a < 0.0) {
+                    Toast.makeText(context, "Cost Name aur valid amount (≥ 0) dalein", Toast.LENGTH_SHORT).show()
                 } else if (selMode == "Bank / UPI" && selBank == null) {
                     Toast.makeText(context, "Pehle Bank Account add/select karein ya Cash chunein", Toast.LENGTH_SHORT).show()
                 } else {

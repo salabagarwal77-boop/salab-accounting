@@ -470,7 +470,9 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
 
     val curInvType = invoiceSheetType
     if (curInvType != null && activeFirm != null) {
-        val nextNo = AccountingEngine.nextVoucherNumber(txns, curInvType, activeFirm.invStart)
+        val curPfx = AppPrefs.getFirmPrefixes(context, activeFirm.id).prefixFor(curInvType).trim().ifBlank { if (curInvType == "Sale") activeFirm.invPrefix else "" }
+        val curFyStart = AccountingEngine.fyStartDateFromLabel(AppPrefs.getFirmActiveFy(context, activeFirm.id))
+        val nextNo = AccountingEngine.nextVoucherNumber(txns, curInvType, activeFirm.invStart, prefix = curPfx, fyStartDate = curFyStart)
         val prevEdit = editingInvoiceTxn
         InvoiceEntrySheet(
             firm = activeFirm,
@@ -554,13 +556,25 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     try {
                         val affIds = AccountingEngine.safeParseBillLines(target.itemsJson).mapNotNull { it.itemId.takeIf { id -> id > 0L } }.toSet()
                         val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(activeFirm.id), affIds)
-                        AccountingEngine.convertTransaction(db, activeFirm, target, destType, convDate, AppPrefs.getFirmPrefixes(context, activeFirm.id).prefixFor(destType), opRates)
+                        val convFyStart = AccountingEngine.fyStartDateFromLabel(AppPrefs.getFirmActiveFy(context, activeFirm.id))
+                        val converted = AccountingEngine.convertTransaction(
+                            db = db,
+                            firm = activeFirm,
+                            target = target,
+                            destType = destType,
+                            newDate = convDate,
+                            customPrefix = AppPrefs.getFirmPrefixes(context, activeFirm.id).prefixFor(destType),
+                            openingRates = opRates,
+                            keepOriginalDoc = true,
+                            fyStartDate = convFyStart
+                        )
                         withContext(Dispatchers.Main) {
                             invoiceSheetType = null
                             editingInvoiceTxn = null
                             startInvoiceInViewMode = false
                             initialPartyForVoucher = null
-                            Toast.makeText(context, "Converted to $destType!", Toast.LENGTH_SHORT).show()
+                            val keptMsg = if (target.type in AccountingEngine.NON_POSTING_TYPES) " (original kept)" else ""
+                            Toast.makeText(context, "Converted to $destType #${converted.no}$keptMsg!", Toast.LENGTH_SHORT).show()
                         }
                     } catch (e: Exception) {
                         withContext(Dispatchers.Main) {
@@ -909,7 +923,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 val fid = mfgFirmId
                 if (AppPrefs.isDateLocked(context, fid, dt)) {
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, fid)}).", Toast.LENGTH_LONG).show()
-                    return@ManufacturingSheet
+                    return@ManufacturingSheet false
                 }
                 scope.launch(Dispatchers.IO) {
                     try {
@@ -937,20 +951,22 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         )
                         if (alsoUpdateBom && bom.id != 0L) {
                             val oldBom = dao.getBomById(bom.id)
-                            val f = if (qty > 0.0) bom.outQty / qty else 1.0
-                            val normMats = matsBatch.map { m -> m.copy(qty = m.qty * f) }
-                            val normExtras = extrasBatch.map { e -> e.copy(amount = e.amount * f) }
-                            val updatedBom = bom.copy(
-                                variantName = vName,
-                                materialsJson = Gson().toJson(normMats),
-                                extraListJson = Gson().toJson(normExtras)
-                            )
-                            dao.insertBom(updatedBom)
-                            if (oldBom != null) {
+                            if (oldBom != null && oldBom.fgId == bom.fgId && oldBom.variantName.trim().equals(vName.trim(), ignoreCase = true)) {
+                                val (targetOutQty, f) = AccountingEngine.computeSafeBomSyncFactor(oldBom.outQty, qty)
+                                val normMats = matsBatch.map { m -> m.copy(qty = m.qty * f) }
+                                val normExtras = extrasBatch.map { e -> e.copy(amount = e.amount * f) }
+                                val updatedBom = oldBom.copy(
+                                    fgName = bom.fgName,
+                                    variantName = vName.trim(),
+                                    outQty = targetOutQty,
+                                    materialsJson = Gson().toJson(normMats),
+                                    extraListJson = Gson().toJson(normExtras)
+                                )
+                                val (savedBom, _) = AccountingEngine.saveBomUnique(db, updatedBom)
                                 AppPrefs.recordAuditLog(
                                     context, fid, "EDIT", "BOM Formula",
-                                    updatedBom.variantName.ifBlank { "Common" }, updatedBom.fgName,
-                                    bomBatchCost(oldBom), bomBatchCost(updatedBom),
+                                    savedBom.variantName.ifBlank { "Common" }, savedBom.fgName,
+                                    bomBatchCost(oldBom), bomBatchCost(savedBom),
                                     "Updated from Production Batch ($dt)"
                                 )
                             }
@@ -968,12 +984,13 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         }
                     }
                 }
+                true
             },
             onUpdateProduction = { oldProd, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, gdnName ->
                 val fid = mfgFirmId
                 if (AppPrefs.isDateLocked(context, fid, oldProd.date) || AppPrefs.isDateLocked(context, fid, dt)) {
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, fid)}).", Toast.LENGTH_LONG).show()
-                    return@ManufacturingSheet
+                    return@ManufacturingSheet false
                 }
                 scope.launch(Dispatchers.IO) {
                     try {
@@ -1027,6 +1044,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         }
                     }
                 }
+                true
             },
             onDeleteProduction = { prod ->
                 if (AppPrefs.isDateLocked(context, prod.firmId, prod.date)) {
@@ -1359,7 +1377,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                             "import_json" -> backupPicker.launch("*/*")
                             "export_txns_csv" -> {
                                 val h = listOf("Bill No", "Date", "Type", "Party", "Mode", "Bank", "Total", "Paid", "Due", "Note")
-                                val r = txns.map { listOf(it.no, it.date, it.type, it.partyName, it.payMode, it.bankName, "%.2f".format(it.total), "%.2f".format(it.paidAmt), "%.2f".format(it.balDue), it.note) }
+                                val r = txns.map { listOf(it.no, it.date, it.type, it.partyName, AccountingEngine.formatPayModeDisplay(it, "Rs."), it.bankName, "%.2f".format(Locale.US, it.total), "%.2f".format(Locale.US, it.paidAmt), "%.2f".format(Locale.US, it.balDue), AccountingEngine.stripInternalTags(it.note)) }
                                 NativeExportUtils.exportCsvReport(context, "Salab_Transactions.csv", h, r)
                             }
                             "export_items_csv" -> {
@@ -1675,8 +1693,28 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                                 TextButton(
                                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                                     onClick = {
-                                                        NativeExportUtils.exportJsonBackup(context, listOf(activeFirm), parties, items, txns, boms, banks, productions, cheques, loans, assets, godowns)
                                                         dismissBackupBanner = true
+                                                        val snapFirm = activeFirm
+                                                        val snapParties = parties
+                                                        val snapItems = items
+                                                        val snapTxns = txns
+                                                        val snapBoms = boms
+                                                        val snapBanks = banks
+                                                        val snapProds = productions
+                                                        val snapChq = cheques
+                                                        val snapLoans = loans
+                                                        val snapAssets = assets
+                                                        val snapGodowns = godowns
+                                                        scope.launch {
+                                                            try {
+                                                                withContext(Dispatchers.IO) {
+                                                                    NativeExportUtils.exportJsonBackup(context, listOf(snapFirm), snapParties, snapItems, snapTxns, snapBoms, snapBanks, snapProds, snapChq, snapLoans, snapAssets, snapGodowns)
+                                                                }
+                                                                autoBackupRefreshTick += 1
+                                                            } catch (e: Exception) {
+                                                                Toast.makeText(context, "Backup failed: ${e.message ?: "error"}", Toast.LENGTH_LONG).show()
+                                                            }
+                                                        }
                                                     }
                                                 ) { Text("Backup", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = primaryTone) }
                                                 IconButton(onClick = { dismissBackupBanner = true }, modifier = Modifier.size(28.dp)) {
@@ -2337,7 +2375,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             onDeleteFirm = { f ->
                 scope.launch {
                     withContext(Dispatchers.IO) {
-                        JsonBackupImporter.deleteFirmCompletely(f, dao, context)
+                        JsonBackupImporter.deleteFirmCompletely(f, dao, context, db = db)
                     }
                     if (activeFirmId == f.id) activeFirmId = null
                     Toast.makeText(context, "Firm \"${f.name}\" Deleted", Toast.LENGTH_SHORT).show()
@@ -2402,7 +2440,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 scope.launch {
                     try {
                         val sum = withContext(Dispatchers.IO) {
-                            JsonBackupImporter.importAsNewFirms(jsonToRestore, dao, context)
+                            JsonBackupImporter.importAsNewFirms(jsonToRestore, dao, context, db = db)
                         }
                         if (sum.firstFirmId != null) {
                             activeFirmId = sum.firstFirmId
@@ -2467,6 +2505,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         if (fTo.isNotBlank() && dt.isNotBlank() && dt > fTo) return false
                         return true
                     }
+                    val gstrPartiesById = parties.associateBy { it.id }
+                    val gstrPartiesByName = parties.filter { it.name.isNotBlank() }.associateBy { it.name.trim().lowercase(Locale.US) }
                     when (kind) {
                         "export_gstr1" -> {
                             val h = listOf("Type", "GSTIN", "Party", "Bill No", "Date", "HSN", "Place of Supply", "Taxable", "IGST", "CGST", "SGST", "Total Tax", "Extra Charge", "Round-Off", "Grand Total")
@@ -2474,11 +2514,12 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                 val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
                                 val sgn = if (t.type == "Sale Return") -1.0 else 1.0
                                 val hsns = AccountingEngine.safeParseBillLines(t.itemsJson).mapNotNull { it.hsn.trim().takeIf { x -> x.isNotEmpty() } }.distinct().joinToString(";")
-                                val pObj = parties.find { it.id == t.partyId } ?: parties.find { t.partyName.isNotBlank() && it.name.equals(t.partyName, ignoreCase = true) }
-                                val pos = parseTxnMeta(t.note, "").stateOfSupply.ifBlank { pObj?.state ?: "" }
+                                val pObj = gstrPartiesById[t.partyId] ?: gstrPartiesByName[t.partyName.trim().lowercase(Locale.US)]
+                                val resolvedGstin = AccountingEngine.resolvePartyGstinForTxn(t, gstrPartiesById, gstrPartiesByName)
+                                val pos = parseTxnMeta(t.note, "").stateOfSupply.ifBlank { pObj?.state ?: AccountingEngine.resolveGstStateFromGstin(resolvedGstin).orEmpty() }
                                 listOf(
                                     t.type,
-                                    pObj?.gstin ?: "",
+                                    resolvedGstin,
                                     t.partyName,
                                     t.no,
                                     t.date,
@@ -2526,10 +2567,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                 val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
                                 val sgn = if (t.type == "Purchase Return") -1.0 else 1.0
                                 val hsns = AccountingEngine.safeParseBillLines(t.itemsJson).mapNotNull { it.hsn.trim().takeIf { x -> x.isNotEmpty() } }.distinct().joinToString(";")
-                                val pObj = parties.find { it.id == t.partyId } ?: parties.find { t.partyName.isNotBlank() && it.name.equals(t.partyName, ignoreCase = true) }
+                                val resolvedGstin = AccountingEngine.resolvePartyGstinForTxn(t, gstrPartiesById, gstrPartiesByName)
                                 listOf(
                                     t.type,
-                                    pObj?.gstin ?: "",
+                                    resolvedGstin,
                                     t.partyName,
                                     t.no,
                                     t.date,
@@ -2879,7 +2920,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             items = items,
             txns = txns,
             banks = banks,
-            onConfirmCloseFy = { closingFy, nextFy, newStartDate, keepArchive, clearProds, clearSettledChq, autoLockClosed ->
+            onConfirmCloseFy = { closingFy, nextFy, newStartDate, keepArchive, clearProds, clearSettledChq, autoLockClosed, preservePending ->
                 showCloseFY = false
                 scope.launch {
                     val res = withContext(Dispatchers.IO) {
@@ -2893,7 +2934,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                             clearSettledCheques = clearSettledChq,
                             dao = dao,
                             context = context,
-                            db = db
+                            db = db,
+                            preservePendingDocs = preservePending
                         )
                     }
                     autoBackupRefreshTick += 1
@@ -2906,7 +2948,12 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                     val c = Calendar.getInstance().apply { time = d; add(Calendar.DAY_OF_YEAR, -1) }
                                     AppPrefs.setFirmLockDate(context, targetFirm.id, sdf.format(c.time))
                                 }
-                            } catch (_: Exception) {}
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "Warning: Auto date-lock set nahi ho saka (${e.message ?: "error"})", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                        if (res.warnings.isNotEmpty()) {
+                            Toast.makeText(context, "FY closed with warnings: ${res.warnings.joinToString("; ")}", Toast.LENGTH_LONG).show()
                         }
                         fyClosedResult = targetFirm to res
                     } else {
@@ -2928,6 +2975,15 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     ReportRow("Cash B/F", "₹ %.2f".format(res.closingCash), if (res.closingCash >= 0) SuccessGreen else SaleRed)
                     ReportRow("Banks B/F", "₹ %.2f".format(res.openingBanksTotal), BrandBlue)
                     ReportRow("Cleared Old Bills", "${res.clearedTxnsCount}", TextDark)
+                    if (res.preservedDocsCount > 0) {
+                        ReportRow("Pending Docs Kept", "${res.preservedDocsCount}", SuccessGreen)
+                    }
+                    if (res.clearedPaidChallanCount > 0) {
+                        Text("Note: ${res.clearedPaidChallanCount} paid Delivery Challan(s) cleared to avoid double-counting Cash/Bank (saved in backup).", fontSize = 11.sp, color = WarningOrange)
+                    }
+                    if (res.warnings.isNotEmpty()) {
+                        Text("Warnings: ${res.warnings.joinToString("; ")}", fontSize = 11.sp, color = WarningOrange)
+                    }
                     if (res.archivedFirmName.isNotBlank()) {
                         Text("Archive firm created: \"${res.archivedFirmName}\"", fontSize = 11.5.sp, color = SuccessGreen, fontWeight = FontWeight.SemiBold)
                     }
@@ -2972,7 +3028,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 editingFirmTarget = null
                 scope.launch {
                     withContext(Dispatchers.IO) {
-                        JsonBackupImporter.deleteFirmCompletely(targetFirm, dao, context)
+                        JsonBackupImporter.deleteFirmCompletely(targetFirm, dao, context, db = db)
                     }
                     if (activeFirmId == targetFirm.id) activeFirmId = null
                     Toast.makeText(context, "Firm \"${targetFirm.name}\" Deleted", Toast.LENGTH_SHORT).show()
@@ -3148,7 +3204,9 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     val payDlgFirmId = activeFirmId
     if (payDlgType != null && payDlgFirmId != null) {
         val nextPayNo = if (payDlgType == "Payment-In" || payDlgType == "Payment-Out") {
-            AccountingEngine.nextVoucherNumber(txns, payDlgType, activeFirm?.invStart ?: 1)
+            val payPfx = activeFirm?.let { AppPrefs.getFirmPrefixes(context, it.id).prefixFor(payDlgType).trim() }.orEmpty()
+            val payFyStart = activeFirm?.let { AccountingEngine.fyStartDateFromLabel(AppPrefs.getFirmActiveFy(context, it.id)) }.orEmpty()
+            AccountingEngine.nextVoucherNumber(txns, payDlgType, activeFirm?.invStart ?: 1, prefix = payPfx, fyStartDate = payFyStart)
         } else ""
         PaymentEntryDialog(
             firmId = payDlgFirmId,

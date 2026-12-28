@@ -90,12 +90,12 @@ private fun formatTxnDateLong(iso: String): String {
 
 private fun moneyRowTitle(t: TxnEntity): String = when {
     t.type == "Bank Transfer" -> {
-        val parts = t.partyName.split(" → ")
-        if (parts.size == 2) {
+        val link = AccountingEngine.parseBankTransferLink(t)
+        if (link != null) {
             when {
-                parts[0].equals("Cash", true) -> "Cash Deposit (${parts[1]})"
-                parts[1].equals("Cash", true) -> "Bank Withdrawal (${parts[0]})"
-                else -> "Transfer (${parts[0]} → ${parts[1]})"
+                link.first.equals("Cash", true) -> "Cash Deposit (${link.second})"
+                link.second.equals("Cash", true) -> "Bank Withdrawal (${link.first})"
+                else -> "Transfer (${link.first} → ${link.second})"
             }
         } else t.partyName.ifBlank { "Bank Transfer" }
     }
@@ -1746,7 +1746,7 @@ fun BankAccountsSheet(
                         val linkedToDelete = if (delLinked) {
                             txns.filter {
                                 (it.type == "Bank Adjust" && it.bankName.equals(target.name, ignoreCase = true)) ||
-                                    (it.type == "Bank Transfer" && it.partyName.split(" → ").any { p -> p.equals(target.name, ignoreCase = true) })
+                                    (it.type == "Bank Transfer" && AccountingEngine.parseBankTransferLink(it)?.let { (f, to) -> f.equals(target.name, ignoreCase = true) || to.equals(target.name, ignoreCase = true) } == true)
                             }
                         } else emptyList()
                         if (delLinked && linkedToDelete.any { AppPrefs.isDateLocked(context, firm.id, it.date) }) {
@@ -2347,12 +2347,12 @@ fun CashAdjustDialog(
     var isAdd by remember(existing?.id) {
         mutableStateOf(
             if (existing == null) true
-            else !existing.partyName.contains("(-)") && existing.type != "Expense" && !existing.note.startsWith("[-]")
+            else !AccountingEngine.isNegativeAdjust(existing) && existing.type != "Expense"
         )
     }
     var amtText by remember(existing?.id) { mutableStateOf(existing?.total?.let { v -> if (v <= 0.0) "" else if (v % 1.0 == 0.0) "%.0f".format(Locale.US, v) else "%.2f".format(Locale.US, v) } ?: "") }
     var date by remember(existing?.id) { mutableStateOf(existing?.date?.ifBlank { today } ?: today) }
-    var note by remember(existing?.id) { mutableStateOf(existing?.note?.removePrefix("[-]")?.trim() ?: "") }
+    var note by remember(existing?.id) { mutableStateOf(existing?.let { AccountingEngine.stripInternalTags(it.note).removePrefix("[-]").trim() } ?: "") }
 
     val amt = amtText.toDoubleOrNull() ?: 0.0
     val baseForPreview = if (existing == null) currentBalance else currentBalance - calcCashImpact(existing)
@@ -2412,7 +2412,7 @@ fun CashAdjustDialog(
                                 paidAmt = amt,
                                 balDue = 0.0,
                                 payMode = "Cash",
-                                note = note.trim()
+                                note = AccountingEngine.encodeAdjustDirTag(note.trim(), isAdd)
                             )
                         )
                     }
@@ -2444,11 +2444,11 @@ fun BankAdjustDialog(
     }
     var bankExp by remember { mutableStateOf(false) }
     var isAdd by remember(existing?.id) {
-        mutableStateOf(if (existing == null) true else !existing.partyName.contains("(-)") && !existing.note.startsWith("[-]"))
+        mutableStateOf(if (existing == null) true else !AccountingEngine.isNegativeAdjust(existing))
     }
     var amtText by remember(existing?.id) { mutableStateOf(existing?.total?.let { v -> if (v <= 0.0) "" else if (v % 1.0 == 0.0) "%.0f".format(Locale.US, v) else "%.2f".format(Locale.US, v) } ?: "") }
     var date by remember(existing?.id) { mutableStateOf(existing?.date?.ifBlank { today } ?: today) }
-    var note by remember(existing?.id) { mutableStateOf(existing?.note?.removePrefix("[-]")?.trim() ?: "") }
+    var note by remember(existing?.id) { mutableStateOf(existing?.let { AccountingEngine.stripInternalTags(it.note).removePrefix("[-]").trim() } ?: "") }
 
     val amt = amtText.toDoubleOrNull() ?: 0.0
     val baseForPreview = if (existing == null || !existing.bankName.equals(selectedBank.name, ignoreCase = true)) currentBankBal else currentBankBal - calcBankImpact(existing, selectedBank.name)
@@ -2527,7 +2527,7 @@ fun BankAdjustDialog(
                                 paidAmt = amt,
                                 balDue = 0.0,
                                 payMode = "Bank / UPI",
-                                note = note.trim(),
+                                note = AccountingEngine.encodeAdjustDirTag(note.trim(), isAdd),
                                 bankName = selectedBank.name
                             )
                         )
@@ -2553,24 +2553,24 @@ fun BankTransferDialog(
 ) {
     val context = LocalContext.current
     val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-    val initParts = existing?.partyName?.split(" → ") ?: emptyList()
+    val initLink = existing?.let { AccountingEngine.parseBankTransferLink(it) }
     val initMode = when {
-        initParts.size == 2 && initParts[0].equals("Cash", ignoreCase = true) -> "cash_to_bank"
-        initParts.size == 2 && initParts[1].equals("Cash", ignoreCase = true) -> "bank_to_cash"
-        initParts.size == 2 -> "bank_to_bank"
+        initLink != null && initLink.first.equals("Cash", ignoreCase = true) -> "cash_to_bank"
+        initLink != null && initLink.second.equals("Cash", ignoreCase = true) -> "bank_to_cash"
+        initLink != null -> "bank_to_bank"
         else -> initialMode
     }
 
     var mode by remember(existing?.id, initialMode) { mutableStateOf(initMode) }
     var fromBank by remember(existing?.id, initialBank?.id) {
         mutableStateOf(
-            if (initParts.size == 2) banks.find { it.name.equals(initParts[0], ignoreCase = true) } ?: initialBank ?: banks.first()
+            if (initLink != null) banks.find { it.name.equals(initLink.first, ignoreCase = true) } ?: initialBank ?: banks.first()
             else initialBank ?: banks.first()
         )
     }
     var toBank by remember(existing?.id, initialBank?.id) {
         mutableStateOf(
-            if (initParts.size == 2) banks.find { it.name.equals(initParts[1], ignoreCase = true) } ?: banks.last()
+            if (initLink != null) banks.find { it.name.equals(initLink.second, ignoreCase = true) } ?: banks.last()
             else if (initialMode == "cash_to_bank" && initialBank != null) initialBank
             else banks.firstOrNull { it.id != fromBank.id } ?: banks.last()
         )
@@ -2579,7 +2579,7 @@ fun BankTransferDialog(
     var toExp by remember { mutableStateOf(false) }
     var amtText by remember(existing?.id) { mutableStateOf(existing?.total?.let { v -> if (v <= 0.0) "" else if (v % 1.0 == 0.0) "%.0f".format(Locale.US, v) else "%.2f".format(Locale.US, v) } ?: "") }
     var date by remember(existing?.id) { mutableStateOf(existing?.date?.ifBlank { today } ?: today) }
-    var note by remember(existing?.id) { mutableStateOf(existing?.note ?: "") }
+    var note by remember(existing?.id) { mutableStateOf(existing?.let { AccountingEngine.stripInternalTags(it.note) } ?: "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2667,12 +2667,16 @@ fun BankTransferDialog(
                     val amt = amtText.toDoubleOrNull() ?: 0.0
                     val valid = amt > 0.0 && (mode != "bank_to_bank" || fromBank.id != toBank.id)
                     if (valid) {
-                        val label = when (mode) {
-                            "cash_to_bank" -> "Cash → ${toBank.name}"
-                            "bank_to_cash" -> "${fromBank.name} → Cash"
-                            else -> "${fromBank.name} → ${toBank.name}"
+                        val (fromLbl, toLbl) = when (mode) {
+                            "cash_to_bank" -> "Cash" to toBank.name
+                            "bank_to_cash" -> fromBank.name to "Cash"
+                            else -> fromBank.name to toBank.name
                         }
+                        val label = "$fromLbl → $toLbl"
                         val primaryBank = if (mode == "cash_to_bank") toBank.name else fromBank.name
+                        val encodedNote = listOf(note.trim(), AccountingEngine.encodeBankTransferTag(fromLbl, toLbl))
+                            .filter { it.isNotBlank() }
+                            .joinToString(" ")
                         onSave(
                             TxnEntity(
                                 id = existing?.id ?: AccountingEngine.nextId(),
@@ -2684,7 +2688,7 @@ fun BankTransferDialog(
                                 paidAmt = amt,
                                 balDue = 0.0,
                                 payMode = if (mode == "bank_to_bank") "Bank / UPI" else "Cash",
-                                note = note.trim(),
+                                note = encodedNote,
                                 bankName = primaryBank
                             )
                         )
@@ -4473,7 +4477,8 @@ fun CloseFinancialYearDialog(
         keepArchiveCopy: Boolean,
         clearProductions: Boolean,
         clearSettledCheques: Boolean,
-        autoLockClosedFy: Boolean
+        autoLockClosedFy: Boolean,
+        preservePendingDocs: Boolean
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -4492,7 +4497,17 @@ fun CloseFinancialYearDialog(
     var clearProductions by remember { mutableStateOf(true) }
     var clearSettledCheques by remember { mutableStateOf(true) }
     var autoLockClosedFy by remember { mutableStateOf(true) }
+    var preservePendingDocs by remember { mutableStateOf(true) }
     var showConfirmStep by remember { mutableStateOf(false) }
+    val pendingPreservableCount = remember(txns) {
+        txns.count {
+            it.type in AccountingEngine.NON_POSTING_TYPES ||
+                (it.type == "Delivery Challan" && it.paidAmt <= 0.005)
+        }
+    }
+    val paidChallanCount = remember(txns) {
+        txns.count { it.type == "Delivery Challan" && it.paidAmt > 0.005 }
+    }
 
     val startYrParsed = parseFyStartYear(closingFy)
     val nextFyLabel = if (startYrParsed != null) formatFyLabelFromStartYear(startYrParsed + 1) else "New FY"
@@ -4554,7 +4569,10 @@ fun CloseFinancialYearDialog(
                 ReportRow("Banks B/F (${banks.size})", "₹ %.2f".format(bankBal), BrandBlue)
                 ReportRow("Recv / Pay B/F", "₹%.0f / ₹%.0f".format(recvTotal, payTotal), TextDark)
                 ReportRow("Stock Value B/F", "₹ %.0f".format(stockVal), BrandBlue)
-                ReportRow("Bills to Clear", "${txns.size}", SaleRed)
+                ReportRow("Bills to Clear", "${if (preservePendingDocs) (txns.size - pendingPreservableCount).coerceAtLeast(0) else txns.size}", SaleRed)
+                if (pendingPreservableCount > 0) {
+                    ReportRow("Pending Docs Kept", "$pendingPreservableCount", if (preservePendingDocs) SuccessGreen else TextMuted)
+                }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { keepArchiveCopy = !keepArchiveCopy }) {
@@ -4572,6 +4590,17 @@ fun CloseFinancialYearDialog(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { autoLockClosedFy = !autoLockClosedFy }) {
                     Checkbox(checked = autoLockClosedFy, onCheckedChange = { autoLockClosedFy = it })
                     Text("Closed FY end date ko lock rakhein (backdated guard)", fontSize = 11.5.sp, color = TextDark)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { preservePendingDocs = !preservePendingDocs }) {
+                    Checkbox(checked = preservePendingDocs, onCheckedChange = { preservePendingDocs = it })
+                    Text("Pending Quotes, Orders & Unpaid Challans safe rakhein", fontSize = 11.5.sp, color = TextDark)
+                }
+                if (preservePendingDocs && paidChallanCount > 0) {
+                    Text(
+                        "Note: $paidChallanCount advance-paid Delivery Challan(s) Cash/Bank double-count rokne ke liye clear honge (backup me safe).",
+                        fontSize = 10.5.sp,
+                        color = WarningOrange
+                    )
                 }
             }
         },
@@ -4594,7 +4623,7 @@ fun CloseFinancialYearDialog(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("1. Pehle \"$filePreview\" backup automatically save hoga (fail hone par koi data nahi hatega).")
                     Text("2. Party balances, Stock, Sizes, Bank balances, Cash, BOMs, Loans aur Assets naye year $nextFyLabel me carry forward rahenge.")
-                    Text("3. Purane ${txns.size} bills clear hokar Invoice No. #1 se naya FY chalu hoga.")
+                    Text("3. Purane ${if (preservePendingDocs) (txns.size - pendingPreservableCount).coerceAtLeast(0) else txns.size} bills clear hokar Invoice No. #1 se naya FY chalu hoga${if (preservePendingDocs && pendingPreservableCount > 0) " ($pendingPreservableCount pending docs safe rahenge)" else ""}.")
                     if (keepArchiveCopy) {
                         Text("4. Purane year ka read-only clone \"${firm.name} (${closingFy.trim()} Archive)\" app me bhi rahega.", color = BrandBlue, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                     }
@@ -4612,7 +4641,8 @@ fun CloseFinancialYearDialog(
                             keepArchiveCopy,
                             clearProductions,
                             clearSettledCheques,
-                            autoLockClosedFy
+                            autoLockClosedFy,
+                            preservePendingDocs
                         )
                     }
                 ) { Text("Yes, Close & Start New FY") }

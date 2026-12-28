@@ -103,7 +103,10 @@ data class TxnMeta(
     val tcsAmt: Double = 0.0,
     val tdsPct: Double = 0.0,
     val tdsAmt: Double = 0.0,
-    val godownName: String = ""
+    val godownName: String = "",
+    val splitCashAmt: Double = 0.0,
+    val splitBankAmt: Double = 0.0,
+    val splitBankName: String = ""
 )
 
 val INDIAN_GST_STATES = listOf(
@@ -181,6 +184,9 @@ fun encodeTxnNote(meta: TxnMeta): String {
     if (meta.tcsPct > 0.0 || meta.tcsAmt > 0.0) tags.add("[TCS:%.2f:%.2f]".format(Locale.US, meta.tcsPct, meta.tcsAmt))
     if (meta.tdsPct > 0.0 || meta.tdsAmt > 0.0) tags.add("[TDS:%.2f:%.2f]".format(Locale.US, meta.tdsPct, meta.tdsAmt))
     if (meta.godownName.isNotBlank()) tags.add("[GDN:${AccountingEngine.b64Enc(meta.godownName.trim())}]")
+    if (meta.splitCashAmt > 0.005 || meta.splitBankAmt > 0.005) {
+        tags.add(AccountingEngine.encodeSplitPayTag(meta.splitCashAmt, meta.splitBankAmt, meta.splitBankName))
+    }
     val noteClean = meta.userNote.trim()
     return (listOf(noteClean).filter { it.isNotBlank() } + tags).joinToString(" ").trim()
 }
@@ -232,7 +238,12 @@ fun parseTxnMeta(rawNote: String, fallbackState: String = ""): TxnMeta {
     val tdsPct = tdsParts.getOrNull(0)?.toDoubleOrNull() ?: 0.0
     val tdsAmt = tdsParts.getOrNull(1)?.toDoubleOrNull() ?: 0.0
     val gdnName = popTag("GDN").takeIf { it.isNotBlank() }?.let { AccountingEngine.b64Dec(it).trim() }.orEmpty()
-    return TxnMeta(text.trim(), eway, state, copies, discPct, discAmt, bName, poNo, poDt, tTime, rcm, af1, af2, ecl, pDisc, billTx, tcsPct, tcsAmt, tdsPct, tdsAmt, gdnName)
+    val spRaw = popTag("SPLIT_PAY")
+    val spParts = if (spRaw.isNotBlank()) spRaw.split(":") else emptyList()
+    val spCash = spParts.getOrNull(0)?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val spBank = spParts.getOrNull(1)?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val spBankName = spParts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let { AccountingEngine.b64Dec(it).trim() }.orEmpty()
+    return TxnMeta(text.trim(), eway, state, copies, discPct, discAmt, bName, poNo, poDt, tTime, rcm, af1, af2, ecl, pDisc, billTx, tcsPct, tcsAmt, tdsPct, tdsAmt, gdnName, spCash, spBank, spBankName)
 }
 
 fun formatDisplayDateSlash(iso: String): String {
@@ -523,8 +534,14 @@ fun PaymentEntryDialog(
     var mode by remember { mutableStateOf("Cash") }
     var selectedBank by remember { mutableStateOf(banks.firstOrNull()) }
     var bankExpanded by remember { mutableStateOf(false) }
+    var splitCashText by remember { mutableStateOf("") }
+    var splitBankText by remember { mutableStateOf("") }
+    var splitTargetTotal by remember { mutableStateOf(0.0) }
     var note by remember { mutableStateOf("") }
     var payDiscText by remember { mutableStateOf("") }
+
+    val splitCashVal = if (mode == "Split") AccountingEngine.round2((splitCashText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)) else 0.0
+    val splitBankVal = if (mode == "Split") AccountingEngine.round2((splitBankText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)) else 0.0
 
     val selectedBillAllocs = remember(selectedParty?.id, type) { mutableStateMapOf<Long, Double>() }
     val selectedBillAmtTexts = remember(selectedParty?.id, type) { mutableStateMapOf<Long, String>() }
@@ -539,7 +556,22 @@ fun PaymentEntryDialog(
 
     fun syncAmountFromSelectedBills() {
         val sumSel = AccountingEngine.round2(selectedBillAllocs.values.sum())
-        amountText = if (sumSel > 0.0) fmtCleanNum(sumSel) else ""
+        if (mode == "Split") {
+            splitTargetTotal = sumSel
+            if (sumSel <= 0.0) {
+                splitCashText = ""
+                splitBankText = ""
+                amountText = ""
+            } else if (splitBankText.isBlank()) {
+                splitCashText = fmtCleanNum(sumSel)
+                amountText = fmtCleanNum(sumSel)
+            } else {
+                val curSplitSum = AccountingEngine.round2(splitCashVal + splitBankVal)
+                amountText = if (curSplitSum > 0.0) fmtCleanNum(curSplitSum) else ""
+            }
+        } else {
+            amountText = if (sumSel > 0.0) fmtCleanNum(sumSel) else ""
+        }
     }
 
     fun togglePendingBill(pb: AccountingEngine.PendingBillRow, select: Boolean) {
@@ -633,8 +665,13 @@ fun PaymentEntryDialog(
 
                 OutlinedTextField(
                     value = amountText,
-                    onValueChange = { amountText = cleanNumericTyping(amountText, it) },
-                    label = { Text("Amount (₹) *") },
+                    onValueChange = { raw ->
+                        if (mode != "Split") {
+                            amountText = cleanNumericTyping(amountText, raw)
+                        }
+                    },
+                    readOnly = mode == "Split",
+                    label = { Text(if (mode == "Split") "Total Amount (₹ Auto: Cash + Bank)" else "Amount (₹) *") },
                     placeholder = { Text("0") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -662,11 +699,114 @@ fun PaymentEntryDialog(
                     }
                 }
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Cash", "Bank / UPI", "Cheque").forEach { m ->
-                        FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m, fontSize = 11.sp) })
+                    listOf("Cash", "Bank / UPI", "Split", "Cheque").forEach { m ->
+                        FilterChip(
+                            selected = mode == m,
+                            onClick = {
+                                if (m == "Split" && mode != "Split") {
+                                    val curAmt = AccountingEngine.round2((amountText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0))
+                                    val billSum = AccountingEngine.round2(selectedBillAllocs.values.sum())
+                                    splitTargetTotal = if (billSum > 0.0) billSum else curAmt
+                                    if (splitCashText.isBlank() && splitBankText.isBlank() && curAmt > 0.0) {
+                                        if (mode == "Bank / UPI") splitBankText = fmtCleanNum(curAmt)
+                                        else splitCashText = fmtCleanNum(curAmt)
+                                    }
+                                    val nextSum = AccountingEngine.round2(
+                                        (splitCashText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) +
+                                            (splitBankText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                                    )
+                                    amountText = if (nextSum > 0.0) fmtCleanNum(nextSum) else ""
+                                } else if (m != "Split" && mode == "Split") {
+                                    val curSplitSum = AccountingEngine.round2(splitCashVal + splitBankVal)
+                                    amountText = if (curSplitSum > 0.0) fmtCleanNum(curSplitSum) else if (splitTargetTotal > 0.0) fmtCleanNum(splitTargetTotal) else ""
+                                }
+                                mode = m
+                            },
+                            label = { Text(m, fontSize = 11.sp) }
+                        )
                     }
                 }
-                if (mode == "Bank / UPI" && banks.isNotEmpty()) {
+                if (mode == "Split") {
+                    val splitSum = AccountingEngine.round2(splitCashVal + splitBankVal)
+                    val targetAmt = if (selectedBillAllocs.isNotEmpty()) AccountingEngine.round2(selectedBillAllocs.values.sum()) else splitTargetTotal
+                    Surface(
+                        color = SurfaceTonal,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, BorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Split (Cash + Bank/UPI)", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                                if (targetAmt > 0.005) {
+                                    Text(
+                                        "Fill Rest in Bank",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SuccessGreen,
+                                        modifier = Modifier.clickable {
+                                            val rem = AccountingEngine.round2((targetAmt - splitCashVal).coerceAtLeast(0.0))
+                                            splitBankText = if (rem > 0.0) fmtCleanNum(rem) else ""
+                                            val tot = AccountingEngine.round2(splitCashVal + rem)
+                                            amountText = if (tot > 0.0) fmtCleanNum(tot) else ""
+                                        }
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedTextField(
+                                    value = splitCashText,
+                                    onValueChange = { raw ->
+                                        val clean = cleanNumericTyping(splitCashText, raw)
+                                        splitCashText = clean
+                                        val tot = AccountingEngine.round2((clean.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) + splitBankVal)
+                                        amountText = if (tot > 0.0) fmtCleanNum(tot) else ""
+                                    },
+                                    singleLine = true,
+                                    label = { Text("Cash (₹)") },
+                                    placeholder = { Text("0") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = splitBankText,
+                                    onValueChange = { raw ->
+                                        val clean = cleanNumericTyping(splitBankText, raw)
+                                        splitBankText = clean
+                                        val tot = AccountingEngine.round2(splitCashVal + (clean.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0))
+                                        amountText = if (tot > 0.0) fmtCleanNum(tot) else ""
+                                    },
+                                    singleLine = true,
+                                    label = { Text("Bank / UPI (₹)") },
+                                    placeholder = { Text("0") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Text(
+                                "Total Paid: ₹%.2f (Cash ₹%.2f + Bank ₹%.2f)".format(Locale.US, splitSum, splitCashVal, splitBankVal),
+                                fontSize = 10.8.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextMuted
+                            )
+                            if (targetAmt > 0.005 && kotlin.math.abs(splitSum - targetAmt) > 0.005) {
+                                val diff = AccountingEngine.round2(targetAmt - splitSum)
+                                Text(
+                                    if (diff > 0.0) "Target: ₹${fmtCleanNum(targetAmt)} • Remaining: ₹${fmtCleanNum(diff)}"
+                                    else "Target: ₹${fmtCleanNum(targetAmt)} • Extra: ₹${fmtCleanNum(-diff)}",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (diff > 0.0) WarningOrange else BrandBlue
+                                )
+                            }
+                        }
+                    }
+                }
+                if ((mode == "Bank / UPI" || mode == "Split") && banks.isNotEmpty()) {
                     ExposedDropdownMenuBox(
                         expanded = bankExpanded,
                         onExpandedChange = { bankExpanded = !bankExpanded }
@@ -725,6 +865,9 @@ fun PaymentEntryDialog(
                                             if (allSelected) {
                                                 selectedBillAllocs.clear()
                                                 selectedBillAmtTexts.clear()
+                                                splitTargetTotal = 0.0
+                                                splitCashText = ""
+                                                splitBankText = ""
                                                 amountText = ""
                                             } else {
                                                 selectedBillAllocs.clear()
@@ -875,7 +1018,7 @@ fun PaymentEntryDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val amt = amountText.toDoubleOrNull() ?: 0.0
+                    val amt = if (mode == "Split") AccountingEngine.round2(splitCashVal + splitBankVal) else (amountText.toDoubleOrNull() ?: 0.0)
                     val pDisc = if (isPartyPayment) (payDiscText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0
                     if (!isNonPartyType && selectedParty == null) {
                         Toast.makeText(context, "Party select karein", Toast.LENGTH_SHORT).show()
@@ -892,13 +1035,31 @@ fun PaymentEntryDialog(
                         Toast.makeText(context, "Amount 0 se zyada dalein", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
+                    if (mode == "Split" && splitBankVal > 0.005 && banks.isNotEmpty() && selectedBank == null) {
+                        Toast.makeText(context, "Split Bank/UPI amount ke liye Bank Account select karein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    val effPayMode = if (mode == "Split" && amt <= 0.005 && isPartyPayment && pDisc > 0.0) "Cash" else mode
+                    val effSplitCash = if (effPayMode == "Split" && amt > 0.005) splitCashVal else 0.0
+                    val effSplitBank = if (effPayMode == "Split" && amt > 0.005) splitBankVal else 0.0
+                    val effSplitBankName = if (effPayMode == "Split" && effSplitBank > 0.005) (selectedBank?.name ?: "") else ""
                     val finalDate = payDate.trim().ifBlank { today }
                     val p = selectedParty
                     val updatedParty = if (p != null && !isNonPartyType) {
                         val delta = if (type == "Payment-In") -(amt + pDisc) else (amt + pDisc)
                         p.copy(bal = p.bal + delta, lastDate = finalDate)
                     } else null
-                    val basePayNote = if (pDisc > 0.0) encodeTxnNote(TxnMeta(userNote = note.trim(), paymentDiscount = pDisc)) else note.trim()
+                    val basePayNote = if (pDisc > 0.0 || effSplitCash > 0.005 || effSplitBank > 0.005) {
+                        encodeTxnNote(
+                            TxnMeta(
+                                userNote = note.trim(),
+                                paymentDiscount = pDisc,
+                                splitCashAmt = effSplitCash,
+                                splitBankAmt = effSplitBank,
+                                splitBankName = effSplitBankName
+                            )
+                        )
+                    } else note.trim()
                     val allocTag = if (!isNonPartyType && selectedBillAllocs.isNotEmpty()) {
                         var budget = AccountingEngine.round2(amt + pDisc)
                         val finalAlloc = linkedMapOf<Long, Double>()
@@ -925,9 +1086,13 @@ fun PaymentEntryDialog(
                             total = amt,
                             paidAmt = amt,
                             balDue = 0.0,
-                            payMode = mode,
+                            payMode = effPayMode,
                             note = encodedPayNote,
-                            bankName = if (mode == "Bank / UPI") (selectedBank?.name ?: "") else ""
+                            bankName = when {
+                                effPayMode == "Bank / UPI" -> selectedBank?.name ?: ""
+                                effPayMode == "Split" && effSplitBank > 0.005 -> effSplitBankName
+                                else -> ""
+                            }
                         ),
                         updatedParty
                     )
@@ -948,6 +1113,9 @@ fun PaymentEntryDialog(
                     selectedParty = picked
                     amountText = ""
                     payDiscText = ""
+                    splitCashText = ""
+                    splitBankText = ""
+                    splitTargetTotal = 0.0
                 }
                 showPartyPicker = false
             },
@@ -2253,10 +2421,19 @@ fun InvoiceEntrySheet(
     var payModeExpanded by remember { mutableStateOf(false) }
     var selectedBank by remember(editingTxn?.id, banks.size) {
         mutableStateOf(
-            editingTxn?.let { et -> banks.find { it.name.equals(et.bankName, ignoreCase = true) } } ?: banks.firstOrNull()
+            editingTxn?.let { et ->
+                val targetName = initialMeta.splitBankName.ifBlank { et.bankName }
+                banks.find { it.name.equals(targetName, ignoreCase = true) }
+            } ?: banks.firstOrNull()
         )
     }
     var bankExpanded by remember { mutableStateOf(false) }
+    var splitCashText by remember(editingTxn?.id) {
+        mutableStateOf(if (initialMeta.splitCashAmt > 0.005) fmtCleanNum(initialMeta.splitCashAmt) else "")
+    }
+    var splitBankText by remember(editingTxn?.id) {
+        mutableStateOf(if (initialMeta.splitBankAmt > 0.005) fmtCleanNum(initialMeta.splitBankAmt) else "")
+    }
 
     var includeBankSign by remember { mutableStateOf(AppPrefs.getDefaultIncludeBankSign(context)) }
     var pdfTemplate by remember { mutableStateOf(AppPrefs.getDefaultInvoiceTemplate(context)) }
@@ -2293,7 +2470,10 @@ fun InvoiceEntrySheet(
     val billDiscPctVal = if (itemsTotal > 0) (billDiscAmtVal / itemsTotal * 100.0) else (billDiscPctText.toDoubleOrNull() ?: 0.0)
     val afterDisc = AccountingEngine.round2((itemsTotal - billDiscAmtVal).coerceAtLeast(0.0))
     val billTaxPctVal = if (txnSettings.transactionWiseTax) (billTaxPctText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0
-    val billTaxExtra = AccountingEngine.round2(afterDisc * (billTaxPctVal / 100.0))
+    val grossTaxableForBillTax = AccountingEngine.round2(lines.sumOf { it.taxable })
+    val discFactorForBillTax = if (itemsTotal > 0.0) (afterDisc / itemsTotal).coerceIn(0.0, 1.0) else 1.0
+    val netTaxableForBillTax = AccountingEngine.round2(grossTaxableForBillTax * discFactorForBillTax)
+    val billTaxExtra = AccountingEngine.round2(netTaxableForBillTax * (billTaxPctVal / 100.0))
     val extraCharge = AccountingEngine.round2(extraChargeText.toDoubleOrNull() ?: 0.0)
     val tcsPctVal = if (tcsTdsEligibleType && (taxCfg.tcsEnabled || initialMeta.tcsPct > 0.0)) (tcsPctText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 50.0) else 0.0
     val tdsPctVal = if (tcsTdsEligibleType && (taxCfg.tdsEnabled || initialMeta.tdsPct > 0.0)) (tdsPctText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 50.0) else 0.0
@@ -2311,8 +2491,17 @@ fun InvoiceEntrySheet(
         )
     } else rawGrandTotal
     val roundOffVal = AccountingEngine.round2(roundedTotal - rawGrandTotal)
-    val autoCashPaid = editingTxn == null && txnSettings.cashSaleByDefault && type == "Sale" && receivedChecked && (paidText.toDoubleOrNull() ?: 0.0) == 0.0
-    val paidAmt = AccountingEngine.round2(if (autoCashPaid) roundedTotal else if (receivedChecked) (paidText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0)
+    val splitCashVal = if (payMode == "Split") AccountingEngine.round2((splitCashText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)) else 0.0
+    val splitBankVal = if (payMode == "Split") AccountingEngine.round2((splitBankText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)) else 0.0
+    val autoCashPaid = payMode != "Split" && editingTxn == null && txnSettings.cashSaleByDefault && type == "Sale" && receivedChecked && (paidText.toDoubleOrNull() ?: 0.0) == 0.0
+    val paidAmt = AccountingEngine.round2(
+        when {
+            payMode == "Split" -> splitCashVal + splitBankVal
+            autoCashPaid -> roundedTotal
+            receivedChecked -> (paidText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+            else -> 0.0
+        }
+    )
     val balDue = AccountingEngine.round2((roundedTotal - paidAmt).coerceAtLeast(0.0))
 
     fun buildCurrentTxnEntity(): TxnEntity {
@@ -2338,9 +2527,14 @@ fun InvoiceEntrySheet(
                 tcsAmt = tcsAmtVal,
                 tdsPct = tdsPctVal,
                 tdsAmt = tdsAmtVal,
-                godownName = selectedGodown
+                godownName = selectedGodown,
+                splitCashAmt = if (payMode == "Split") splitCashVal else 0.0,
+                splitBankAmt = if (payMode == "Split") splitBankVal else 0.0,
+                splitBankName = if (payMode == "Split") (selectedBank?.name ?: "") else ""
             )
         )
+        val gstinSnap = if (p != null) p.gstin else AccountingEngine.parsePartyGstinTag(editingTxn?.note.orEmpty())
+        val finalNote = if (gstinSnap.isNotBlank()) AccountingEngine.encodePartyGstinTag(encodedNote, gstinSnap) else encodedNote
         return TxnEntity(
             id = editingTxn?.id ?: AccountingEngine.nextId(),
             firmId = firm.id,
@@ -2353,14 +2547,14 @@ fun InvoiceEntrySheet(
             paidAmt = paidAmt,
             balDue = balDue,
             payMode = payMode,
-            note = encodedNote,
+            note = finalNote,
             itemsJson = Gson().toJson(lines),
             dueDate = dueDate.trim(),
             transport = formatTransportDetails(transportDetails),
             extraCharge = extraCharge,
             roundOff = roundOffVal,
             isInterState = isInterState,
-            bankName = if (payMode == "Bank / UPI") (selectedBank?.name ?: "") else ""
+            bankName = if (payMode == "Bank / UPI" || payMode == "Split") (selectedBank?.name ?: "") else ""
         )
     }
 
@@ -2403,6 +2597,10 @@ fun InvoiceEntrySheet(
         }
         if (selectedParty == null) {
             Toast.makeText(context, "Customer / Party select karein", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (payMode == "Split" && splitBankVal > 0.005 && banks.isNotEmpty() && selectedBank == null) {
+            Toast.makeText(context, "Split Bank/UPI amount ke liye Bank Account select karein", Toast.LENGTH_SHORT).show()
             return
         }
         if (duplicateInvTxn != null) {
@@ -2496,8 +2694,9 @@ fun InvoiceEntrySheet(
                                     }
                                 )
                                 if (onConvertTxn != null && type in listOf("Delivery Challan", "Quotation", "Proforma Invoice", "Sale Order")) {
+                                    val convRef = AccountingEngine.parseConvertedToRef(editingTxn.note)
                                     DropdownMenuItem(
-                                        text = { Text("Convert to Sale Invoice") },
+                                        text = { Text(if (convRef != null) "Convert Again (Already → $convRef)" else "Convert to Sale Invoice") },
                                         leadingIcon = { Icon(Icons.Default.SwapHoriz, null, tint = SuccessGreen) },
                                         onClick = { showMoreMenu = false; onConvertTxn(editingTxn, "Sale") }
                                     )
@@ -3161,7 +3360,7 @@ fun InvoiceEntrySheet(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
-                                            "Warning: $gstLinesCount item par pehle se GST laga hai${if (isGstIncl) " (GST-inclusive rate)" else ""}. Extra Bill Tax lagane se Tax-on-Tax (double tax) lag jayega.",
+                                            "Note: Extra Bill Tax (${fmtCleanNum(billTaxPctVal)}%) taxable value (₹%.2f) par lag raha hai — $gstLinesCount item par pehle se GST laga hai, double tax check kar lein.".format(Locale.US, netTaxableForBillTax),
                                             fontSize = 11.sp,
                                             color = Color(0xFF92400E),
                                             fontWeight = FontWeight.Medium,
@@ -3252,7 +3451,19 @@ fun InvoiceEntrySheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.clickable(enabled = !isViewMode) {
                                         receivedChecked = !receivedChecked
-                                        paidText = if (receivedChecked) fmtCleanNum(roundedTotal) else ""
+                                        if (payMode == "Split") {
+                                            if (receivedChecked) {
+                                                splitCashText = fmtCleanNum(roundedTotal)
+                                                splitBankText = ""
+                                                paidText = fmtCleanNum(roundedTotal)
+                                            } else {
+                                                splitCashText = ""
+                                                splitBankText = ""
+                                                paidText = ""
+                                            }
+                                        } else {
+                                            paidText = if (receivedChecked) fmtCleanNum(roundedTotal) else ""
+                                        }
                                     }
                                 ) {
                                     Checkbox(
@@ -3260,7 +3471,19 @@ fun InvoiceEntrySheet(
                                         onCheckedChange = { checked ->
                                             if (!isViewMode) {
                                                 receivedChecked = checked
-                                                paidText = if (checked) fmtCleanNum(roundedTotal) else ""
+                                                if (payMode == "Split") {
+                                                    if (checked) {
+                                                        splitCashText = fmtCleanNum(roundedTotal)
+                                                        splitBankText = ""
+                                                        paidText = fmtCleanNum(roundedTotal)
+                                                    } else {
+                                                        splitCashText = ""
+                                                        splitBankText = ""
+                                                        paidText = ""
+                                                    }
+                                                } else {
+                                                    paidText = if (checked) fmtCleanNum(roundedTotal) else ""
+                                                }
                                             }
                                         },
                                         enabled = !isViewMode
@@ -3276,7 +3499,7 @@ fun InvoiceEntrySheet(
                                             receivedChecked = (clean.toDoubleOrNull() ?: 0.0) > 0.0
                                         }
                                     },
-                                    readOnly = isViewMode,
+                                    readOnly = isViewMode || payMode == "Split",
                                     singleLine = true,
                                     placeholder = { Text("0.0", color = TextMuted, fontSize = 13.sp) },
                                     leadingIcon = { Text("₹", color = TextMuted, fontSize = 13.sp) },
@@ -3338,14 +3561,99 @@ fun InvoiceEntrySheet(
                                     if (!isViewMode) Icon(Icons.Default.ArrowDropDown, null, tint = TextMuted)
                                 }
                                 DropdownMenu(expanded = payModeExpanded, onDismissRequest = { payModeExpanded = false }) {
-                                    listOf("Cash", "Bank / UPI", "Cheque").forEach { m ->
-                                        DropdownMenuItem(text = { Text(m) }, onClick = { payMode = m; payModeExpanded = false })
+                                    listOf("Cash", "Bank / UPI", "Split", "Cheque").forEach { m ->
+                                        DropdownMenuItem(
+                                            text = { Text(if (m == "Split") "Split (Cash + Bank/UPI)" else m) },
+                                            onClick = {
+                                                if (m == "Split" && payMode != "Split" && splitCashText.isBlank() && splitBankText.isBlank()) {
+                                                    val curPaid = paidText.toDoubleOrNull() ?: 0.0
+                                                    if (curPaid > 0.0) {
+                                                        if (payMode == "Bank / UPI") splitBankText = fmtCleanNum(curPaid)
+                                                        else splitCashText = fmtCleanNum(curPaid)
+                                                    }
+                                                }
+                                                payMode = m
+                                                payModeExpanded = false
+                                            }
+                                        )
                                     }
                                 }
                             }
                         }
 
-                        if (payMode == "Bank / UPI" && banks.isNotEmpty()) {
+                        if (payMode == "Split") {
+                            Surface(
+                                color = SurfaceTonal,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, BorderSubtle),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Split Payment Breakdown", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                                        if (!isViewMode && roundedTotal > 0.0) {
+                                            Text(
+                                                "Fill Rest in Bank",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = SuccessGreen,
+                                                modifier = Modifier.clickable {
+                                                    val rem = AccountingEngine.round2((roundedTotal - splitCashVal).coerceAtLeast(0.0))
+                                                    splitBankText = if (rem > 0.0) fmtCleanNum(rem) else ""
+                                                    receivedChecked = (splitCashVal + rem) > 0.0
+                                                }
+                                            )
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        OutlinedTextField(
+                                            value = splitCashText,
+                                            onValueChange = { raw ->
+                                                if (!isViewMode) {
+                                                    val clean = cleanNumericTyping(splitCashText, raw)
+                                                    splitCashText = clean
+                                                    val tot = (clean.toDoubleOrNull() ?: 0.0) + splitBankVal
+                                                    paidText = if (tot > 0.0) fmtCleanNum(tot) else ""
+                                                    receivedChecked = tot > 0.0
+                                                }
+                                            },
+                                            readOnly = isViewMode,
+                                            singleLine = true,
+                                            label = { Text("Cash (₹)") },
+                                            placeholder = { Text("0") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedTextField(
+                                            value = splitBankText,
+                                            onValueChange = { raw ->
+                                                if (!isViewMode) {
+                                                    val clean = cleanNumericTyping(splitBankText, raw)
+                                                    splitBankText = clean
+                                                    val tot = splitCashVal + (clean.toDoubleOrNull() ?: 0.0)
+                                                    paidText = if (tot > 0.0) fmtCleanNum(tot) else ""
+                                                    receivedChecked = tot > 0.0
+                                                }
+                                            },
+                                            readOnly = isViewMode,
+                                            singleLine = true,
+                                            label = { Text("Bank / UPI (₹)") },
+                                            placeholder = { Text("0") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Text(
+                                        "Total Paid: ₹ %.2f  (Cash ₹ %.2f + Bank ₹ %.2f)".format(Locale.US, splitCashVal + splitBankVal, splitCashVal, splitBankVal),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextMuted
+                                    )
+                                }
+                            }
+                        }
+
+                        if ((payMode == "Bank / UPI" || payMode == "Split") && banks.isNotEmpty()) {
                             ExposedDropdownMenuBox(
                                 expanded = !isViewMode && bankExpanded,
                                 onExpandedChange = { if (!isViewMode) bankExpanded = !bankExpanded }

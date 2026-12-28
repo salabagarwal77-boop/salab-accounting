@@ -169,9 +169,21 @@ fun AddEditPartyDialog(
                         placeholder = { Text("e.g. 07ABCDE1234F1Z5") },
                         supportingText = if (gstin.length >= 2) {
                             val matchedSt = AccountingEngine.resolveGstStateFromGstin(gstin)
-                            if (matchedSt != null) {
-                                { Text("GSTIN state code: $matchedSt", fontSize = 10.5.sp, color = BrandBlue) }
-                            } else null
+                            val valid15 = AccountingEngine.isValidGstin(gstin)
+                            when {
+                                valid15 -> {
+                                    { Text("Valid GSTIN • ${matchedSt.orEmpty()}", fontSize = 10.5.sp, color = SuccessGreen, fontWeight = FontWeight.SemiBold) }
+                                }
+                                gstin.length == 15 -> {
+                                    { Text("Invalid GSTIN format (check PAN / entity / Z char)", fontSize = 10.5.sp, color = WarningOrange, fontWeight = FontWeight.SemiBold) }
+                                }
+                                matchedSt != null -> {
+                                    { Text("State: $matchedSt (${gstin.length}/15 chars)", fontSize = 10.5.sp, color = BrandBlue) }
+                                }
+                                else -> {
+                                    { Text("Unknown state code (${gstin.take(2)}) • ${gstin.length}/15 chars", fontSize = 10.5.sp, color = WarningOrange) }
+                                }
+                            }
                         } else null,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()

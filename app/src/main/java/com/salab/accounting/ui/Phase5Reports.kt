@@ -40,6 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val PdfBadgeRed = Color(0xFFD93025)
 private val XlsBadgeGreen = Color(0xFF1E8E3E)
@@ -63,6 +66,7 @@ fun ReportsAndExportsSheet(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var favIds by remember { mutableStateOf(AppPrefs.getFavReports(context)) }
     var activeReport by remember { mutableStateOf<ReportDef?>(null) }
     var searchOpen by remember { mutableStateOf(false) }
@@ -152,10 +156,18 @@ fun ReportsAndExportsSheet(
                                 leadingIcon = { Icon(Icons.Default.CloudUpload, null, tint = SuccessGreen) },
                                 onClick = {
                                     showHubMenu = false
-                                    NativeExportUtils.exportJsonBackup(
-                                        context, listOf(firm), parties, items, txns, boms, banks,
-                                        productions, cheques, loans, assets, godowns
-                                    )
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                NativeExportUtils.exportJsonBackup(
+                                                    context, listOf(firm), parties, items, txns, boms, banks,
+                                                    productions, cheques, loans, assets, godowns
+                                                )
+                                            }
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "Backup failed: ${e.message ?: "error"}", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
                                 }
                             )
                             DropdownMenuItem(
@@ -227,10 +239,18 @@ fun ReportsAndExportsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    NativeExportUtils.exportJsonBackup(
-                                        context, listOf(firm), parties, items, txns, boms, banks,
-                                        productions, cheques, loans, assets, godowns
-                                    )
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                NativeExportUtils.exportJsonBackup(
+                                                    context, listOf(firm), parties, items, txns, boms, banks,
+                                                    productions, cheques, loans, assets, godowns
+                                                )
+                                            }
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "Backup failed: ${e.message ?: "error"}", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
                                 }
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -788,18 +808,30 @@ private fun ReportDetailViewer(
                             ReportTableCard(dataset = dataset)
                         }
 
-                        // Optional Footnote
+                        // Optional Footnote (elevated amber warning style when GST/data warning present)
                         if (dataset.footnote.isNotBlank()) {
+                            val isWarnNote = dataset.footnote.contains("Warning:", ignoreCase = true)
                             item {
                                 Surface(
-                                    color = Color(0xFFF8FAFC),
+                                    color = if (isWarnNote) Color(0xFFFEF3C7) else Color(0xFFF8FAFC),
                                     shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                                    border = BorderStroke(1.dp, if (isWarnNote) WarningOrange.copy(alpha = 0.65f) else Color(0xFFCBD5E1)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Icon(Icons.Default.Info, null, tint = BrandBlue, modifier = Modifier.size(16.dp))
-                                        Text(dataset.footnote, fontSize = 11.sp, color = TextMuted, lineHeight = 15.sp)
+                                        Icon(
+                                            if (isWarnNote) Icons.Default.Warning else Icons.Default.Info,
+                                            null,
+                                            tint = if (isWarnNote) WarningOrange else BrandBlue,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            dataset.footnote,
+                                            fontSize = 11.sp,
+                                            color = if (isWarnNote) Color(0xFF92400E) else TextMuted,
+                                            fontWeight = if (isWarnNote) FontWeight.Medium else FontWeight.Normal,
+                                            lineHeight = 15.sp
+                                        )
                                     }
                                 }
                             }

@@ -513,8 +513,14 @@ object AppPrefs {
     fun toggleFavReport(context: Context, reportId: String): Set<String> {
         val cur = getFavReports(context).toMutableSet()
         if (!cur.add(reportId)) cur.remove(reportId)
-        prefs(context).edit().putString(KEY_FAV_REPORTS, cur.joinToString(",")).apply()
+        setFavReports(context, cur)
         return cur
+    }
+
+    fun setFavReports(context: Context, ids: Set<String>) {
+        val clean = ids.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (clean.isEmpty()) prefs(context).edit().remove(KEY_FAV_REPORTS).apply()
+        else prefs(context).edit().putString(KEY_FAV_REPORTS, clean.joinToString(",")).apply()
     }
 
     // Per-firm Printing Bank ID (shown on invoices & highlighted with "✓ PRINTING")
@@ -908,7 +914,13 @@ object AppPrefs {
 
     fun removeTrashEntry(context: Context, firmId: Long, entryId: Long, kind: String) {
         val cur = getTrashEntries(context, firmId).filterNot { it.id == entryId && it.kind == kind }
-        prefs(context).edit().putString("$KEY_TRASH_PREFIX$firmId", metaGson.toJson(cur)).apply()
+        setTrashEntries(context, firmId, cur)
+    }
+
+    fun setTrashEntries(context: Context, firmId: Long, entries: List<TrashEntry>) {
+        val trimmed = entries.take(100)
+        if (trimmed.isEmpty()) prefs(context).edit().remove("$KEY_TRASH_PREFIX$firmId").apply()
+        else prefs(context).edit().putString("$KEY_TRASH_PREFIX$firmId", metaGson.toJson(trimmed)).apply()
     }
 
     fun getRateCardHiddenItemIds(context: Context, firmId: Long): Set<Long> {
