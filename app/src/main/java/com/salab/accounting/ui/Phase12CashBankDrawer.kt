@@ -1726,12 +1726,45 @@ fun BankAccountsSheet(
     }
 
     deletingBank?.let { target ->
+        var refCounts by remember(target.id) { mutableStateOf<AccountingEngine.BankRefCounts?>(null) }
+        LaunchedEffect(target.id, txns) {
+            refCounts = withContext(Dispatchers.IO) {
+                val chqs = dao.getChequesForFirm(firm.id)
+                val bomsAll = dao.getBomsForFirm(firm.id)
+                val prodsAll = dao.getProductionsForFirm(firm.id)
+                AccountingEngine.countBankReferences(target.name, txns, chqs, bomsAll, prodsAll)
+            }
+        }
         AlertDialog(
             onDismissRequest = { deletingBank = null },
             title = { Text("Delete Bank: ${target.name}?", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Yeh bank account list se delete ho jayega.")
+                    refCounts?.takeIf { it.totalAllRefs > 0 }?.let { rc ->
+                        Surface(
+                            color = WarningOrange.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Found ${rc.totalAllRefs} linked reference(s):", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = WarningOrange)
+                                if (rc.directAdjustTransferCount > 0) Text("• Bank Adjust / Transfer: ${rc.directAdjustTransferCount}", fontSize = 11.sp, color = TextDark)
+                                if (rc.otherTxnCount > 0) Text("• Other Vouchers (Sale/Pay/Exp/Mfg/Split): ${rc.otherTxnCount}", fontSize = 11.sp, color = TextDark)
+                                if (rc.chequeCount > 0) Text("• Cheques: ${rc.chequeCount}", fontSize = 11.sp, color = TextDark)
+                                if (rc.bomCount > 0) Text("• BOM Formulas: ${rc.bomCount}", fontSize = 11.sp, color = TextDark)
+                                if (rc.productionCount > 0) Text("• Production Batches: ${rc.productionCount}", fontSize = 11.sp, color = TextDark)
+                                if (rc.totalOtherRefs > 0) {
+                                    Text(
+                                        "Note: Other vouchers/cheques/BOM refs delete nahi honge — Verify Data me 'Deleted-Bank Refs' dikhenge.",
+                                        fontSize = 10.sp,
+                                        color = TextMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { deleteLinkedEntries = !deleteLinkedEntries }) {
                         Checkbox(checked = deleteLinkedEntries, onCheckedChange = { deleteLinkedEntries = it })
                         Text("Saath me iske Bank Adjust / Transfer entries bhi delete karein", fontSize = 12.sp)
@@ -1743,21 +1776,23 @@ fun BankAccountsSheet(
                     colors = ButtonDefaults.buttonColors(containerColor = SaleRed),
                     onClick = {
                         val delLinked = deleteLinkedEntries
-                        val linkedToDelete = if (delLinked) {
-                            txns.filter {
-                                (it.type == "Bank Adjust" && it.bankName.equals(target.name, ignoreCase = true)) ||
-                                    (it.type == "Bank Transfer" && AccountingEngine.parseBankTransferLink(it)?.let { (f, to) -> f.equals(target.name, ignoreCase = true) || to.equals(target.name, ignoreCase = true) } == true)
-                            }
-                        } else emptyList()
-                        if (delLinked && linkedToDelete.any { AppPrefs.isDateLocked(context, firm.id, it.date) }) {
-                            Toast.makeText(context, "Linked bank entries locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}) hain. Delete blocked.", Toast.LENGTH_LONG).show()
-                            deletingBank = null
-                            return@Button
-                        }
                         val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
                         deletingBank = null
                         scope.launch(Dispatchers.IO) {
                             try {
+                                val liveTxns = dao.getTxnsForFirm(firm.id)
+                                val linkedToDelete = if (delLinked) {
+                                    liveTxns.filter {
+                                        (it.type == "Bank Adjust" && it.bankName.equals(target.name, ignoreCase = true)) ||
+                                            (it.type == "Bank Transfer" && AccountingEngine.parseBankTransferLink(it)?.let { (f, to) -> f.equals(target.name, ignoreCase = true) || to.equals(target.name, ignoreCase = true) } == true)
+                                    }
+                                } else emptyList()
+                                if (delLinked && linkedToDelete.any { AppPrefs.isDateLocked(context, firm.id, it.date) }) {
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(context, "Linked bank entries locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}) hain. Delete blocked.", Toast.LENGTH_LONG).show()
+                                    }
+                                    return@launch
+                                }
                                 if (delLinked) {
                                     val gsonTrash = Gson()
                                     linkedToDelete.forEach {
@@ -2285,6 +2320,7 @@ fun AddEditBankDialog(
     onDelete: (() -> Unit)? = null,
     onSave: (BankEntity) -> Unit
 ) {
+    val context = LocalContext.current
     var bName by remember { mutableStateOf(existing?.name ?: "") }
     var ac by remember { mutableStateOf(existing?.ac ?: "") }
     var ifsc by remember { mutableStateOf(existing?.ifsc ?: "") }
@@ -2314,18 +2350,25 @@ fun AddEditBankDialog(
             Button(
                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                 onClick = {
-                    if (bName.isNotBlank()) {
-                        onSave(
-                            BankEntity(
-                                id = existing?.id ?: AccountingEngine.nextId(),
-                                firmId = firmId,
-                                name = bName.trim(),
-                                ac = ac.trim(),
-                                ifsc = ifsc.trim().uppercase(),
-                                opening = opening.toDoubleOrNull() ?: 0.0
-                            )
-                        )
+                    if (bName.isBlank()) {
+                        Toast.makeText(context, "Bank Name required hai", Toast.LENGTH_SHORT).show()
+                        return@Button
                     }
+                    val opBal = if (opening.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(opening)
+                    if (opBal == null) {
+                        Toast.makeText(context, "Valid Opening Balance dalein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    onSave(
+                        BankEntity(
+                            id = existing?.id ?: AccountingEngine.nextId(),
+                            firmId = firmId,
+                            name = bName.trim(),
+                            ac = ac.trim(),
+                            ifsc = ifsc.trim().uppercase(),
+                            opening = opBal
+                        )
+                    )
                 }
             ) { Text("Save") }
         },
@@ -2354,7 +2397,7 @@ fun CashAdjustDialog(
     var date by remember(existing?.id) { mutableStateOf(existing?.date?.ifBlank { today } ?: today) }
     var note by remember(existing?.id) { mutableStateOf(existing?.let { AccountingEngine.stripInternalTags(it.note).removePrefix("[-]").trim() } ?: "") }
 
-    val amt = amtText.toDoubleOrNull() ?: 0.0
+    val amt = AccountingEngine.parseFiniteDoubleOrNull(amtText) ?: 0.0
     val baseForPreview = if (existing == null) currentBalance else currentBalance - calcCashImpact(existing)
     val newPreview = baseForPreview + (if (isAdd) amt else -amt)
 
@@ -2400,22 +2443,24 @@ fun CashAdjustDialog(
             Button(
                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                 onClick = {
-                    if (amt > 0.0) {
-                        onSave(
-                            TxnEntity(
-                                id = existing?.id ?: AccountingEngine.nextId(),
-                                firmId = firmId,
-                                type = "Cash Adjust",
+                    if (amt <= 0.0) {
+                        Toast.makeText(context, "Valid Amount (> 0) dalein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    onSave(
+                        TxnEntity(
+                            id = existing?.id ?: AccountingEngine.nextId(),
+                            firmId = firmId,
+                            type = "Cash Adjust",
                                 date = date.trim().ifBlank { today },
                                 partyName = if (isAdd) "Cash Adjust (+)" else "Cash Adjust (-)",
                                 total = amt,
                                 paidAmt = amt,
                                 balDue = 0.0,
                                 payMode = "Cash",
-                                note = AccountingEngine.encodeAdjustDirTag(note.trim(), isAdd)
-                            )
+                            note = AccountingEngine.encodeAdjustDirTag(note.trim(), isAdd)
                         )
-                    }
+                    )
                 }
             ) { Text("Save") }
         },
@@ -2450,7 +2495,7 @@ fun BankAdjustDialog(
     var date by remember(existing?.id) { mutableStateOf(existing?.date?.ifBlank { today } ?: today) }
     var note by remember(existing?.id) { mutableStateOf(existing?.let { AccountingEngine.stripInternalTags(it.note).removePrefix("[-]").trim() } ?: "") }
 
-    val amt = amtText.toDoubleOrNull() ?: 0.0
+    val amt = AccountingEngine.parseFiniteDoubleOrNull(amtText) ?: 0.0
     val baseForPreview = if (existing == null || !existing.bankName.equals(selectedBank.name, ignoreCase = true)) currentBankBal else currentBankBal - calcBankImpact(existing, selectedBank.name)
     val newPreview = baseForPreview + (if (isAdd) amt else -amt)
 
@@ -2515,12 +2560,15 @@ fun BankAdjustDialog(
             Button(
                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                 onClick = {
-                    if (amt > 0.0) {
-                        onSave(
-                            TxnEntity(
-                                id = existing?.id ?: AccountingEngine.nextId(),
-                                firmId = firmId,
-                                type = "Bank Adjust",
+                    if (amt <= 0.0) {
+                        Toast.makeText(context, "Valid Amount (> 0) dalein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    onSave(
+                        TxnEntity(
+                            id = existing?.id ?: AccountingEngine.nextId(),
+                            firmId = firmId,
+                            type = "Bank Adjust",
                                 date = date.trim().ifBlank { today },
                                 partyName = if (isAdd) "Bank Adjust (+)" else "Bank Adjust (-)",
                                 total = amt,
@@ -2528,10 +2576,9 @@ fun BankAdjustDialog(
                                 balDue = 0.0,
                                 payMode = "Bank / UPI",
                                 note = AccountingEngine.encodeAdjustDirTag(note.trim(), isAdd),
-                                bankName = selectedBank.name
-                            )
+                            bankName = selectedBank.name
                         )
-                    }
+                    )
                 }
             ) { Text("Save") }
         },
@@ -2664,9 +2711,16 @@ fun BankTransferDialog(
             Button(
                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                 onClick = {
-                    val amt = amtText.toDoubleOrNull() ?: 0.0
-                    val valid = amt > 0.0 && (mode != "bank_to_bank" || fromBank.id != toBank.id)
-                    if (valid) {
+                    val amt = AccountingEngine.parseFiniteDoubleOrNull(amtText) ?: 0.0
+                    if (amt <= 0.0) {
+                        Toast.makeText(context, "Valid Transfer Amount (> 0) dalein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    if (mode == "bank_to_bank" && fromBank.id == toBank.id) {
+                        Toast.makeText(context, "From aur To Bank alag select karein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    run {
                         val (fromLbl, toLbl) = when (mode) {
                             "cash_to_bank" -> "Cash" to toBank.name
                             "bank_to_cash" -> fromBank.name to "Cash"
@@ -3566,7 +3620,7 @@ fun SettingsHubScreen(
                             modifier = Modifier.weight(1f)
                         )
                         Button(onClick = {
-                            val raw = newSlabText.trim().toDoubleOrNull()
+                            val raw = AccountingEngine.parseFiniteDoubleOrNull(newSlabText)
                             val v = raw?.let { AccountingEngine.round2(it) }
                             when {
                                 v == null || v !in 0.0..100.0 -> Toast.makeText(context, "0 se 100 ke beech valid GST % dalein", Toast.LENGTH_SHORT).show()
@@ -3614,7 +3668,7 @@ fun SettingsHubScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    val v = (rateStr.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 50.0)
+                    val v = (AccountingEngine.parseFiniteDoubleOrNull(rateStr) ?: 0.0).coerceIn(0.0, 50.0)
                     updTax(if (isTcs) taxGst.copy(tcsDefaultPct = v) else taxGst.copy(tdsDefaultPct = v))
                     showTcsTdsDialog = null
                 }) { Text("Save") }
@@ -3784,7 +3838,7 @@ fun SettingsHubScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    updPty(ptyCfg.copy(loyaltyPointsPer100 = (rText.toDoubleOrNull() ?: 1.0).coerceIn(0.0, 100.0)))
+                    updPty(ptyCfg.copy(loyaltyPointsPer100 = (AccountingEngine.parseFiniteDoubleOrNull(rText) ?: 1.0).coerceIn(0.0, 100.0)))
                     showLoyaltyRateDialog = false
                 }) { Text("Save") }
             },
@@ -4094,6 +4148,7 @@ fun CalculatorDialog(onDismiss: () -> Unit) {
     var clearNext by remember { mutableStateOf(false) }
 
     fun fmt(v: Double): String {
+        if (!v.isFinite()) return "0"
         val s = if (v % 1.0 == 0.0) "%.0f".format(v) else "%.2f".format(v)
         return s.take(14)
     }
@@ -4116,7 +4171,7 @@ fun CalculatorDialog(onDismiss: () -> Unit) {
     }
 
     fun pressOp(op: String) {
-        val cur = display.toDoubleOrNull() ?: 0.0
+        val cur = AccountingEngine.parseFiniteDoubleOrNull(display) ?: 0.0
         val sv = storedVal
         val po = pendingOp
         if (sv != null && po != null && !clearNext) {
@@ -4155,16 +4210,16 @@ fun CalculatorDialog(onDismiss: () -> Unit) {
                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(5, 12, 18).forEach { gst ->
                         AssistChip(onClick = {
-                            val v = display.toDoubleOrNull() ?: 0.0
+                            val v = AccountingEngine.parseFiniteDoubleOrNull(display) ?: 0.0
                             display = fmt(v * (1.0 + gst / 100.0)); clearNext = true
                         }, label = { Text("+$gst%", fontSize = 11.sp) })
                     }
                     AssistChip(onClick = {
-                        val v = display.toDoubleOrNull() ?: 0.0
+                        val v = AccountingEngine.parseFiniteDoubleOrNull(display) ?: 0.0
                         display = fmt(v / 1.05); clearNext = true
                     }, label = { Text("-5%", fontSize = 11.sp) })
                     AssistChip(onClick = {
-                        val v = display.toDoubleOrNull() ?: 0.0
+                        val v = AccountingEngine.parseFiniteDoubleOrNull(display) ?: 0.0
                         display = fmt(v / 1.18); clearNext = true
                     }, label = { Text("-18%", fontSize = 11.sp) })
                 }
@@ -4183,10 +4238,10 @@ fun CalculatorDialog(onDismiss: () -> Unit) {
                                     when (k) {
                                         "C" -> { display = "0"; storedVal = null; pendingOp = null; clearNext = false }
                                         "⌫" -> display = if (display.length > 1) display.dropLast(1) else "0"
-                                        "%" -> { val v = display.toDoubleOrNull() ?: 0.0; display = fmt(v / 100.0); clearNext = true }
+                                        "%" -> { val v = AccountingEngine.parseFiniteDoubleOrNull(display) ?: 0.0; display = fmt(v / 100.0); clearNext = true }
                                         "+", "-", "×", "÷" -> pressOp(k)
                                         "=" -> {
-                                            val cur = display.toDoubleOrNull() ?: 0.0
+                                            val cur = AccountingEngine.parseFiniteDoubleOrNull(display) ?: 0.0
                                             val svEq = storedVal
                                             val poEq = pendingOp
                                             if (svEq != null && poEq != null) {
@@ -4239,7 +4294,12 @@ fun VerifyDataDialog(
     val audit = remember(parties, items, txns, banks, loans, assets, productions) {
         AccountingEngine.auditFirm(parties, items, txns, banks, loans, assets, productions)
     }
-    var assignBankName by remember(banks.size) { mutableStateOf(banks.firstOrNull()?.name ?: "") }
+    var assignBankName by remember { mutableStateOf(banks.firstOrNull()?.name ?: "") }
+    LaunchedEffect(banks) {
+        if (banks.none { it.name.equals(assignBankName, ignoreCase = true) }) {
+            assignBankName = banks.firstOrNull()?.name.orEmpty()
+        }
+    }
     val fixableCount = audit.variantMismatchCount + audit.badPaymentRowCount +
         (if (assignBankName.isNotBlank()) audit.unassignedBankCount + audit.orphanedBankCount else 0)
 
@@ -4414,7 +4474,7 @@ fun BulkTaxUpdateDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                 onClick = {
                     val finalGst = if (customGstText.isNotBlank()) {
-                        val parsed = customGstText.trim().toDoubleOrNull()?.let { AccountingEngine.round2(it) }
+                        val parsed = AccountingEngine.parseFiniteDoubleOrNull(customGstText)?.let { AccountingEngine.round2(it) }
                         if (parsed == null || parsed !in 0.0..100.0) {
                             Toast.makeText(bCtx, "0 se 100 ke beech valid GST % dalein", Toast.LENGTH_SHORT).show()
                             return@Button
@@ -4927,7 +4987,7 @@ fun OpeningAdjVoucherDialog(
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                     onClick = {
-                        val mag = valueText.toDoubleOrNull() ?: 0.0
+                        val mag = AccountingEngine.parseFiniteDoubleOrNull(valueText) ?: 0.0
                         if (mag <= 0.0) {
                             Toast.makeText(context, "Valid amount / qty dalein", Toast.LENGTH_SHORT).show()
                             return@Button

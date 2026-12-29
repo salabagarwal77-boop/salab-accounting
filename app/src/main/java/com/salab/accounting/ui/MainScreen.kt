@@ -180,7 +180,6 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     var showManufacturing by remember { mutableStateOf(false) }
     var showReports by remember { mutableStateOf(false) }
     var showRateCardEditor by remember { mutableStateOf(false) }
-    var showBankingDesk by remember { mutableStateOf(false) }
     var showFirmSettings by remember { mutableStateOf(false) }
     var editingTxn by remember { mutableStateOf<TxnEntity?>(null) }
     var showDeskCrud by remember { mutableStateOf(false) }
@@ -919,11 +918,12 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     }
                 }
             },
-            onProduceBatch = { bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoUpdateBom, gdnName ->
+            onProduceBatch = { bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoUpdateBom, gdnName, onResult ->
                 val fid = mfgFirmId
                 if (AppPrefs.isDateLocked(context, fid, dt)) {
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, fid)}).", Toast.LENGTH_LONG).show()
-                    return@ManufacturingSheet false
+                    onResult(false)
+                    return@ManufacturingSheet
                 }
                 scope.launch(Dispatchers.IO) {
                     try {
@@ -949,48 +949,56 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                             openingRates = opRates,
                             godownName = gdnName
                         )
+                        var bomSyncErr: String? = null
                         if (alsoUpdateBom && bom.id != 0L) {
-                            val oldBom = dao.getBomById(bom.id)
-                            if (oldBom != null && oldBom.fgId == bom.fgId && oldBom.variantName.trim().equals(vName.trim(), ignoreCase = true)) {
-                                val (targetOutQty, f) = AccountingEngine.computeSafeBomSyncFactor(oldBom.outQty, qty)
-                                val normMats = matsBatch.map { m -> m.copy(qty = m.qty * f) }
-                                val normExtras = extrasBatch.map { e -> e.copy(amount = e.amount * f) }
-                                val updatedBom = oldBom.copy(
-                                    fgName = bom.fgName,
-                                    variantName = vName.trim(),
-                                    outQty = targetOutQty,
-                                    materialsJson = Gson().toJson(normMats),
-                                    extraListJson = Gson().toJson(normExtras)
-                                )
-                                val (savedBom, _) = AccountingEngine.saveBomUnique(db, updatedBom)
-                                AppPrefs.recordAuditLog(
-                                    context, fid, "EDIT", "BOM Formula",
-                                    savedBom.variantName.ifBlank { "Common" }, savedBom.fgName,
-                                    bomBatchCost(oldBom), bomBatchCost(savedBom),
-                                    "Updated from Production Batch ($dt)"
-                                )
+                            try {
+                                val oldBom = dao.getBomById(bom.id)
+                                if (oldBom != null && oldBom.fgId == bom.fgId && oldBom.variantName.trim().equals(vName.trim(), ignoreCase = true)) {
+                                    val (targetOutQty, f) = AccountingEngine.computeSafeBomSyncFactor(oldBom.outQty, qty)
+                                    val normMats = matsBatch.map { m -> m.copy(qty = m.qty * f) }
+                                    val normExtras = extrasBatch.map { e -> e.copy(amount = e.amount * f) }
+                                    val updatedBom = oldBom.copy(
+                                        fgName = bom.fgName,
+                                        variantName = vName.trim(),
+                                        outQty = targetOutQty,
+                                        materialsJson = Gson().toJson(normMats),
+                                        extraListJson = Gson().toJson(normExtras)
+                                    )
+                                    val (savedBom, _) = AccountingEngine.saveBomUnique(db, updatedBom)
+                                    AppPrefs.recordAuditLog(
+                                        context, fid, "EDIT", "BOM Formula",
+                                        savedBom.variantName.ifBlank { "Common" }, savedBom.fgName,
+                                        bomBatchCost(oldBom), bomBatchCost(savedBom),
+                                        "Updated from Production Batch ($dt)"
+                                    )
+                                }
+                            } catch (be: Exception) {
+                                bomSyncErr = be.message ?: "BOM update error"
                             }
                         }
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(
-                                context,
-                                "Produced $qty ${bom.fgName}${if (vName.isNotBlank()) " ($vName)" else ""}!",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            val vSuffix = if (vName.isNotBlank()) " ($vName)" else ""
+                            if (bomSyncErr != null) {
+                                Toast.makeText(context, "Produced $qty ${bom.fgName}$vSuffix, par BOM update fail hua: $bomSyncErr", Toast.LENGTH_LONG).show()
+                            } else {
+                                Toast.makeText(context, "Produced $qty ${bom.fgName}$vSuffix!", Toast.LENGTH_SHORT).show()
+                            }
+                            onResult(true)
                         }
                     } catch (e: Exception) {
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Production failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                            onResult(false)
                         }
                     }
                 }
-                true
             },
-            onUpdateProduction = { oldProd, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, gdnName ->
+            onUpdateProduction = { oldProd, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, gdnName, onResult ->
                 val fid = mfgFirmId
                 if (AppPrefs.isDateLocked(context, fid, oldProd.date) || AppPrefs.isDateLocked(context, fid, dt)) {
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, fid)}).", Toast.LENGTH_LONG).show()
-                    return@ManufacturingSheet false
+                    onResult(false)
+                    return@ManufacturingSheet
                 }
                 scope.launch(Dispatchers.IO) {
                     try {
@@ -1037,14 +1045,15 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                         )
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Manufacturing Batch Updated!", Toast.LENGTH_SHORT).show()
+                            onResult(true)
                         }
                     } catch (e: Exception) {
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Batch update failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                            onResult(false)
                         }
                     }
                 }
-                true
             },
             onDeleteProduction = { prod ->
                 if (AppPrefs.isDateLocked(context, prod.firmId, prod.date)) {
@@ -1165,22 +1174,6 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             onBack = { showDeskCrud = false; deskOpenAddOnStart = false }
         )
     }
-    val bankDeskFirmId = activeFirmId
-    if (showBankingDesk && bankDeskFirmId != null) {
-        BankingCashDeskSheet(
-            firmId = bankDeskFirmId,
-            banks = banks,
-            txns = txns,
-            parties = parties,
-            cheques = cheques,
-            loans = loans,
-            assets = assets,
-            godowns = godowns,
-            dao = dao,
-            onBack = { showBankingDesk = false }
-        )
-    }
-
     if (showDashboard && activeFirm != null) {
         BusinessDashboardSheet(
             firm = activeFirm,
@@ -1222,7 +1215,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         )
     }
 
-    if (viewingParty == null && viewingItem == null && !showItemEditor && invoiceSheetType == null && !showManufacturing && !showReports && !showRateCardEditor && !showBankingDesk && !showDeskCrud && !showDashboard && !showCashInHand && !showBankAccounts && !showSettingsHub && editingTxn == null) {
+    if (viewingParty == null && viewingItem == null && !showItemEditor && invoiceSheetType == null && !showManufacturing && !showReports && !showRateCardEditor && !showDeskCrud && !showDashboard && !showCashInHand && !showBankAccounts && !showSettingsHub && editingTxn == null) {
         val totGet = parties.filter { it.bal > 0 }.sumOf { it.bal }
         val totGive = parties.filter { it.bal < 0 }.sumOf { kotlin.math.abs(it.bal) }
         val curMonth = SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date())

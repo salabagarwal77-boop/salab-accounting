@@ -355,7 +355,7 @@ fun AddEditPartyDialog(
                                 showExtra3OnInv = showExtra3OnInv,
                                 extraDate = extraDate.trim().takeIf { it.isNotEmpty() },
                                 showExtraDateOnInv = showExtraDateOnInv,
-                                openingLoyaltyPoints = (openingLoyaltyText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                                openingLoyaltyPoints = (AccountingEngine.parseFiniteDoubleOrNull(openingLoyaltyText) ?: 0.0).coerceAtLeast(0.0)
                             )
                         )
                         onSave(
@@ -369,8 +369,8 @@ fun AddEditPartyDialog(
                                 shipAddr = shipAddr.trim(),
                                 state = AccountingEngine.normalizeGstState(selectedState, normalizedFirmState),
                                 groupName = groupName.trim().ifBlank { "General" },
-                                bal = existing?.bal ?: (balText.toDoubleOrNull() ?: 0.0),
-                                creditLimit = creditLimitText.toDoubleOrNull() ?: 0.0,
+                                bal = existing?.bal ?: (AccountingEngine.parseFiniteDoubleOrNull(balText) ?: 0.0),
+                                creditLimit = AccountingEngine.parseFiniteDoubleOrNull(creditLimitText) ?: 0.0,
                                 lastDate = existing?.lastDate?.ifBlank { today } ?: today
                             )
                         )
@@ -2059,7 +2059,7 @@ fun ItemEditorScreen(
     var nextRowId by remember { mutableStateOf(1000L) }
 
     val hasVariants = variantRows.any { it.name.trim().isNotBlank() }
-    val variantTotalStock = variantRows.filter { it.name.trim().isNotBlank() }.sumOf { it.stockText.toDoubleOrNull() ?: 0.0 }
+    val variantTotalStock = variantRows.filter { it.name.trim().isNotBlank() }.sumOf { AccountingEngine.parseFiniteDoubleOrNull(it.stockText) ?: 0.0 }
 
     fun buildItemAndRenamedMap(): Pair<ItemEntity, Map<String, String>>? {
         val cleanName = name.trim()
@@ -2068,12 +2068,12 @@ fun ItemEditorScreen(
             return null
         }
         val itemId = existing?.id ?: AccountingEngine.nextId()
-        val saleR = saleRateText.toDoubleOrNull() ?: 0.0
-        val wholeR = wholeRateText.toDoubleOrNull() ?: 0.0
-        val purchR = purchRateText.toDoubleOrNull() ?: 0.0
-        val gstVal = gstText.toDoubleOrNull() ?: 0.0
-        val convVal = convText.toDoubleOrNull() ?: 0.0
-        val minStk = minStockText.toDoubleOrNull() ?: 0.0
+        val saleR = AccountingEngine.parseFiniteDoubleOrNull(saleRateText) ?: 0.0
+        val wholeR = AccountingEngine.parseFiniteDoubleOrNull(wholeRateText) ?: 0.0
+        val purchR = AccountingEngine.parseFiniteDoubleOrNull(purchRateText) ?: 0.0
+        val gstVal = AccountingEngine.parseFiniteDoubleOrNull(gstText) ?: 0.0
+        val convVal = AccountingEngine.parseFiniteDoubleOrNull(convText) ?: 0.0
+        val minStk = AccountingEngine.parseFiniteDoubleOrNull(minStockText) ?: 0.0
 
         val origVarsAuthoritative = existing?.let { parseVariants(it.variantsJson) } ?: emptyList()
         val renamedMap = linkedMapOf<String, String>()
@@ -2085,19 +2085,19 @@ fun ItemEditorScreen(
                     renamedMap[vr.origName] = vName
                 }
                 val authoritativeStock = if (existing != null && vr.origName.isNotBlank()) {
-                    origVarsAuthoritative.find { it.name.equals(vr.origName, true) }?.stock ?: (vr.stockText.toDoubleOrNull() ?: 0.0)
+                    origVarsAuthoritative.find { it.name.equals(vr.origName, true) }?.stock ?: (AccountingEngine.parseFiniteDoubleOrNull(vr.stockText) ?: 0.0)
                 } else {
-                    vr.stockText.toDoubleOrNull() ?: 0.0
+                    AccountingEngine.parseFiniteDoubleOrNull(vr.stockText) ?: 0.0
                 }
                 SizeVariant(
                     name = vName,
                     stock = authoritativeStock,
-                    rate = vr.rateText.toDoubleOrNull() ?: saleR,
+                    rate = AccountingEngine.parseFiniteDoubleOrNull(vr.rateText) ?: saleR,
                     wholeRate = vr.wholeRate,
                     remark = vr.remark
                 )
             }
-        val totalStock = if (cleanVariants.isNotEmpty()) cleanVariants.sumOf { it.stock } else (stockText.toDoubleOrNull() ?: 0.0)
+        val totalStock = if (cleanVariants.isNotEmpty()) cleanVariants.sumOf { it.stock } else (AccountingEngine.parseFiniteDoubleOrNull(stockText) ?: 0.0)
 
         AppPrefs.setItemMeta(
             context,
@@ -2107,11 +2107,11 @@ fun ItemEditorScreen(
                 batchTracking = batchTracking,
                 saleTaxIncl = saleTaxIncl,
                 purchTaxIncl = purchTaxIncl,
-                discOnSalePct = (discOnSaleText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
+                discOnSalePct = (AccountingEngine.parseFiniteDoubleOrNull(discOnSaleText) ?: 0.0).coerceIn(0.0, 100.0),
                 rateRangeGroup = categoryText.trim().uppercase(Locale.US).takeIf { it.isNotEmpty() },
                 packingLabel = packingText.trim().takeIf { it.isNotEmpty() },
                 rateRemark = existingMeta.rateRemark,
-                mrp = mrpText.toDoubleOrNull() ?: 0.0,
+                mrp = AccountingEngine.parseFiniteDoubleOrNull(mrpText) ?: 0.0,
                 customField1 = custom1Text.trim().takeIf { it.isNotEmpty() },
                 customField2 = custom2Text.trim().takeIf { it.isNotEmpty() },
                 openingPurchRate = if (existing == null) purchR.takeIf { it > 0.0 } else (existingMeta.openingPurchRate ?: purchR.takeIf { it > 0.0 })
@@ -2257,7 +2257,7 @@ fun ItemEditorScreen(
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        val uStr = if (secUnit.isNotBlank() && (convText.toDoubleOrNull() ?: 0.0) > 0.0) {
+                        val uStr = if (secUnit.isNotBlank() && (AccountingEngine.parseFiniteDoubleOrNull(convText) ?: 0.0) > 0.0) {
                             "1 ${unit.uppercase()} = ${convText} ${secUnit.uppercase()}"
                         } else "Unit: ${unit.uppercase()}"
                         Text(uStr, fontSize = 11.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
@@ -2553,7 +2553,7 @@ fun ItemEditorScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                         Button(onClick = {
-                                            val v = customGstInput.trim().toDoubleOrNull()?.let { AccountingEngine.round2(it) }
+                                            val v = AccountingEngine.parseFiniteDoubleOrNull(customGstInput)?.let { AccountingEngine.round2(it) }
                                             if (v != null && v in 0.0..100.0) {
                                                 val updatedCfg = AppPrefs.addTaxSlab(context, v)
                                                 localSlabs = updatedCfg.taxSlabs
@@ -2727,7 +2727,7 @@ fun ItemEditorScreen(
                                                 IconButton(
                                                     modifier = Modifier.size(30.dp),
                                                     onClick = {
-                                                        val sVal = vr.stockText.toDoubleOrNull() ?: 0.0
+                                                        val sVal = AccountingEngine.parseFiniteDoubleOrNull(vr.stockText) ?: 0.0
                                                         if (abs(sVal) > 0.001) deletingVariantIdx = idx
                                                         else variantRows.removeAt(idx)
                                                     }
@@ -2907,9 +2907,9 @@ fun AddEditItemDialog(
                             .filter { it.isNotEmpty() }
                             .map { sz ->
                                 val prev = oldVars.find { it.name.equals(sz, ignoreCase = true) }
-                                SizeVariant(name = sz, stock = prev?.stock ?: 0.0, rate = prev?.rate ?: (saleRateText.toDoubleOrNull() ?: 0.0), wholeRate = prev?.wholeRate ?: 0.0, remark = prev?.remark)
+                                SizeVariant(name = sz, stock = prev?.stock ?: 0.0, rate = prev?.rate ?: (AccountingEngine.parseFiniteDoubleOrNull(saleRateText) ?: 0.0), wholeRate = prev?.wholeRate ?: 0.0, remark = prev?.remark)
                             }
-                        val totalStock = if (newVars.isNotEmpty()) newVars.sumOf { it.stock } else (stockText.toDoubleOrNull() ?: 0.0)
+                        val totalStock = if (newVars.isNotEmpty()) newVars.sumOf { it.stock } else (AccountingEngine.parseFiniteDoubleOrNull(stockText) ?: 0.0)
                         onSave(
                             ItemEntity(
                                 id = existing?.id ?: AccountingEngine.nextId(),
@@ -2918,15 +2918,15 @@ fun AddEditItemDialog(
                                 type = existing?.type ?: "Goods",
                                 code = existing?.code ?: "",
                                 hsn = hsn.trim(),
-                                gst = gstText.toDoubleOrNull() ?: 0.0,
+                                gst = AccountingEngine.parseFiniteDoubleOrNull(gstText) ?: 0.0,
                                 unit = unit.trim().ifBlank { "Pcs" },
                                 secUnit = secUnit.trim(),
-                                conv = convText.toDoubleOrNull() ?: 0.0,
-                                saleRate = saleRateText.toDoubleOrNull() ?: 0.0,
-                                wholeRate = wholeRateText.toDoubleOrNull() ?: 0.0,
-                                purchRate = purchRateText.toDoubleOrNull() ?: 0.0,
+                                conv = AccountingEngine.parseFiniteDoubleOrNull(convText) ?: 0.0,
+                                saleRate = AccountingEngine.parseFiniteDoubleOrNull(saleRateText) ?: 0.0,
+                                wholeRate = AccountingEngine.parseFiniteDoubleOrNull(wholeRateText) ?: 0.0,
+                                purchRate = AccountingEngine.parseFiniteDoubleOrNull(purchRateText) ?: 0.0,
                                 stock = totalStock,
-                                minStock = minStockText.toDoubleOrNull() ?: 0.0,
+                                minStock = AccountingEngine.parseFiniteDoubleOrNull(minStockText) ?: 0.0,
                                 variantsJson = variantsToJson(newVars)
                             )
                         )
@@ -2951,6 +2951,7 @@ fun StockAdjustDialog(
     onAdjustVariantGodown: ((variantName: String, signedDelta: Double, reason: String, godownName: String) -> Unit)? = null,
     onAdjust: (ItemEntity) -> Unit
 ) {
+    val context = LocalContext.current
     val variants = remember(item.variantsJson) { parseVariants(item.variantsJson) }
     val godownMap = remember(item.godownStocksJson) { AccountingEngine.parseGodownMap(item.godownStocksJson) }
     var selectedGodown by remember(item.id, godowns) { mutableStateOf(godowns.firstOrNull()?.name.orEmpty()) }
@@ -3035,18 +3036,20 @@ fun StockAdjustDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val d = deltaText.toDoubleOrNull() ?: 0.0
-                    if (d > 0) {
-                        val signedDelta = if (isAdd) d else -d
-                        val cleanReason = reason.trim().ifBlank { "Manual Stock Adjust" }
-                        if (onAdjustVariantGodown != null) {
-                            onAdjustVariantGodown(selectedVariant, signedDelta, cleanReason, selectedGodown)
-                        } else if (onAdjustVariant != null) {
-                            onAdjustVariant(selectedVariant, signedDelta, cleanReason)
-                        } else {
-                            val newStock = item.stock + signedDelta
-                            onAdjust(item.copy(stock = newStock))
-                        }
+                    val d = AccountingEngine.parseFiniteDoubleOrNull(deltaText)
+                    if (d == null || d <= 0.0) {
+                        Toast.makeText(context, "Valid Quantity (> 0) dalein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    val signedDelta = if (isAdd) d else -d
+                    val cleanReason = reason.trim().ifBlank { "Manual Stock Adjust" }
+                    if (onAdjustVariantGodown != null) {
+                        onAdjustVariantGodown(selectedVariant, signedDelta, cleanReason, selectedGodown)
+                    } else if (onAdjustVariant != null) {
+                        onAdjustVariant(selectedVariant, signedDelta, cleanReason)
+                    } else {
+                        val newStock = item.stock + signedDelta
+                        onAdjust(item.copy(stock = newStock))
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)

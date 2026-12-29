@@ -251,7 +251,7 @@ private fun partyDebitCreditOf(t: TxnEntity, partyId: Long = 0L, partyName: Stri
 
 private fun gstSlabMatches(gstPct: Double, filter: String): Boolean {
     if (filter == "All") return true
-    val target = filter.removeSuffix("%").toDoubleOrNull() ?: return true
+    val target = AccountingEngine.parseFiniteDoubleOrNull(filter.removeSuffix("%")) ?: return true
     return abs(gstPct - target) < 0.05
 }
 
@@ -382,7 +382,7 @@ private fun ReportBuildContext.buildTxnReports(): ReportDataset? {
                     listOf(t.date, t.no.ifBlank { "-" }, t.partyName, t.type, r2(sign * t.total), r2(t.paidAmt), r2(t.balDue))
                 } else {
                     val prof = estimateTxnProfit(t, itemById)
-                    listOf(t.date, t.no.ifBlank { "-" }, t.partyName, t.payMode, r2(sign * t.total), r2(prof))
+                    listOf(t.date, t.no.ifBlank { "-" }, t.partyName, AccountingEngine.formatPayModeDisplay(t, "₹"), r2(sign * t.total), r2(prof))
                 }
             }
             val saleGdnBuckets = linkedMapOf<String, Pair<Int, Double>>()
@@ -501,8 +501,8 @@ private fun ReportBuildContext.buildTxnReports(): ReportDataset? {
                             val delta = AccountingEngine.parseOpeningAdjDelta(t.note) ?: 0.0
                             if (delta >= 0.0) "Op. Dr" else "Op. Cr"
                         }
-                        gdn.isNotBlank() && godowns.size > 1 -> "${t.payMode} • $gdn"
-                        else -> t.payMode
+                        gdn.isNotBlank() && godowns.size > 1 -> "${AccountingEngine.formatPayModeDisplay(t, "₹")} • $gdn"
+                        else -> AccountingEngine.formatPayModeDisplay(t, "₹")
                     }
                     listOf(t.date, t.type, t.no.ifBlank { "-" }, partyLabel, modeLabel, r2(t.total), r2(t.balDue))
                 },
@@ -1701,7 +1701,7 @@ private fun ReportBuildContext.buildItemStockReports(): ReportDataset? {
             }
             val totIn = map.values.sumOf { it.first }
             val totOut = map.values.sumOf { it.second }
-            val totCl = rows.sumOf { it[5].toDoubleOrNull() ?: 0.0 }
+            val totCl = rows.sumOf { AccountingEngine.parseFiniteDoubleOrNull(it[5]) ?: 0.0 }
             val freeRows = mutableListOf<List<String>>()
             var totFreeQty = 0.0
             rangedTxns.filter { it.type in setOf("Sale", "Purchase", "Sale Return", "Purchase Return", "Delivery Challan") }.forEach { t ->
@@ -1799,7 +1799,7 @@ private fun ReportBuildContext.buildItemStockReports(): ReportDataset? {
                 kpis = listOf(ReportKpi("Batch Entries", "${rows.size}", "#1565C0"), ReportKpi("Total Qty", r0(totQty), "#15803D")),
                 headers = listOf("Date", "Voucher", "Item", "Batch No", "Mfg Date", "Qty", "Value"),
                 rows = rows,
-                totals = listOf("Total", "${rows.size}", "", "", "", r0(totQty), r2(rows.sumOf { it[6].toDoubleOrNull() ?: 0.0 })),
+                totals = listOf("Total", "${rows.size}", "", "", "", r0(totQty), r2(rows.sumOf { AccountingEngine.parseFiniteDoubleOrNull(it[6]) ?: 0.0 })),
                 weights = listOf(0.95f, 1.0f, 1.6f, 1.0f, 0.95f, 0.8f, 0.95f),
                 numCols = setOf(6),
                 footnote = "Shows all billed items that include Batch No. or Mfg. Date details."
@@ -2240,7 +2240,7 @@ private fun ReportBuildContext.buildMiscReports(): ReportDataset? {
                     val sp = AccountingEngine.parseLoanEmiSplit(t)
                     "${t.partyName} [P:${r0(sp.principal)} I:${r0(sp.interest)}]"
                 } else t.partyName
-                rows.add(listOf(t.date, tag, detail, t.payMode, r2(t.total), "-"))
+                rows.add(listOf(t.date, tag, detail, AccountingEngine.formatPayModeDisplay(t, "₹"), r2(t.total), "-"))
             }
             base(
                 title = if (selLoan != null) "Loan Statement — ${selLoan.title}" else "Loan Statement",

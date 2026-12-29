@@ -211,8 +211,8 @@ fun parseTxnMeta(rawNote: String, fallbackState: String = ""): TxnMeta {
 
     val discM = Regex("\\[BDISC:([0-9.]+):([0-9.]+)]").find(text)
     if (discM != null) {
-        discPct = discM.groupValues[1].toDoubleOrNull() ?: 0.0
-        discAmt = discM.groupValues[2].toDoubleOrNull() ?: 0.0
+        discPct = AccountingEngine.parseFiniteDoubleOrNull(discM.groupValues[1]) ?: 0.0
+        discAmt = AccountingEngine.parseFiniteDoubleOrNull(discM.groupValues[2]) ?: 0.0
         text = text.replace(discM.value, "")
     }
     fun popTag(key: String): String {
@@ -229,19 +229,19 @@ fun parseTxnMeta(rawNote: String, fallbackState: String = ""): TxnMeta {
     val af1 = popTag("AF1")
     val af2 = popTag("AF2")
     val ecl = popTag("ECL")
-    val pDisc = popTag("PDISC").toDoubleOrNull() ?: 0.0
-    val billTx = popTag("TXNTX").toDoubleOrNull() ?: 0.0
+    val pDisc = AccountingEngine.parseFiniteDoubleOrNull(popTag("PDISC")) ?: 0.0
+    val billTx = AccountingEngine.parseFiniteDoubleOrNull(popTag("TXNTX")) ?: 0.0
     val tcsParts = popTag("TCS").split(":")
     val tdsParts = popTag("TDS").split(":")
-    val tcsPct = tcsParts.getOrNull(0)?.toDoubleOrNull() ?: 0.0
-    val tcsAmt = tcsParts.getOrNull(1)?.toDoubleOrNull() ?: 0.0
-    val tdsPct = tdsParts.getOrNull(0)?.toDoubleOrNull() ?: 0.0
-    val tdsAmt = tdsParts.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+    val tcsPct = tcsParts.getOrNull(0)?.let { AccountingEngine.parseFiniteDoubleOrNull(it) } ?: 0.0
+    val tcsAmt = tcsParts.getOrNull(1)?.let { AccountingEngine.parseFiniteDoubleOrNull(it) } ?: 0.0
+    val tdsPct = tdsParts.getOrNull(0)?.let { AccountingEngine.parseFiniteDoubleOrNull(it) } ?: 0.0
+    val tdsAmt = tdsParts.getOrNull(1)?.let { AccountingEngine.parseFiniteDoubleOrNull(it) } ?: 0.0
     val gdnName = popTag("GDN").takeIf { it.isNotBlank() }?.let { AccountingEngine.b64Dec(it).trim() }.orEmpty()
     val spRaw = popTag("SPLIT_PAY")
     val spParts = if (spRaw.isNotBlank()) spRaw.split(":") else emptyList()
-    val spCash = spParts.getOrNull(0)?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-    val spBank = spParts.getOrNull(1)?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val spCash = spParts.getOrNull(0)?.let { AccountingEngine.parseFiniteDoubleOrNull(it) }?.coerceAtLeast(0.0) ?: 0.0
+    val spBank = spParts.getOrNull(1)?.let { AccountingEngine.parseFiniteDoubleOrNull(it) }?.coerceAtLeast(0.0) ?: 0.0
     val spBankName = spParts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let { AccountingEngine.b64Dec(it).trim() }.orEmpty()
     return TxnMeta(text.trim(), eway, state, copies, discPct, discAmt, bName, poNo, poDt, tTime, rcm, af1, af2, ecl, pDisc, billTx, tcsPct, tcsAmt, tdsPct, tdsAmt, gdnName, spCash, spBank, spBankName)
 }
@@ -540,8 +540,8 @@ fun PaymentEntryDialog(
     var note by remember { mutableStateOf("") }
     var payDiscText by remember { mutableStateOf("") }
 
-    val splitCashVal = if (mode == "Split") AccountingEngine.round2((splitCashText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)) else 0.0
-    val splitBankVal = if (mode == "Split") AccountingEngine.round2((splitBankText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)) else 0.0
+    val splitCashVal = if (mode == "Split") AccountingEngine.round2((AccountingEngine.parseFiniteDoubleOrNull(splitCashText) ?: 0.0).coerceAtLeast(0.0)) else 0.0
+    val splitBankVal = if (mode == "Split") AccountingEngine.round2((AccountingEngine.parseFiniteDoubleOrNull(splitBankText) ?: 0.0).coerceAtLeast(0.0)) else 0.0
 
     val selectedBillAllocs = remember(selectedParty?.id, type) { mutableStateMapOf<Long, Double>() }
     val selectedBillAmtTexts = remember(selectedParty?.id, type) { mutableStateMapOf<Long, String>() }
@@ -589,7 +589,7 @@ fun PaymentEntryDialog(
         val cleaned = rawInput.filter { it.isDigit() || it == '.' }
         if (cleaned.count { it == '.' } > 1) return
         selectedBillAmtTexts[pb.txn.id] = cleaned
-        val parsed = cleaned.toDoubleOrNull()
+        val parsed = AccountingEngine.parseFiniteDoubleOrNull(cleaned)
         if (parsed == null || !parsed.isFinite() || parsed <= 0.0) {
             selectedBillAllocs[pb.txn.id] = 0.0
         } else {
@@ -687,8 +687,8 @@ fun PaymentEntryDialog(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    val curAmtPrev = (amountText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
-                    val curDiscPrev = (payDiscText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                    val curAmtPrev = (AccountingEngine.parseFiniteDoubleOrNull(amountText) ?: 0.0).coerceAtLeast(0.0)
+                    val curDiscPrev = (AccountingEngine.parseFiniteDoubleOrNull(payDiscText) ?: 0.0).coerceAtLeast(0.0)
                     if (curDiscPrev > 0.0) {
                         Text(
                             "Total Settled: ₹${fmtCleanNum(curAmtPrev + curDiscPrev)} (Paid ₹${fmtCleanNum(curAmtPrev)} + Disc ₹${fmtCleanNum(curDiscPrev)})",
@@ -704,7 +704,7 @@ fun PaymentEntryDialog(
                             selected = mode == m,
                             onClick = {
                                 if (m == "Split" && mode != "Split") {
-                                    val curAmt = AccountingEngine.round2((amountText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0))
+                                    val curAmt = AccountingEngine.round2((AccountingEngine.parseFiniteDoubleOrNull(amountText) ?: 0.0).coerceAtLeast(0.0))
                                     val billSum = AccountingEngine.round2(selectedBillAllocs.values.sum())
                                     splitTargetTotal = if (billSum > 0.0) billSum else curAmt
                                     if (splitCashText.isBlank() && splitBankText.isBlank() && curAmt > 0.0) {
@@ -712,8 +712,8 @@ fun PaymentEntryDialog(
                                         else splitCashText = fmtCleanNum(curAmt)
                                     }
                                     val nextSum = AccountingEngine.round2(
-                                        (splitCashText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) +
-                                            (splitBankText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                                        (AccountingEngine.parseFiniteDoubleOrNull(splitCashText) ?: 0.0).coerceAtLeast(0.0) +
+                                            (AccountingEngine.parseFiniteDoubleOrNull(splitBankText) ?: 0.0).coerceAtLeast(0.0)
                                     )
                                     amountText = if (nextSum > 0.0) fmtCleanNum(nextSum) else ""
                                 } else if (m != "Split" && mode == "Split") {
@@ -763,7 +763,7 @@ fun PaymentEntryDialog(
                                     onValueChange = { raw ->
                                         val clean = cleanNumericTyping(splitCashText, raw)
                                         splitCashText = clean
-                                        val tot = AccountingEngine.round2((clean.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) + splitBankVal)
+                                        val tot = AccountingEngine.round2((AccountingEngine.parseFiniteDoubleOrNull(clean) ?: 0.0).coerceAtLeast(0.0) + splitBankVal)
                                         amountText = if (tot > 0.0) fmtCleanNum(tot) else ""
                                     },
                                     singleLine = true,
@@ -777,7 +777,7 @@ fun PaymentEntryDialog(
                                     onValueChange = { raw ->
                                         val clean = cleanNumericTyping(splitBankText, raw)
                                         splitBankText = clean
-                                        val tot = AccountingEngine.round2(splitCashVal + (clean.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0))
+                                        val tot = AccountingEngine.round2(splitCashVal + (AccountingEngine.parseFiniteDoubleOrNull(clean) ?: 0.0).coerceAtLeast(0.0))
                                         amountText = if (tot > 0.0) fmtCleanNum(tot) else ""
                                     },
                                     singleLine = true,
@@ -901,7 +901,7 @@ fun PaymentEntryDialog(
                                 pendingBillsForParty.forEach { pb ->
                                     val isChecked = selectedBillAllocs.containsKey(pb.txn.id)
                                     val partialStr = selectedBillAmtTexts[pb.txn.id] ?: fmtCleanNum(pb.remainingDue)
-                                    val typedNum = partialStr.toDoubleOrNull() ?: 0.0
+                                    val typedNum = AccountingEngine.parseFiniteDoubleOrNull(partialStr) ?: 0.0
                                     val isOverDue = isChecked && typedNum > pb.remainingDue + 0.005
                                     val isPartial = isChecked && (selectedBillAllocs[pb.txn.id] ?: 0.0) + 0.005 < pb.remainingDue
                                     Column(
@@ -1018,8 +1018,8 @@ fun PaymentEntryDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val amt = if (mode == "Split") AccountingEngine.round2(splitCashVal + splitBankVal) else (amountText.toDoubleOrNull() ?: 0.0)
-                    val pDisc = if (isPartyPayment) (payDiscText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0
+                    val amt = if (mode == "Split") AccountingEngine.round2(splitCashVal + splitBankVal) else (AccountingEngine.parseFiniteDoubleOrNull(amountText) ?: 0.0)
+                    val pDisc = if (isPartyPayment) (AccountingEngine.parseFiniteDoubleOrNull(payDiscText) ?: 0.0).coerceAtLeast(0.0) else 0.0
                     if (!isNonPartyType && selectedParty == null) {
                         Toast.makeText(context, "Party select karein", Toast.LENGTH_SHORT).show()
                         return@Button
@@ -1292,10 +1292,10 @@ fun AddItemToBillScreen(
         out
     }
 
-    val qVal = if (totalVariantQty > 0.0) totalVariantQty else (qtyText.toDoubleOrNull() ?: 0.0)
-    val rVal = rateText.toDoubleOrNull() ?: 0.0
-    val gVal = if (gstActive) (gstText.toDoubleOrNull() ?: 0.0) else 0.0
-    val dPctVal = if (itemCfg.itemWiseDiscount) (discPctText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0) else 0.0
+    val qVal = if (totalVariantQty > 0.0) totalVariantQty else (AccountingEngine.parseFiniteDoubleOrNull(qtyText) ?: 0.0)
+    val rVal = AccountingEngine.parseFiniteDoubleOrNull(rateText) ?: 0.0
+    val gVal = if (gstActive) (AccountingEngine.parseFiniteDoubleOrNull(gstText) ?: 0.0) else 0.0
+    val dPctVal = if (itemCfg.itemWiseDiscount) (AccountingEngine.parseFiniteDoubleOrNull(discPctText) ?: 0.0).coerceIn(0.0, 100.0) else 0.0
     val grossVal = qVal * rVal
     val dAmtVal = grossVal * (dPctVal / 100.0)
     val netBaseVal = (grossVal - dAmtVal).coerceAtLeast(0.0)
@@ -1361,7 +1361,7 @@ fun AddItemToBillScreen(
             totalAdjustMsg = ""
             return
         }
-        val targetTotal = rawInput.toDoubleOrNull()
+        val targetTotal = AccountingEngine.parseFiniteDoubleOrNull(rawInput)
         if (targetTotal == null || !targetTotal.isFinite() || targetTotal < 0.0) {
             totalAdjustMsg = ""
             return
@@ -1429,7 +1429,7 @@ fun AddItemToBillScreen(
             cleanName
         }
 
-        val finalFreeQty = (freeQtyText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        val finalFreeQty = (AccountingEngine.parseFiniteDoubleOrNull(freeQtyText) ?: 0.0).coerceAtLeast(0.0)
         val resolvedFreeVariant = if (finalFreeQty > 0.0 && (itemVariants.isNotEmpty() || activeVMap.isNotEmpty())) {
             val picked = freeVariantName.trim()
             when {
@@ -1699,7 +1699,7 @@ fun AddItemToBillScreen(
                                         },
                                         onClick = {
                                             val m = matchedItem
-                                            val curR = rateText.toDoubleOrNull() ?: 0.0
+                                            val curR = AccountingEngine.parseFiniteDoubleOrNull(rateText) ?: 0.0
                                             if (m != null && m.secUnit.isNotBlank() && m.conv > 0 && curR > 0) {
                                                 if (unit.equals(m.unit, ignoreCase = true) && u.equals(m.secUnit, ignoreCase = true)) {
                                                     rateText = "%.2f".format(Locale.US, curR / m.conv)
@@ -1805,7 +1805,7 @@ fun AddItemToBillScreen(
                                 OutlinedTextField(value = countText, onValueChange = { countText = it }, label = { Text(txnSettings.countLabel.ifBlank { "Count" }) }, singleLine = true, modifier = Modifier.weight(1f))
                             }
                         }
-                        val freeQtyPrev = (freeQtyText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                        val freeQtyPrev = (AccountingEngine.parseFiniteDoubleOrNull(freeQtyText) ?: 0.0).coerceAtLeast(0.0)
                         if (txnSettings.freeItemQty && freeQtyPrev > 0.0 && allSizeOptions.isNotEmpty()) {
                             val activeVarCount = variantQtyMap.count { it.value > 0.0 }
                             val needExplicitFreeSize = activeVarCount > 1 || (activeVarCount == 0 && allSizeOptions.size > 1)
@@ -2013,7 +2013,7 @@ fun AddItemToBillScreen(
                                                                     if (parts.size <= 1 || parts[1].length <= 4) {
                                                                         val cleanTxt = cleanNumericTyping(curRawTxt, filtered)
                                                                         if (cleanTxt.isEmpty()) variantQtyTextMap.remove(sz) else variantQtyTextMap[sz] = cleanTxt
-                                                                        val parsed = if (cleanTxt.isBlank() || cleanTxt == ".") 0.0 else (cleanTxt.toDoubleOrNull() ?: 0.0)
+                                                                        val parsed = if (cleanTxt.isBlank() || cleanTxt == ".") 0.0 else (AccountingEngine.parseFiniteDoubleOrNull(cleanTxt) ?: 0.0)
                                                                         setVariantQty(sz, parsed)
                                                                     }
                                                                 }
@@ -2419,13 +2419,24 @@ fun InvoiceEntrySheet(
     val savedAppPin = remember { AppPrefs.getPin(context) }
     var payMode by remember(editingTxn?.id) { mutableStateOf(editingTxn?.payMode ?: "Cash") }
     var payModeExpanded by remember { mutableStateOf(false) }
-    var selectedBank by remember(editingTxn?.id, banks.size) {
+    var selectedBank by remember(editingTxn?.id) {
         mutableStateOf(
             editingTxn?.let { et ->
                 val targetName = initialMeta.splitBankName.ifBlank { et.bankName }
                 banks.find { it.name.equals(targetName, ignoreCase = true) }
             } ?: banks.firstOrNull()
         )
+    }
+    LaunchedEffect(banks) {
+        val cur = selectedBank
+        if (cur == null) {
+            selectedBank = editingTxn?.let { et ->
+                val targetName = initialMeta.splitBankName.ifBlank { et.bankName }
+                banks.find { it.name.equals(targetName, ignoreCase = true) }
+            } ?: banks.firstOrNull()
+        } else {
+            selectedBank = banks.find { it.id == cur.id } ?: banks.firstOrNull()
+        }
     }
     var bankExpanded by remember { mutableStateOf(false) }
     var splitCashText by remember(editingTxn?.id) {
@@ -2466,17 +2477,17 @@ fun InvoiceEntrySheet(
     )
 
     val itemsTotal = AccountingEngine.round2(lines.sumOf { it.total })
-    val billDiscAmtVal = AccountingEngine.round2((billDiscAmtText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, itemsTotal))
-    val billDiscPctVal = if (itemsTotal > 0) (billDiscAmtVal / itemsTotal * 100.0) else (billDiscPctText.toDoubleOrNull() ?: 0.0)
+    val billDiscAmtVal = AccountingEngine.round2((AccountingEngine.parseFiniteDoubleOrNull(billDiscAmtText) ?: 0.0).coerceIn(0.0, itemsTotal))
+    val billDiscPctVal = if (itemsTotal > 0) (billDiscAmtVal / itemsTotal * 100.0) else (AccountingEngine.parseFiniteDoubleOrNull(billDiscPctText) ?: 0.0)
     val afterDisc = AccountingEngine.round2((itemsTotal - billDiscAmtVal).coerceAtLeast(0.0))
-    val billTaxPctVal = if (txnSettings.transactionWiseTax) (billTaxPctText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0
+    val billTaxPctVal = if (txnSettings.transactionWiseTax) (AccountingEngine.parseFiniteDoubleOrNull(billTaxPctText) ?: 0.0).coerceAtLeast(0.0) else 0.0
     val grossTaxableForBillTax = AccountingEngine.round2(lines.sumOf { it.taxable })
     val discFactorForBillTax = if (itemsTotal > 0.0) (afterDisc / itemsTotal).coerceIn(0.0, 1.0) else 1.0
     val netTaxableForBillTax = AccountingEngine.round2(grossTaxableForBillTax * discFactorForBillTax)
     val billTaxExtra = AccountingEngine.round2(netTaxableForBillTax * (billTaxPctVal / 100.0))
-    val extraCharge = AccountingEngine.round2(extraChargeText.toDoubleOrNull() ?: 0.0)
-    val tcsPctVal = if (tcsTdsEligibleType && (taxCfg.tcsEnabled || initialMeta.tcsPct > 0.0)) (tcsPctText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 50.0) else 0.0
-    val tdsPctVal = if (tcsTdsEligibleType && (taxCfg.tdsEnabled || initialMeta.tdsPct > 0.0)) (tdsPctText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 50.0) else 0.0
+    val extraCharge = AccountingEngine.round2(AccountingEngine.parseFiniteDoubleOrNull(extraChargeText) ?: 0.0)
+    val tcsPctVal = if (tcsTdsEligibleType && (taxCfg.tcsEnabled || initialMeta.tcsPct > 0.0)) (AccountingEngine.parseFiniteDoubleOrNull(tcsPctText) ?: 0.0).coerceIn(0.0, 50.0) else 0.0
+    val tdsPctVal = if (tcsTdsEligibleType && (taxCfg.tdsEnabled || initialMeta.tdsPct > 0.0)) (AccountingEngine.parseFiniteDoubleOrNull(tdsPctText) ?: 0.0).coerceIn(0.0, 50.0) else 0.0
     val tcsAmtVal = AccountingEngine.round2((afterDisc + billTaxExtra) * (tcsPctVal / 100.0))
     val tdsAmtVal = AccountingEngine.round2((afterDisc + billTaxExtra) * (tdsPctVal / 100.0))
     val rawGrandTotal = AccountingEngine.round2((afterDisc + billTaxExtra + extraCharge + tcsAmtVal - tdsAmtVal).coerceAtLeast(0.0))
@@ -2491,14 +2502,14 @@ fun InvoiceEntrySheet(
         )
     } else rawGrandTotal
     val roundOffVal = AccountingEngine.round2(roundedTotal - rawGrandTotal)
-    val splitCashVal = if (payMode == "Split") AccountingEngine.round2((splitCashText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)) else 0.0
-    val splitBankVal = if (payMode == "Split") AccountingEngine.round2((splitBankText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)) else 0.0
-    val autoCashPaid = payMode != "Split" && editingTxn == null && txnSettings.cashSaleByDefault && type == "Sale" && receivedChecked && (paidText.toDoubleOrNull() ?: 0.0) == 0.0
+    val splitCashVal = if (payMode == "Split") AccountingEngine.round2((AccountingEngine.parseFiniteDoubleOrNull(splitCashText) ?: 0.0).coerceAtLeast(0.0)) else 0.0
+    val splitBankVal = if (payMode == "Split") AccountingEngine.round2((AccountingEngine.parseFiniteDoubleOrNull(splitBankText) ?: 0.0).coerceAtLeast(0.0)) else 0.0
+    val autoCashPaid = payMode != "Split" && editingTxn == null && txnSettings.cashSaleByDefault && type == "Sale" && receivedChecked && (AccountingEngine.parseFiniteDoubleOrNull(paidText) ?: 0.0) == 0.0
     val paidAmt = AccountingEngine.round2(
         when {
             payMode == "Split" -> splitCashVal + splitBankVal
             autoCashPaid -> roundedTotal
-            receivedChecked -> (paidText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+            receivedChecked -> (AccountingEngine.parseFiniteDoubleOrNull(paidText) ?: 0.0).coerceAtLeast(0.0)
             else -> 0.0
         }
     )
@@ -2530,7 +2541,7 @@ fun InvoiceEntrySheet(
                 godownName = selectedGodown,
                 splitCashAmt = if (payMode == "Split") splitCashVal else 0.0,
                 splitBankAmt = if (payMode == "Split") splitBankVal else 0.0,
-                splitBankName = if (payMode == "Split") (selectedBank?.name ?: "") else ""
+                splitBankName = if (payMode == "Split" && splitBankVal > 0.005) (selectedBank?.name ?: "") else ""
             )
         )
         val gstinSnap = if (p != null) p.gstin else AccountingEngine.parsePartyGstinTag(editingTxn?.note.orEmpty())
@@ -2554,7 +2565,7 @@ fun InvoiceEntrySheet(
             extraCharge = extraCharge,
             roundOff = roundOffVal,
             isInterState = isInterState,
-            bankName = if (payMode == "Bank / UPI" || payMode == "Split") (selectedBank?.name ?: "") else ""
+            bankName = if (payMode == "Bank / UPI" || (payMode == "Split" && splitBankVal > 0.005)) (selectedBank?.name ?: "") else ""
         )
     }
 
@@ -3283,7 +3294,7 @@ fun InvoiceEntrySheet(
                                                     if (!isViewMode) {
                                                         val clean = cleanNumericTyping(billDiscPctText, txt)
                                                         billDiscPctText = clean
-                                                        val pct = (clean.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0)
+                                                        val pct = (AccountingEngine.parseFiniteDoubleOrNull(clean) ?: 0.0).coerceIn(0.0, 100.0)
                                                         billDiscAmtText = if (pct > 0.0) fmtCleanNum(itemsTotal * pct / 100.0) else ""
                                                     }
                                                 },
@@ -3327,7 +3338,7 @@ fun InvoiceEntrySheet(
                                                     if (!isViewMode) {
                                                         val clean = cleanNumericTyping(billDiscAmtText, txt)
                                                         billDiscAmtText = clean
-                                                        val amt = (clean.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                                                        val amt = (AccountingEngine.parseFiniteDoubleOrNull(clean) ?: 0.0).coerceAtLeast(0.0)
                                                         billDiscPctText = if (amt > 0.0 && itemsTotal > 0) "%.1f".format(Locale.US, (amt / itemsTotal * 100.0).coerceAtMost(100.0)) else ""
                                                     }
                                                 },
@@ -3496,7 +3507,7 @@ fun InvoiceEntrySheet(
                                         if (!isViewMode) {
                                             val clean = cleanNumericTyping(paidText, txt)
                                             paidText = clean
-                                            receivedChecked = (clean.toDoubleOrNull() ?: 0.0) > 0.0
+                                            receivedChecked = (AccountingEngine.parseFiniteDoubleOrNull(clean) ?: 0.0) > 0.0
                                         }
                                     },
                                     readOnly = isViewMode || payMode == "Split",
@@ -3566,7 +3577,7 @@ fun InvoiceEntrySheet(
                                             text = { Text(if (m == "Split") "Split (Cash + Bank/UPI)" else m) },
                                             onClick = {
                                                 if (m == "Split" && payMode != "Split" && splitCashText.isBlank() && splitBankText.isBlank()) {
-                                                    val curPaid = paidText.toDoubleOrNull() ?: 0.0
+                                                    val curPaid = AccountingEngine.parseFiniteDoubleOrNull(paidText) ?: 0.0
                                                     if (curPaid > 0.0) {
                                                         if (payMode == "Bank / UPI") splitBankText = fmtCleanNum(curPaid)
                                                         else splitCashText = fmtCleanNum(curPaid)
@@ -3600,7 +3611,9 @@ fun InvoiceEntrySheet(
                                                 modifier = Modifier.clickable {
                                                     val rem = AccountingEngine.round2((roundedTotal - splitCashVal).coerceAtLeast(0.0))
                                                     splitBankText = if (rem > 0.0) fmtCleanNum(rem) else ""
-                                                    receivedChecked = (splitCashVal + rem) > 0.0
+                                                    val nextPaid = AccountingEngine.round2(splitCashVal + rem)
+                                                    paidText = if (nextPaid > 0.0) fmtCleanNum(nextPaid) else ""
+                                                    receivedChecked = nextPaid > 0.0
                                                 }
                                             )
                                         }
@@ -3612,7 +3625,7 @@ fun InvoiceEntrySheet(
                                                 if (!isViewMode) {
                                                     val clean = cleanNumericTyping(splitCashText, raw)
                                                     splitCashText = clean
-                                                    val tot = (clean.toDoubleOrNull() ?: 0.0) + splitBankVal
+                                                    val tot = (AccountingEngine.parseFiniteDoubleOrNull(clean) ?: 0.0) + splitBankVal
                                                     paidText = if (tot > 0.0) fmtCleanNum(tot) else ""
                                                     receivedChecked = tot > 0.0
                                                 }
@@ -3630,7 +3643,7 @@ fun InvoiceEntrySheet(
                                                 if (!isViewMode) {
                                                     val clean = cleanNumericTyping(splitBankText, raw)
                                                     splitBankText = clean
-                                                    val tot = splitCashVal + (clean.toDoubleOrNull() ?: 0.0)
+                                                    val tot = splitCashVal + (AccountingEngine.parseFiniteDoubleOrNull(clean) ?: 0.0)
                                                     paidText = if (tot > 0.0) fmtCleanNum(tot) else ""
                                                     receivedChecked = tot > 0.0
                                                 }

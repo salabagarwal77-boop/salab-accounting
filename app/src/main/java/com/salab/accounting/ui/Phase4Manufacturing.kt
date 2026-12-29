@@ -71,13 +71,7 @@ fun parseBomExtras(json: String): List<BomExtraCost> = try {
     mfgGson.fromJson<List<BomExtraCost>>(json, bomExtraCostListType) ?: emptyList()
 } catch (_: Exception) { emptyList() }
 
-private fun fmtMfgNum(v: Double): String {
-    if (!v.isFinite()) return "0"
-    val clean = kotlin.math.round(v * 10000.0) / 10000.0
-    val norm = if (kotlin.math.abs(clean) < 1e-9) 0.0 else clean
-    return if (norm % 1.0 == 0.0) "%.0f".format(Locale.US, norm)
-    else "%.4f".format(Locale.US, norm).trimEnd('0').trimEnd('.')
-}
+private fun fmtMfgNum(v: Double): String = AccountingEngine.formatQtyCompact4(v)
 
 private fun rmRateKey(m: BomMaterial): String =
     "${m.itemId}_${m.variantName?.trim().orEmpty().lowercase(Locale.US)}"
@@ -270,8 +264,9 @@ fun ManufacturingSheet(
         bankName: String,
         note: String,
         alsoUpdateBom: Boolean,
-        godownName: String
-    ) -> Boolean,
+        godownName: String,
+        onResult: (Boolean) -> Unit
+    ) -> Unit,
     onUpdateProduction: (
         oldProd: ProductionEntity,
         bom: BomEntity,
@@ -283,8 +278,9 @@ fun ManufacturingSheet(
         payMode: String,
         bankName: String,
         note: String,
-        godownName: String
-    ) -> Boolean,
+        godownName: String,
+        onResult: (Boolean) -> Unit
+    ) -> Unit,
     onDeleteProduction: (ProductionEntity) -> Unit
 ) {
     val context = LocalContext.current
@@ -310,6 +306,7 @@ fun ManufacturingSheet(
     var editingProd by remember(initialEditingProd?.id) { mutableStateOf<ProductionEntity?>(initialEditingProd) }
     var deletingProd by remember { mutableStateOf<ProductionEntity?>(null) }
     var deletingBom by remember { mutableStateOf<BomEntity?>(null) }
+    var isSavingBatch by remember(showProduceScreen, editingProd?.id) { mutableStateOf(false) }
     var pendingPinAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
 
     fun runWithPinGuard(actionLabel: String, action: () -> Unit) {
@@ -376,13 +373,16 @@ fun ManufacturingSheet(
             initialFgItemId = producePreselectFgId ?: producingBom?.fgId ?: editingProd?.fgId,
             initialVariantName = producePreselectVariant.ifBlank { producingBom?.variantName ?: "" },
             editingProduction = editingProd,
+            isSaving = isSavingBatch,
             onBack = {
+                if (isSavingBatch) return@ManufacturingProduceScreen
                 showProduceScreen = false
                 producingBom = null
                 editingProd = null
                 if (startInProduce || initialEditingProd != null) onBack()
             },
             onEditBomFormula = { fgId, vName, matchBom ->
+                if (isSavingBatch) return@ManufacturingProduceScreen
                 val doOpen = {
                     showProduceScreen = false
                     producingBom = null
@@ -395,17 +395,22 @@ fun ManufacturingSheet(
                 if (matchBom != null) runWithPinGuard("Edit BOM Formula", doOpen) else doOpen()
             },
             onConfirmProduce = { bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoSaveBom, gdnName ->
+                if (isSavingBatch) return@ManufacturingProduceScreen
+                isSavingBatch = true
                 val curEdit = editingProd
-                val accepted = if (curEdit != null) {
-                    onUpdateProduction(curEdit, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, gdnName)
-                } else {
-                    onProduceBatch(bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoSaveBom, gdnName)
+                val handleResult: (Boolean) -> Unit = { ok ->
+                    isSavingBatch = false
+                    if (ok) {
+                        showProduceScreen = false
+                        producingBom = null
+                        editingProd = null
+                        if (startInProduce || initialEditingProd != null) onBack()
+                    }
                 }
-                if (accepted) {
-                    showProduceScreen = false
-                    producingBom = null
-                    editingProd = null
-                    if (startInProduce || initialEditingProd != null) onBack()
+                if (curEdit != null) {
+                    onUpdateProduction(curEdit, bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, gdnName, handleResult)
+                } else {
+                    onProduceBatch(bom, qty, matsBatch, extrasBatch, dt, vName, payMode, bankName, note, alsoSaveBom, gdnName, handleResult)
                 }
             }
         )
@@ -1193,10 +1198,11 @@ fun BomFormulaEditorScreen(
     }
     val isEditingMatchedBom = matchedExistingBom != null && matchedExistingBom.id == loadedBomId
     val isConflictOverwrite = matchedExistingBom != null && matchedExistingBom.id != loadedBomId
-    val isCloningToNewVariant = loadedBomId != null && matchedExistingBom == null &&
-        allBoms.find { it.id == loadedBomId }?.let { src ->
-            src.fgId != selectedFg?.id || !src.variantName.trim().equals(selectedVariant.trim(), ignoreCase = true)
-        } == true
+    val cloningSourceBom = remember(allBoms, loadedBomId) {
+        loadedBomId?.let { id -> allBoms.find { it.id == id } }
+    }
+    val isCloningToNewVariant = cloningSourceBom != null && matchedExistingBom == null &&
+        (cloningSourceBom.fgId != selectedFg?.id || !cloningSourceBom.variantName.trim().equals(selectedVariant.trim(), ignoreCase = true))
 
     var outQtyText by remember(existingBom?.id) { mutableStateOf(existingBom?.let { fmtMfgNum(it.outQty) } ?: "1") }
     var autoUpdatedRmCount by remember(existingBom?.id) { mutableStateOf(0) }
@@ -1483,10 +1489,15 @@ fun BomFormulaEditorScreen(
                             }
                         }
                     }
-                    if (isCloningToNewVariant) {
+                    if (isCloningToNewVariant && cloningSourceBom != null) {
+                        val srcLabel = if (cloningSourceBom.fgId != selectedFg?.id) {
+                            "${cloningSourceBom.fgName} (${cloningSourceBom.variantName.ifBlank { "Common" }})"
+                        } else {
+                            cloningSourceBom.variantName.ifBlank { "Common" }
+                        }
                         Surface(color = WarningOrange.copy(alpha = 0.14f), shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.45f)), modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                "${selectedVariant.ifBlank { "Common" }} ka abhi alag BOM nahi hai — '${existingBom?.variantName?.ifBlank { "Common" }}' ki values copy hui hain. Save karne par ${selectedVariant.ifBlank { "Common" }} ka naya BOM banega (purana safe rahega).",
+                                "${selectedVariant.ifBlank { "Common" }} ka abhi alag BOM nahi hai — '$srcLabel' ki values copy hui hain. Save karne par ${selectedVariant.ifBlank { "Common" }} ka naya BOM banega (purana safe rahega).",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = TextDark,
@@ -2074,6 +2085,7 @@ fun ManufacturingProduceScreen(
     initialFgItemId: Long? = null,
     initialVariantName: String = "",
     editingProduction: ProductionEntity? = null,
+    isSaving: Boolean = false,
     onBack: () -> Unit,
     onEditBomFormula: (fgId: Long, variantName: String, matchingBom: BomEntity?) -> Unit,
     onConfirmProduce: (
@@ -2168,9 +2180,18 @@ fun ManufacturingProduceScreen(
         mutableStateOf(if (saved == "Split") "Cash" else saved)
     }
     var payModeTouched by remember(editingProduction?.id) { mutableStateOf(editingProduction != null) }
-    var selectedBank by remember(editingProduction?.id, banks.size) {
+    var selectedBank by remember(editingProduction?.id) {
         val savedBank = editingProduction?.let { AccountingEngine.parseProdBankName(it) } ?: ""
         mutableStateOf(banks.find { it.name.equals(savedBank, true) } ?: banks.firstOrNull())
+    }
+    LaunchedEffect(banks) {
+        val cur = selectedBank
+        if (cur == null) {
+            val savedBank = editingProduction?.let { AccountingEngine.parseProdBankName(it) } ?: ""
+            selectedBank = banks.find { it.name.equals(savedBank, true) } ?: banks.firstOrNull()
+        } else {
+            selectedBank = banks.find { it.id == cur.id } ?: banks.firstOrNull()
+        }
     }
     var bankExp by remember { mutableStateOf(false) }
     var alsoUpdateBom by remember { mutableStateOf(false) }
@@ -2243,6 +2264,17 @@ fun ManufacturingProduceScreen(
                 baseExtras.clear(); baseExtras.addAll(savedExtras)
             } else {
                 loadFromBom(activeBom)
+            }
+            // Protect historical batch rates from accidental one-tap Auto Avg overwrite
+            prodManualRateKeys.clear()
+            baseMats.forEach { m ->
+                val rInfo = liveRmRates[m.itemId]
+                if (rInfo != null && rInfo.hasCostHistory && rInfo.weightedAvgRate > 0.0 &&
+                    kotlin.math.abs(m.rate - rInfo.weightedAvgRate) > 0.01
+                ) {
+                    val k = rmRateKey(m)
+                    if (k !in prodManualRateKeys) prodManualRateKeys.add(k)
+                }
             }
         } else {
             val matched = pickMatchingBom(selectedFg?.id, selectedVariant)
@@ -2341,10 +2373,12 @@ fun ManufacturingProduceScreen(
                     HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
                     Box(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 9.dp)) {
                     Button(
+                        enabled = !isSaving,
                         colors = ButtonDefaults.buttonColors(containerColor = primaryTone, contentColor = Color.White),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(50.dp),
                     onClick = {
+                        if (isSaving) return@Button
                         val fg = selectedFg
                         if (fg == null) {
                             Toast.makeText(context, "Finished Good select karein", Toast.LENGTH_SHORT).show()
@@ -2471,7 +2505,11 @@ fun ManufacturingProduceScreen(
                     }
                 ) {
                     Text(
-                        if (editingProduction != null) "Update Manufacturing" else "Manufacture",
+                        when {
+                            isSaving -> "Saving..."
+                            editingProduction != null -> "Update Manufacturing"
+                            else -> "Manufacture"
+                        },
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
                         color = Color.White
@@ -3090,6 +3128,7 @@ fun ManufacturingProduceScreen(
                                 baseExtras[i] = baseExtras[i].copy(payMode = "Bank / UPI", bankName = targetBank.name)
                             }
                         }
+                        hasBatchEdits = true
                         Toast.makeText(context, "Sabhi Bank/UPI items ${targetBank.name} par update ho gaye", Toast.LENGTH_SHORT).show()
                     }
                 ) { Text("Apply to All") }
@@ -3100,6 +3139,7 @@ fun ManufacturingProduceScreen(
                         pendingSplitBankOverride = null
                         payModeTouched = true
                         selectedBank = targetBank
+                        hasBatchEdits = true
                     }) { Text("Only Default") }
                     TextButton(onClick = { pendingSplitBankOverride = null }) { Text("Cancel") }
                 }
@@ -3125,6 +3165,7 @@ fun ManufacturingProduceScreen(
                         }
                         baseMats.clear()
                         baseMats.addAll(updated)
+                        hasBatchEdits = true
                         Toast.makeText(context, "Sabhi batch rates Moving Avg par reset ho gaye!", Toast.LENGTH_SHORT).show()
                     }
                 ) { Text("Reset All") }
@@ -3140,6 +3181,7 @@ fun ManufacturingProduceScreen(
                         }
                         baseMats.clear()
                         baseMats.addAll(updated)
+                        hasBatchEdits = true
                         Toast.makeText(context, "Unlocked rows Auto Avg par update ho gaye", Toast.LENGTH_SHORT).show()
                     }) { Text("Keep Manual") }
                     TextButton(onClick = { showProdConfirmResetAvg = false }) { Text("Cancel") }
@@ -3613,6 +3655,7 @@ private fun AddEditRawMaterialDialog(
     )
 
     if (showRmPicker) {
+        val rmSwitchCtx = LocalContext.current
         MfgItemSearchPickerDialog(
             title = "Select Raw Material",
             items = items,
@@ -3631,8 +3674,14 @@ private fun AddEditRawMaterialDialog(
                 else null
             },
             onSelect = { itm ->
+                val prevId = selItem?.id
+                val wasSecUnit = useSecUnit
                 selItem = itm
                 rateText = fmtMfgNum(bestRateFor(itm))
+                if (itm.id != prevId && wasSecUnit) {
+                    qtyText = "1"
+                    Toast.makeText(rmSwitchCtx, "Unit badalne par Qty 1 ${itm.unit.ifBlank { "Unit" }} par reset ho gayi", Toast.LENGTH_SHORT).show()
+                }
                 showRmPicker = false
             },
             onDismiss = { showRmPicker = false }
@@ -3781,9 +3830,18 @@ private fun AddEditExtraCostDialog(
             ?: "Cash"
         mutableStateOf(init)
     }
-    var selBank by remember(existing, banks.size, defaultBankName) {
+    var selBank by remember(existing, defaultBankName) {
         val savedB = existing?.bankName?.trim().orEmpty().ifBlank { defaultBankName.trim() }
         mutableStateOf(banks.find { it.name.equals(savedB, true) } ?: banks.firstOrNull())
+    }
+    LaunchedEffect(banks) {
+        val cur = selBank
+        if (cur == null) {
+            val savedB = existing?.bankName?.trim().orEmpty().ifBlank { defaultBankName.trim() }
+            selBank = banks.find { it.name.equals(savedB, true) } ?: banks.firstOrNull()
+        } else {
+            selBank = banks.find { it.id == cur.id } ?: banks.firstOrNull()
+        }
     }
     var bankMenuExp by remember { mutableStateOf(false) }
 

@@ -308,17 +308,17 @@ fun TransactionDetailEditSheet(
     }
     val origMeta = remember(txn.id) { parseTxnMeta(txn.note, "") }
     val origUserNoteClean = remember(txn.id) { AccountingEngine.stripInternalTags(origMeta.userNote) }
-    var no by remember { mutableStateOf(txn.no) }
-    var date by remember { mutableStateOf(txn.date) }
-    var totalText by remember { mutableStateOf(if (txn.total > 0.0) fmtRcPrice(txn.total) else "") }
-    var paidText by remember { mutableStateOf(if (txn.paidAmt > 0.0) fmtRcPrice(txn.paidAmt) else "") }
+    var no by remember(txn.id) { mutableStateOf(txn.no) }
+    var date by remember(txn.id) { mutableStateOf(txn.date) }
+    var totalText by remember(txn.id) { mutableStateOf(if (txn.total > 0.0) fmtRcPrice(txn.total) else "") }
+    var paidText by remember(txn.id) { mutableStateOf(if (txn.paidAmt > 0.0) fmtRcPrice(txn.paidAmt) else "") }
     var payDiscText by remember(txn.id) { mutableStateOf(if (origMeta.paymentDiscount > 0.0) fmtRcPrice(origMeta.paymentDiscount) else "") }
-    var payMode by remember { mutableStateOf(txn.payMode) }
-    var selectedBank by remember {
+    var payMode by remember(txn.id) { mutableStateOf(txn.payMode) }
+    var selectedBank by remember(txn.id) {
         val targetBankNm = origMeta.splitBankName.ifBlank { txn.bankName }
         mutableStateOf(banks.find { it.name.equals(targetBankNm, ignoreCase = true) } ?: banks.firstOrNull())
     }
-    var bankExpanded by remember { mutableStateOf(false) }
+    var bankExpanded by remember(txn.id) { mutableStateOf(false) }
     var splitCashText by remember(txn.id) {
         mutableStateOf(if (origMeta.splitCashAmt > 0.005) fmtRcPrice(origMeta.splitCashAmt) else "")
     }
@@ -328,11 +328,11 @@ fun TransactionDetailEditSheet(
     var splitTargetTotal by remember(txn.id) {
         mutableStateOf(if (isSinglePaymentType) txn.total else txn.paidAmt)
     }
-    val splitCashVal = if (payMode == "Split") AccountingEngine.round2((splitCashText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)) else 0.0
-    val splitBankVal = if (payMode == "Split") AccountingEngine.round2((splitBankText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)) else 0.0
-    var note by remember { mutableStateOf(origUserNoteClean) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    var showPinGuard by remember { mutableStateOf<String?>(null) }
+    val splitCashVal = if (payMode == "Split") AccountingEngine.round2((AccountingEngine.parseFiniteDoubleOrNull(splitCashText) ?: 0.0).coerceAtLeast(0.0)) else 0.0
+    val splitBankVal = if (payMode == "Split") AccountingEngine.round2((AccountingEngine.parseFiniteDoubleOrNull(splitBankText) ?: 0.0).coerceAtLeast(0.0)) else 0.0
+    var note by remember(txn.id) { mutableStateOf(origUserNoteClean) }
+    var confirmDelete by remember(txn.id) { mutableStateOf(false) }
+    var showPinGuard by remember(txn.id) { mutableStateOf<String?>(null) }
     var includeBankSign by remember { mutableStateOf(AppPrefs.getDefaultIncludeBankSign(context)) }
     var pdfTemplate by remember { mutableStateOf(AppPrefs.getDefaultInvoiceTemplate(context)) }
     var fitSinglePage by remember { mutableStateOf(AppPrefs.getDefaultFitSinglePage(context)) }
@@ -391,14 +391,14 @@ fun TransactionDetailEditSheet(
         val newTotal = if (isSinglePaymentType && payMode == "Split") {
             splitSumNow
         } else {
-            (totalText.toDoubleOrNull() ?: txn.total).coerceAtLeast(0.0)
+            (AccountingEngine.parseFiniteDoubleOrNull(totalText) ?: txn.total).coerceAtLeast(0.0)
         }
         val newPaid = when {
             isSinglePaymentType -> newTotal
             payMode == "Split" -> splitSumNow
-            else -> (paidText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+            else -> (AccountingEngine.parseFiniteDoubleOrNull(paidText) ?: 0.0).coerceAtLeast(0.0)
         }
-        val newPayDisc = if (isPartyPayment) (payDiscText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else origMeta.paymentDiscount
+        val newPayDisc = if (isPartyPayment) (AccountingEngine.parseFiniteDoubleOrNull(payDiscText) ?: 0.0).coerceAtLeast(0.0) else origMeta.paymentDiscount
         val effPayMode = when {
             payMode == "Split" && isSinglePaymentType && newTotal <= 0.005 && isPartyPayment && newPayDisc > 0.0 -> "Cash"
             payMode == "Split" && !isSinglePaymentType && splitSumNow <= 0.005 -> "Cash"
@@ -577,8 +577,8 @@ fun TransactionDetailEditSheet(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            val eAmt = (totalText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
-                            val eDisc = (payDiscText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                            val eAmt = (AccountingEngine.parseFiniteDoubleOrNull(totalText) ?: 0.0).coerceAtLeast(0.0)
+                            val eDisc = (AccountingEngine.parseFiniteDoubleOrNull(payDiscText) ?: 0.0).coerceAtLeast(0.0)
                             if (eDisc > 0.0) {
                                 Text(
                                     "Total Settled: ₹${fmtRcPrice(eAmt + eDisc)} (Amount ₹${fmtRcPrice(eAmt)} + Disc ₹${fmtRcPrice(eDisc)})",
@@ -604,16 +604,16 @@ fun TransactionDetailEditSheet(
                                         onClick = {
                                             if (m == "Split" && payMode != "Split") {
                                                 val baseVal = AccountingEngine.round2(
-                                                    ((if (isSinglePaymentType) totalText else paidText).toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                                                    (AccountingEngine.parseFiniteDoubleOrNull(if (isSinglePaymentType) totalText else paidText) ?: 0.0).coerceAtLeast(0.0)
                                                 )
-                                                splitTargetTotal = if (isSinglePaymentType) baseVal else (totalText.toDoubleOrNull() ?: txn.total).coerceAtLeast(0.0)
+                                                splitTargetTotal = if (isSinglePaymentType) baseVal else (AccountingEngine.parseFiniteDoubleOrNull(totalText) ?: txn.total).coerceAtLeast(0.0)
                                                 if (splitCashText.isBlank() && splitBankText.isBlank() && baseVal > 0.0) {
                                                     if (payMode == "Bank / UPI") splitBankText = fmtRcPrice(baseVal)
                                                     else splitCashText = fmtRcPrice(baseVal)
                                                 }
                                                 val nextSum = AccountingEngine.round2(
-                                                    (splitCashText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) +
-                                                        (splitBankText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                                                    (AccountingEngine.parseFiniteDoubleOrNull(splitCashText) ?: 0.0).coerceAtLeast(0.0) +
+                                                        (AccountingEngine.parseFiniteDoubleOrNull(splitBankText) ?: 0.0).coerceAtLeast(0.0)
                                                 )
                                                 if (isSinglePaymentType) {
                                                     totalText = if (nextSum > 0.0) fmtRcPrice(nextSum) else ""
@@ -631,7 +631,7 @@ fun TransactionDetailEditSheet(
                         }
                         if (payMode == "Split") {
                             val splitSum = AccountingEngine.round2(splitCashVal + splitBankVal)
-                            val targetAmt = if (isSinglePaymentType) splitTargetTotal else (totalText.toDoubleOrNull() ?: txn.total).coerceAtLeast(0.0)
+                            val targetAmt = if (isSinglePaymentType) splitTargetTotal else (AccountingEngine.parseFiniteDoubleOrNull(totalText) ?: txn.total).coerceAtLeast(0.0)
                             Surface(
                                 color = SurfaceTonal,
                                 shape = RoundedCornerShape(12.dp),
@@ -671,7 +671,7 @@ fun TransactionDetailEditSheet(
                                             onValueChange = { raw ->
                                                 val clean = cleanNumericTyping(splitCashText, raw)
                                                 splitCashText = clean
-                                                val tot = AccountingEngine.round2((clean.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) + splitBankVal)
+                                                val tot = AccountingEngine.round2((AccountingEngine.parseFiniteDoubleOrNull(clean) ?: 0.0).coerceAtLeast(0.0) + splitBankVal)
                                                 if (isSinglePaymentType) {
                                                     totalText = if (tot > 0.0) fmtRcPrice(tot) else ""
                                                     paidText = totalText
@@ -690,7 +690,7 @@ fun TransactionDetailEditSheet(
                                             onValueChange = { raw ->
                                                 val clean = cleanNumericTyping(splitBankText, raw)
                                                 splitBankText = clean
-                                                val tot = AccountingEngine.round2(splitCashVal + (clean.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0))
+                                                val tot = AccountingEngine.round2(splitCashVal + (AccountingEngine.parseFiniteDoubleOrNull(clean) ?: 0.0).coerceAtLeast(0.0))
                                                 if (isSinglePaymentType) {
                                                     totalText = if (tot > 0.0) fmtRcPrice(tot) else ""
                                                     paidText = totalText
@@ -897,8 +897,8 @@ fun TransactionDetailEditSheet(
                             Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
                             return@Button
                         }
-                        val chkTotal = if (isSinglePaymentType && payMode == "Split") AccountingEngine.round2(splitCashVal + splitBankVal) else (totalText.toDoubleOrNull() ?: txn.total)
-                        val chkDisc = if (isPartyPayment) (payDiscText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0
+                        val chkTotal = if (isSinglePaymentType && payMode == "Split") AccountingEngine.round2(splitCashVal + splitBankVal) else (AccountingEngine.parseFiniteDoubleOrNull(totalText) ?: txn.total)
+                        val chkDisc = if (isPartyPayment) (AccountingEngine.parseFiniteDoubleOrNull(payDiscText) ?: 0.0).coerceAtLeast(0.0) else 0.0
                         if (isPartyPayment && chkTotal <= 0.0 && chkDisc <= 0.0) {
                             Toast.makeText(context, "Amount ya Discount 0 se zyada dalein", Toast.LENGTH_SHORT).show()
                             return@Button
@@ -1537,7 +1537,7 @@ private fun VariantRateCardEditDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                 onClick = {
                     val updatedVariants = drafts.map { d ->
-                        val parsedRate = d.rateText.toDoubleOrNull() ?: 0.0
+                        val parsedRate = AccountingEngine.parseFiniteDoubleOrNull(d.rateText) ?: 0.0
                         val rem = d.remarkText.trim().takeIf { it.isNotEmpty() }
                         if (isWholesaleMode) {
                             d.orig.copy(wholeRate = parsedRate, remark = rem)
@@ -1546,9 +1546,9 @@ private fun VariantRateCardEditDialog(
                         }
                     }
                     val updItem = item.copy(
-                        wholeRate = wholeText.toDoubleOrNull() ?: item.wholeRate,
-                        saleRate = saleText.toDoubleOrNull() ?: item.saleRate,
-                        gst = gstText.toDoubleOrNull() ?: item.gst,
+                        wholeRate = AccountingEngine.parseFiniteDoubleOrNull(wholeText) ?: item.wholeRate,
+                        saleRate = AccountingEngine.parseFiniteDoubleOrNull(saleText) ?: item.saleRate,
+                        gst = AccountingEngine.parseFiniteDoubleOrNull(gstText) ?: item.gst,
                         unit = unitText.trim().ifBlank { item.unit },
                         variantsJson = if (rawVariants.isNotEmpty()) variantsToJson(updatedVariants) else item.variantsJson
                     )
@@ -1563,306 +1563,4 @@ private fun VariantRateCardEditDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun BankingCashDeskSheet(
-    firmId: Long,
-    banks: List<BankEntity>,
-    txns: List<TxnEntity>,
-    parties: List<PartyEntity>,
-    cheques: List<ChequeEntity>,
-    loans: List<LoanEntity>,
-    assets: List<AssetEntity>,
-    godowns: List<GodownEntity>,
-    dao: AppDao,
-    onBack: () -> Unit
-) {
-    val context = LocalContext.current
-    val db = remember { AppDatabase.get(context) }
-    val scope = rememberCoroutineScope()
-    var tab by remember { mutableStateOf("banks") }
-    var showAddBank by remember { mutableStateOf(false) }
-    var showCashAdjust by remember { mutableStateOf(false) }
-    var showTransfer by remember { mutableStateOf(false) }
-    var showBankTransfer by remember { mutableStateOf(false) }
-
-    val cashBalance = calcTotalCashBalance(txns)
-
-    val primaryTone = MaterialTheme.colorScheme.primary
-    val primarySoft = MaterialTheme.colorScheme.primaryContainer
-    val canvasBg = MaterialTheme.colorScheme.background
-    Scaffold(
-        containerColor = canvasBg,
-        topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
-                    title = { Text("Bank, Cash & Desk", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    actions = {
-                        Surface(
-                            color = primarySoft,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.24f)),
-                            modifier = Modifier.padding(end = 10.dp).clip(RoundedCornerShape(10.dp)).clickable { showAddBank = true }
-                        ) {
-                            Text("+ Bank", color = primaryTone, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
-                        }
-                    }
-                )
-                HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
-            }
-        }
-    ) { padding ->
-        Column(modifier = Modifier.padding(padding).imePadding().fillMaxSize().padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Surface(color = SuccessLight, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.25f))) {
-                Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Cash in Hand (Est.)", fontSize = 11.5.sp, color = Color(0xFF334155), fontWeight = FontWeight.Medium, maxLines = 1)
-                        Text("₹ %.2f".format(cashBalance), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = if (cashBalance >= 0) SuccessGreen else SaleRed, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
-                            onClick = { showCashAdjust = true },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = primaryTone),
-                            border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.28f))
-                        ) { Text("Adjust", fontWeight = FontWeight.Bold) }
-                        Button(
-                            onClick = { if (banks.isNotEmpty()) showBankTransfer = true else showTransfer = true },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = primaryTone, contentColor = Color.White)
-                        ) { Text("Transfer", fontWeight = FontWeight.Bold) }
-                    }
-                }
-            }
-
-            Surface(
-                color = SurfaceTonal,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, BorderSubtle),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(modifier = Modifier.fillMaxWidth().padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("banks" to "Banks", "cheques" to "Cheques", "loans" to "Loans", "godowns" to "Godowns").forEach { (k, lbl) ->
-                        TabPill(lbl, tab == k, Modifier.weight(1f)) { tab = k }
-                    }
-                }
-            }
-
-            LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                when (tab) {
-                    "banks" -> items(banks) { b ->
-                        val liveBal = calcBankLiveBalance(b, txns)
-                        ListCard(title = b.name, sub = "A/C: ${b.ac.ifBlank { "-" }} • Op: ₹%.0f".format(b.opening), amount = "₹ %.2f".format(liveBal), tag = "Live Bal", amtColor = if (liveBal >= 0) SuccessGreen else SaleRed)
-                    }
-                    "cheques" -> items(cheques) { c ->
-                        ListCard(title = "${c.partyName} (${c.type})", sub = "Chq #${c.chequeNo} • ${c.date}", amount = "₹ %.2f".format(c.amount), tag = c.status, amtColor = WarningOrange)
-                    }
-                    "loans" -> items(loans) { l ->
-                        ListCard(title = l.title, sub = "${l.lender} • ${l.rate}%", amount = "₹ %.2f".format(l.balance), tag = "Balance", amtColor = SaleRed)
-                    }
-                    else -> items(godowns) { g ->
-                        ListCard(title = g.name, sub = g.location.ifBlank { "Main Location" }, amount = "Godown", tag = "Active", amtColor = BrandBlue)
-                    }
-                }
-            }
-        }
-    }
-
-    if (showAddBank) {
-        var bName by remember { mutableStateOf("") }
-        var ac by remember { mutableStateOf("") }
-        var opening by remember { mutableStateOf("0") }
-        AlertDialog(
-            onDismissRequest = { showAddBank = false },
-            title = { Text("Add Bank Account") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = bName, onValueChange = { bName = it }, label = { Text("Bank Name *") })
-                    OutlinedTextField(value = ac, onValueChange = { ac = it }, label = { Text("Account No") })
-                    OutlinedTextField(value = opening, onValueChange = { opening = it }, label = { Text("Opening Balance") })
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (bName.isNotBlank()) {
-                        scope.launch(Dispatchers.IO) {
-                            dao.insertBank(BankEntity(id = AccountingEngine.nextId(), firmId = firmId, name = bName.trim(), ac = ac.trim(), opening = opening.toDoubleOrNull() ?: 0.0))
-                        }
-                        showAddBank = false
-                    }
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { showAddBank = false }) { Text("Cancel") } }
-        )
-    }
-
-    if (showCashAdjust) {
-        var amtText by remember { mutableStateOf("") }
-        var isAdd by remember { mutableStateOf(true) }
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-        AlertDialog(
-            onDismissRequest = { showCashAdjust = false },
-            title = { Text("Adjust Cash Balance") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = isAdd, onClick = { isAdd = true }, label = { Text("+ Add Cash") })
-                        FilterChip(selected = !isAdd, onClick = { isAdd = false }, label = { Text("- Reduce") })
-                    }
-                    OutlinedTextField(value = amtText, onValueChange = { amtText = it }, label = { Text("Amount (₹)") })
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (AppPrefs.isDateLocked(context, firmId, today)) {
-                        Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
-                        return@Button
-                    }
-                    val amt = amtText.toDoubleOrNull() ?: 0.0
-                    if (amt > 0) {
-                        scope.launch(Dispatchers.IO) {
-                            AccountingEngine.saveNewTransaction(
-                                db,
-                                TxnEntity(
-                                    id = AccountingEngine.nextId(),
-                                    firmId = firmId,
-                                    type = "Cash Adjust",
-                                    date = today,
-                                    partyName = if (isAdd) "Cash Adjust (+)" else "Cash Adjust (-)",
-                                    total = amt,
-                                    paidAmt = amt,
-                                    payMode = "Cash",
-                                    note = AccountingEngine.encodeAdjustDirTag("", isAdd)
-                                )
-                            )
-                        }
-                        showCashAdjust = false
-                    }
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { showCashAdjust = false }) { Text("Cancel") } }
-        )
-    }
-
-    if (showBankTransfer && banks.isNotEmpty()) {
-        var targetBank by remember { mutableStateOf(banks.first()) }
-        var isDeposit by remember { mutableStateOf(true) }
-        var amtText by remember { mutableStateOf("") }
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-        AlertDialog(
-            onDismissRequest = { showBankTransfer = false },
-            title = { Text("Cash ↔ Bank Transfer") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = isDeposit, onClick = { isDeposit = true }, label = { Text("Cash → Bank") })
-                        FilterChip(selected = !isDeposit, onClick = { isDeposit = false }, label = { Text("Bank → Cash") })
-                    }
-                    Text("Bank: ${targetBank.name}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
-                    OutlinedTextField(value = amtText, onValueChange = { amtText = it }, label = { Text("Amount (₹)") }, singleLine = true)
-                    if (parties.size >= 2) {
-                        TextButton(onClick = { showBankTransfer = false; showTransfer = true }) { Text("Or Party-to-Party Transfer →", fontSize = 11.sp) }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (AppPrefs.isDateLocked(context, firmId, today)) {
-                        Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
-                        return@Button
-                    }
-                    val amt = amtText.toDoubleOrNull() ?: 0.0
-                    if (amt > 0) {
-                        scope.launch(Dispatchers.IO) {
-                            AccountingEngine.saveNewTransaction(
-                                db,
-                                TxnEntity(
-                                    id = AccountingEngine.nextId(),
-                                    firmId = firmId,
-                                    type = "Bank Transfer",
-                                    date = today,
-                                    partyName = if (isDeposit) "Cash → ${targetBank.name}" else "${targetBank.name} → Cash",
-                                    total = amt,
-                                    paidAmt = amt,
-                                    payMode = "Cash",
-                                    bankName = targetBank.name,
-                                    note = AccountingEngine.encodeBankTransferTag(
-                                        if (isDeposit) "Cash" else targetBank.name,
-                                        if (isDeposit) targetBank.name else "Cash"
-                                    )
-                                )
-                            )
-                        }
-                        showBankTransfer = false
-                    }
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { showBankTransfer = false }) { Text("Cancel") } }
-        )
-    }
-
-    if (showTransfer && parties.size >= 2) {
-        var fromP by remember { mutableStateOf(parties.first()) }
-        var toP by remember { mutableStateOf(parties.last()) }
-        var amtText by remember { mutableStateOf("") }
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-        var fromExp by remember { mutableStateOf(false) }
-        var toExp by remember { mutableStateOf(false) }
-        AlertDialog(
-            onDismissRequest = { showTransfer = false },
-            title = { Text("Party-to-Party Balance Transfer") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExposedDropdownMenuBox(expanded = fromExp, onExpandedChange = { fromExp = !fromExp }) {
-                        OutlinedTextField(value = fromP.name, onValueChange = {}, readOnly = true, label = { Text("From Party (Credit)") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = fromExp) }, modifier = Modifier.menuAnchor().fillMaxWidth())
-                        ExposedDropdownMenu(expanded = fromExp, onDismissRequest = { fromExp = false }) {
-                            parties.forEach { p -> DropdownMenuItem(text = { Text(p.name) }, onClick = { fromP = p; fromExp = false }) }
-                        }
-                    }
-                    ExposedDropdownMenuBox(expanded = toExp, onExpandedChange = { toExp = !toExp }) {
-                        OutlinedTextField(value = toP.name, onValueChange = {}, readOnly = true, label = { Text("To Party (Debit)") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = toExp) }, modifier = Modifier.menuAnchor().fillMaxWidth())
-                        ExposedDropdownMenu(expanded = toExp, onDismissRequest = { toExp = false }) {
-                            parties.forEach { p -> DropdownMenuItem(text = { Text(p.name) }, onClick = { toP = p; toExp = false }) }
-                        }
-                    }
-                    OutlinedTextField(value = amtText, onValueChange = { amtText = it }, label = { Text("Transfer Amount (₹)") }, singleLine = true)
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (AppPrefs.isDateLocked(context, firmId, today)) {
-                        Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
-                        return@Button
-                    }
-                    val amt = amtText.toDoubleOrNull() ?: 0.0
-                    if (amt > 0 && fromP.id != toP.id) {
-                        scope.launch(Dispatchers.IO) {
-                            AccountingEngine.saveNewTransaction(
-                                db,
-                                TxnEntity(
-                                    id = AccountingEngine.nextId(),
-                                    firmId = firmId,
-                                    type = "Transfer",
-                                    date = today,
-                                    partyId = fromP.id,
-                                    partyName = "${fromP.name} → ${toP.name}",
-                                    total = amt,
-                                    paidAmt = amt,
-                                    balDue = 0.0,
-                                    payMode = "Transfer",
-                                    note = AccountingEngine.encodePartyXferTag(fromP.id, toP.id)
-                                )
-                            )
-                        }
-                        showTransfer = false
-                    }
-                }) { Text("Transfer") }
-            },
-            dismissButton = { TextButton(onClick = { showTransfer = false }) { Text("Cancel") } }
-        )
-    }
 }

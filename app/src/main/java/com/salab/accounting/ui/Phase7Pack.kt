@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -21,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -144,6 +146,15 @@ fun DeskCrudManagerSheet(
     var linkMoneyEntry by remember { mutableStateOf(false) }
     var partyExp by remember { mutableStateOf(false) }
     var bankExp by remember { mutableStateOf(false) }
+    var pendingLowGodownXfer by remember { mutableStateOf<Triple<ItemEntity, Pair<String, String>, Pair<Double, Double>>?>(null) }
+
+    LaunchedEffect(banks) {
+        if (selBank == null || banks.none { it.id == selBank?.id }) {
+            selBank = banks.firstOrNull()
+        } else {
+            selBank = banks.find { it.id == selBank?.id }
+        }
+    }
 
     val primaryTone = MaterialTheme.colorScheme.primary
     val primarySoft = MaterialTheme.colorScheme.primaryContainer
@@ -249,12 +260,19 @@ fun DeskCrudManagerSheet(
                                         }) { Text("Bounce", color = WarningOrange, fontSize = 11.5.sp) }
                                     } else if (c.status == "Cleared") {
                                         TextButton(onClick = {
-                                            if (AppPrefs.isDateLocked(context, firmId, c.date)) {
-                                                Toast.makeText(context, "Locked cheque (<= ${AppPrefs.getFirmLockDate(context, firmId)}) reverse nahi ho sakta.", Toast.LENGTH_LONG).show()
-                                                return@TextButton
-                                            }
                                             scope.launch(Dispatchers.IO) {
                                                 try {
+                                                    val linkedDates = AccountingEngine.findLinkedChequeTxns(dao.getTxnsForFirm(firmId), c.id)
+                                                        .map { it.date }
+                                                        .filter { AppPrefs.isDateLocked(context, firmId, it) }
+                                                        .distinct()
+                                                    if (AppPrefs.isDateLocked(context, firmId, c.date) || linkedDates.isNotEmpty()) {
+                                                        val lockMsg = if (linkedDates.isNotEmpty()) "linked cleared entry (${linkedDates.joinToString(", ")})" else "cheque (${c.date})"
+                                                        withContext(Dispatchers.Main) {
+                                                            Toast.makeText(context, "Reverse blocked: locked $lockMsg (<= ${AppPrefs.getFirmLockDate(context, firmId)}).", Toast.LENGTH_LONG).show()
+                                                        }
+                                                        return@launch
+                                                    }
                                                     AccountingEngine.reverseChequeStatus(db, c, "Bounced")
                                                     AppPrefs.recordAuditLog(context, firmId, "EDIT", "Cheque", c.chequeNo, c.partyName, c.amount, 0.0, "Reversed Cleared → Bounced • Date: ${c.date}")
                                                     withContext(Dispatchers.Main) {
@@ -289,12 +307,19 @@ fun DeskCrudManagerSheet(
                                         }) { Text("Set Pending", color = BrandBlue, fontSize = 11.sp) }
                                     }
                                     IconButton(modifier = Modifier.size(32.dp), onClick = {
-                                        if (AppPrefs.isDateLocked(context, firmId, c.date)) {
-                                            Toast.makeText(context, "Locked cheque (<= ${AppPrefs.getFirmLockDate(context, firmId)}) delete nahi ho sakta.", Toast.LENGTH_LONG).show()
-                                            return@IconButton
-                                        }
                                         scope.launch(Dispatchers.IO) {
                                             try {
+                                                val linkedDates = AccountingEngine.findLinkedChequeTxns(dao.getTxnsForFirm(firmId), c.id)
+                                                    .map { it.date }
+                                                    .filter { AppPrefs.isDateLocked(context, firmId, it) }
+                                                    .distinct()
+                                                if (AppPrefs.isDateLocked(context, firmId, c.date) || linkedDates.isNotEmpty()) {
+                                                    val lockMsg = if (linkedDates.isNotEmpty()) "linked cleared entry (${linkedDates.joinToString(", ")})" else "cheque (${c.date})"
+                                                    withContext(Dispatchers.Main) {
+                                                        Toast.makeText(context, "Delete blocked: locked $lockMsg (<= ${AppPrefs.getFirmLockDate(context, firmId)}).", Toast.LENGTH_LONG).show()
+                                                    }
+                                                    return@launch
+                                                }
                                                 AccountingEngine.deleteChequeWithRollback(db, c)
                                                 AppPrefs.recordAuditLog(context, firmId, "DELETE", "Cheque", c.chequeNo, c.partyName, c.amount, 0.0, "${c.type} (${c.status}) • Date: ${c.date}")
                                                 withContext(Dispatchers.Main) {
@@ -417,13 +442,13 @@ fun DeskCrudManagerSheet(
                                 }
                             }
                             OutlinedTextField(value = f2, onValueChange = { f2 = it }, label = { Text("Cheque No") }, singleLine = true)
-                            OutlinedTextField(value = f3, onValueChange = { f3 = it }, label = { Text("Amount (₹) *") }, singleLine = true)
+                            OutlinedTextField(value = f3, onValueChange = { f3 = it }, label = { Text("Amount (₹) *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                         }
                         "loans" -> {
                             OutlinedTextField(value = f1, onValueChange = { f1 = it }, label = { Text("Loan Title *") }, singleLine = true)
                             OutlinedTextField(value = f2, onValueChange = { f2 = it }, label = { Text("Lender / Bank") }, singleLine = true)
-                            OutlinedTextField(value = f3, onValueChange = { f3 = it }, label = { Text("Loan Amount (₹) *") }, singleLine = true)
-                            OutlinedTextField(value = f4, onValueChange = { f4 = it }, label = { Text("Interest % p.a.") }, singleLine = true)
+                            OutlinedTextField(value = f3, onValueChange = { f3 = it }, label = { Text("Loan Amount (₹) *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                            OutlinedTextField(value = f4, onValueChange = { f4 = it }, label = { Text("Interest % p.a.") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = linkMoneyEntry, onCheckedChange = { linkMoneyEntry = it })
                                 Text("Loan amount Bank/Cash me receive hua hai?", fontSize = 11.5.sp)
@@ -433,11 +458,15 @@ fun DeskCrudManagerSheet(
                                     FilterChip(selected = payMode == "Cash", onClick = { payMode = "Cash" }, label = { Text("Cash") })
                                     FilterChip(selected = payMode == "Bank / UPI", onClick = { payMode = "Bank / UPI" }, label = { Text("Bank / UPI") })
                                 }
-                                if (payMode == "Bank / UPI" && banks.isNotEmpty()) {
-                                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        banks.forEach { b ->
-                                            FilterChip(selected = selBank?.id == b.id, onClick = { selBank = b }, label = { Text(b.name, fontSize = 11.sp) })
+                                if (payMode == "Bank / UPI") {
+                                    if (banks.isNotEmpty()) {
+                                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            banks.forEach { b ->
+                                                FilterChip(selected = selBank?.id == b.id, onClick = { selBank = b }, label = { Text(b.name, fontSize = 11.sp) })
+                                            }
                                         }
+                                    } else {
+                                        Text("Koi Bank Account nahi mila — pehle Bank add karein ya Cash select karein.", fontSize = 11.sp, color = SaleRed, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -445,7 +474,7 @@ fun DeskCrudManagerSheet(
                         "assets" -> {
                             OutlinedTextField(value = f1, onValueChange = { f1 = it }, label = { Text("Asset Name *") }, singleLine = true)
                             OutlinedTextField(value = f2, onValueChange = { f2 = it }, label = { Text("Category (Machinery/Vehicle)") }, singleLine = true)
-                            OutlinedTextField(value = f3, onValueChange = { f3 = it }, label = { Text("Book Value (₹) *") }, singleLine = true)
+                            OutlinedTextField(value = f3, onValueChange = { f3 = it }, label = { Text("Book Value (₹) *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = linkMoneyEntry, onCheckedChange = { linkMoneyEntry = it })
                                 Text("Abhi Cash/Bank se kharida? (OFF = Opening Asset)", fontSize = 11.5.sp)
@@ -455,11 +484,15 @@ fun DeskCrudManagerSheet(
                                     FilterChip(selected = payMode == "Cash", onClick = { payMode = "Cash" }, label = { Text("Cash") })
                                     FilterChip(selected = payMode == "Bank / UPI", onClick = { payMode = "Bank / UPI" }, label = { Text("Bank / UPI") })
                                 }
-                                if (payMode == "Bank / UPI" && banks.isNotEmpty()) {
-                                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        banks.forEach { b ->
-                                            FilterChip(selected = selBank?.id == b.id, onClick = { selBank = b }, label = { Text(b.name, fontSize = 11.sp) })
+                                if (payMode == "Bank / UPI") {
+                                    if (banks.isNotEmpty()) {
+                                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            banks.forEach { b ->
+                                                FilterChip(selected = selBank?.id == b.id, onClick = { selBank = b }, label = { Text(b.name, fontSize = 11.sp) })
+                                            }
                                         }
+                                    } else {
+                                        Text("Koi Bank Account nahi mila — pehle Bank add karein ya Cash select karein.", fontSize = 11.sp, color = SaleRed, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -478,36 +511,103 @@ fun DeskCrudManagerSheet(
                         return@Button
                     }
                     val pName = if (section == "cheques") (f1.trim().ifBlank { selParty?.name ?: "" }) else f1.trim()
-                    if (pName.isNotBlank()) {
-                        scope.launch(Dispatchers.IO) {
-                            when (section) {
-                                "cheques" -> dao.insertCheque(
-                                    ChequeEntity(AccountingEngine.nextId(), firmId, pName, bankName = selBank?.name ?: "", chequeNo = f2.trim(), amount = f3.toDoubleOrNull() ?: 0.0, date = today, type = chequeType, status = "Pending")
-                                )
-                                "loans" -> {
-                                    val amt = f3.toDoubleOrNull() ?: 0.0
+                    if (pName.isBlank()) {
+                        Toast.makeText(context, "Naam required hai", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    when (section) {
+                        "cheques" -> {
+                            val amt = AccountingEngine.parseFiniteDoubleOrNull(f3)
+                            if (amt == null || amt <= 0.0) {
+                                Toast.makeText(context, "Valid Cheque Amount (> 0) dalein", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            scope.launch(Dispatchers.IO) {
+                                try {
+                                    dao.insertCheque(
+                                        ChequeEntity(AccountingEngine.nextId(), firmId, pName, bankName = selBank?.name ?: "", chequeNo = f2.trim(), amount = amt, date = today, type = chequeType, status = "Pending")
+                                    )
+                                    withContext(Dispatchers.Main) { showAddDialog = false }
+                                } catch (e: Exception) {
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(context, "Save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                        }
+                        "loans" -> {
+                            val amt = AccountingEngine.parseFiniteDoubleOrNull(f3)
+                            if (amt == null || amt <= 0.0) {
+                                Toast.makeText(context, "Valid Loan Amount (> 0) dalein", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            val rateVal = if (f4.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(f4)
+                            if (rateVal == null || rateVal < 0.0 || rateVal > 1000.0) {
+                                Toast.makeText(context, "Valid Interest % (0–1000) dalein", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            if (linkMoneyEntry && payMode == "Bank / UPI" && selBank == null) {
+                                Toast.makeText(context, "Bank/UPI ke liye pehle Bank Account select/add karein ya Cash chunein", Toast.LENGTH_LONG).show()
+                                return@Button
+                            }
+                            val chosenBankName = if (payMode == "Bank / UPI") selBank?.name.orEmpty() else ""
+                            scope.launch(Dispatchers.IO) {
+                                try {
                                     AccountingEngine.createLoanWithOptionalReceipt(
                                         db = db,
-                                        loan = LoanEntity(AccountingEngine.nextId(), firmId, pName, lender = f2.trim(), principal = amt, balance = amt, rate = f4.toDoubleOrNull() ?: 0.0, date = today),
+                                        loan = LoanEntity(AccountingEngine.nextId(), firmId, pName, lender = f2.trim(), principal = amt, balance = amt, rate = rateVal, date = today),
                                         creditToMoney = linkMoneyEntry,
                                         payMode = payMode,
-                                        bankName = selBank?.name ?: ""
+                                        bankName = chosenBankName
                                     )
+                                    withContext(Dispatchers.Main) { showAddDialog = false }
+                                } catch (e: Exception) {
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(context, "Loan save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                    }
                                 }
-                                "assets" -> {
-                                    val v = f3.toDoubleOrNull() ?: 0.0
+                            }
+                        }
+                        "assets" -> {
+                            val v = AccountingEngine.parseFiniteDoubleOrNull(f3)
+                            if (v == null || v <= 0.0) {
+                                Toast.makeText(context, "Valid Book Value (> 0) dalein", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            if (linkMoneyEntry && payMode == "Bank / UPI" && selBank == null) {
+                                Toast.makeText(context, "Bank/UPI ke liye pehle Bank Account select/add karein ya Cash chunein", Toast.LENGTH_LONG).show()
+                                return@Button
+                            }
+                            val chosenBankName = if (payMode == "Bank / UPI") selBank?.name.orEmpty() else ""
+                            scope.launch(Dispatchers.IO) {
+                                try {
                                     AccountingEngine.saveAssetWithOptionalPurchase(
                                         db = db,
                                         asset = AssetEntity(AccountingEngine.nextId(), firmId, pName, category = f2.ifBlank { "Equipment" }, value = v, date = today),
                                         recordPurchasePayment = linkMoneyEntry,
                                         payMode = payMode,
-                                        bankName = selBank?.name ?: ""
+                                        bankName = chosenBankName
                                     )
+                                    withContext(Dispatchers.Main) { showAddDialog = false }
+                                } catch (e: Exception) {
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(context, "Asset save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                    }
                                 }
-                                else -> dao.insertGodown(GodownEntity(AccountingEngine.nextId(), firmId, pName, location = f2.trim()))
                             }
                         }
-                        showAddDialog = false
+                        else -> {
+                            scope.launch(Dispatchers.IO) {
+                                try {
+                                    dao.insertGodown(GodownEntity(AccountingEngine.nextId(), firmId, pName, location = f2.trim()))
+                                    withContext(Dispatchers.Main) { showAddDialog = false }
+                                } catch (e: Exception) {
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(context, "Godown save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }) { Text("Save") }
             },
@@ -536,6 +636,8 @@ fun DeskCrudManagerSheet(
                                 FilterChip(selected = chosenBank?.id == b.id, onClick = { chosenBank = b }, label = { Text(b.name, fontSize = 11.sp) })
                             }
                         }
+                    } else {
+                        Text("Koi Bank Account nahi hai — pehle Drawer → Bank Accounts me Bank add karein.", fontSize = 11.sp, color = SaleRed, fontWeight = FontWeight.SemiBold)
                     }
                     OutlinedTextField(value = clearDate, onValueChange = { clearDate = it }, label = { Text("Clear Date") }, singleLine = true, trailingIcon = {
                         IconButton(onClick = { showAndroidDatePicker(context, clearDate) { clearDate = it } }) { Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp)) }
@@ -548,8 +650,12 @@ fun DeskCrudManagerSheet(
                         Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
                         return@Button
                     }
+                    if (chosenBank == null) {
+                        Toast.makeText(context, "Cheque clear karne ke liye Bank Account select/add karein", Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
                     val matchedPartyId = parties.find { it.name.trim().equals(c.partyName.trim(), true) }?.id ?: 0L
-                    val targetBankName = chosenBank?.name ?: c.bankName
+                    val targetBankName = chosenBank?.name.orEmpty()
                     scope.launch(Dispatchers.IO) {
                         try {
                             AccountingEngine.settleChequeCleared(db, c, matchedPartyId, targetBankName, clearDate)
@@ -578,16 +684,18 @@ fun DeskCrudManagerSheet(
         var emiBank by remember(l.id) { mutableStateOf(banks.firstOrNull()) }
         var emiDate by remember(l.id) { mutableStateOf(today) }
         var emiNote by remember(l.id) { mutableStateOf("") }
-        val prin = (prinText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, l.balance)
-        val intr = (intText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        val parsedPrin = if (prinText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(prinText)
+        val parsedInt = if (intText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(intText)
+        val prin = (parsedPrin ?: 0.0).coerceIn(0.0, l.balance)
+        val intr = (parsedInt ?: 0.0).coerceAtLeast(0.0)
         AlertDialog(
             onDismissRequest = { payingLoan = null },
             title = { Text("Pay Loan EMI: ${l.title}", fontWeight = FontWeight.Bold) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Remaining Principal: ₹%.2f".format(l.balance), color = SaleRed, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                    OutlinedTextField(value = prinText, onValueChange = { prinText = it }, label = { Text("Principal Portion (₹)") }, singleLine = true)
-                    OutlinedTextField(value = intText, onValueChange = { intText = it }, label = { Text("Interest Expense (₹)") }, singleLine = true)
+                    OutlinedTextField(value = prinText, onValueChange = { prinText = it }, label = { Text("Principal Portion (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    OutlinedTextField(value = intText, onValueChange = { intText = it }, label = { Text("Interest Expense (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                     Surface(color = BgLight, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Text("Total EMI Paid: ₹%.2f\n(Loan reduces by Prin ₹%.0f; P&L expense = Int ₹%.0f)".format(prin + intr, prin, intr), fontSize = 11.sp, color = BrandBlue, modifier = Modifier.padding(8.dp))
                     }
@@ -595,9 +703,13 @@ fun DeskCrudManagerSheet(
                         FilterChip(selected = emiMode == "Cash", onClick = { emiMode = "Cash" }, label = { Text("Cash") })
                         FilterChip(selected = emiMode == "Bank / UPI", onClick = { emiMode = "Bank / UPI" }, label = { Text("Bank / UPI") })
                     }
-                    if (emiMode == "Bank / UPI" && banks.isNotEmpty()) {
-                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            banks.forEach { b -> FilterChip(selected = emiBank?.id == b.id, onClick = { emiBank = b }, label = { Text(b.name, fontSize = 11.sp) }) }
+                    if (emiMode == "Bank / UPI") {
+                        if (banks.isNotEmpty()) {
+                            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                banks.forEach { b -> FilterChip(selected = emiBank?.id == b.id, onClick = { emiBank = b }, label = { Text(b.name, fontSize = 11.sp) }) }
+                            }
+                        } else {
+                            Text("Koi Bank Account nahi hai — pehle Bank add karein ya Cash chunein.", fontSize = 11.sp, color = SaleRed, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     OutlinedTextField(value = emiDate, onValueChange = { emiDate = it }, label = { Text("Date") }, singleLine = true, trailingIcon = {
@@ -612,20 +724,35 @@ fun DeskCrudManagerSheet(
                         Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
                         return@Button
                     }
-                    if (prin + intr > 0.0) {
-                        val newBal = AccountingEngine.round2((l.balance - prin).coerceAtLeast(0.0))
-                        scope.launch(Dispatchers.IO) {
-                            try {
-                                AccountingEngine.payLoanEmiSplit(db, l, prin, intr, emiMode, emiBank?.name ?: "", emiDate, emiNote)
-                                AppPrefs.recordAuditLog(context, firmId, "EDIT", "Loan EMI", "", l.title, l.balance, newBal, "P: ₹${"%.2f".format(Locale.US, prin)} I: ₹${"%.2f".format(Locale.US, intr)} • $emiMode • Date: ${emiDate.ifBlank { today }}")
-                                withContext(Dispatchers.Main) {
-                                    payingLoan = null
-                                    Toast.makeText(context, "EMI Paid! Loan & P&L Interest adjusted", Toast.LENGTH_SHORT).show()
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    Toast.makeText(context, "EMI save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
-                                }
+                    if (parsedPrin == null || parsedPrin < 0.0 || parsedInt == null || parsedInt < 0.0) {
+                        Toast.makeText(context, "Valid Principal / Interest amount (≥ 0) dalein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    if (parsedPrin > l.balance + 0.005) {
+                        Toast.makeText(context, "Principal baki balance (₹${"%.2f".format(Locale.US, l.balance)}) se zyada nahi ho sakta", Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
+                    if (emiMode == "Bank / UPI" && emiBank == null) {
+                        Toast.makeText(context, "Bank/UPI EMI ke liye pehle Bank Account select/add karein ya Cash chunein", Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
+                    if (prin + intr <= 0.0) {
+                        Toast.makeText(context, "Principal ya Interest 0 se zyada dalein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    val chosenEmiBank = if (emiMode == "Bank / UPI") emiBank?.name.orEmpty() else ""
+                    val newBal = AccountingEngine.round2((l.balance - prin).coerceAtLeast(0.0))
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            AccountingEngine.payLoanEmiSplit(db, l, prin, intr, emiMode, chosenEmiBank, emiDate.ifBlank { today }, emiNote)
+                            AppPrefs.recordAuditLog(context, firmId, "EDIT", "Loan EMI", "", l.title, l.balance, newBal, "P: ₹${"%.2f".format(Locale.US, prin)} I: ₹${"%.2f".format(Locale.US, intr)} • $emiMode • Date: ${emiDate.ifBlank { today }}")
+                            withContext(Dispatchers.Main) {
+                                payingLoan = null
+                                Toast.makeText(context, "EMI Paid! Loan & P&L Interest adjusted", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(context, "EMI save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
                             }
                         }
                     }
@@ -651,42 +778,55 @@ fun DeskCrudManagerSheet(
             },
             confirmButton = {
                 Button(colors = ButtonDefaults.buttonColors(containerColor = SaleRed), onClick = {
-                    if (rollbackLinks && AppPrefs.isDateLocked(context, firmId, l.date)) {
-                        Toast.makeText(context, "Locked loan entry (<= ${AppPrefs.getFirmLockDate(context, firmId)}) rollback nahi ho sakti.", Toast.LENGTH_LONG).show()
-                        deletingLoan = null
-                        return@Button
-                    }
+                    val shouldRollback = rollbackLinks
                     val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                    deletingLoan = null
                     scope.launch(Dispatchers.IO) {
-                        val deletedTxns = AccountingEngine.deleteLoanWithOptionalRollback(db, l, rollbackLinks)
-                        val gTrash = Gson()
-                        deletedTxns.forEach { t ->
-                            AppPrefs.addTrashEntry(
-                                context,
-                                TrashEntry(
-                                    id = t.id,
-                                    firmId = firmId,
-                                    kind = "TXN",
-                                    title = "${t.type} #${t.no.ifBlank { "-" }}",
-                                    subtitle = t.partyName.ifBlank { t.date },
-                                    amount = t.total,
-                                    deletedAt = delTime,
-                                    payloadJson = gTrash.toJson(t)
+                        try {
+                            if (shouldRollback) {
+                                val linked = AccountingEngine.findLinkedLoanTxns(dao.getTxnsForFirm(firmId), l.id)
+                                val lockedDates = linked.map { it.date }.filter { AppPrefs.isDateLocked(context, firmId, it) }.distinct()
+                                if (AppPrefs.isDateLocked(context, firmId, l.date) || lockedDates.isNotEmpty()) {
+                                    val detail = if (lockedDates.isNotEmpty()) "linked EMI/Receipt (${lockedDates.joinToString(", ")})" else "loan (${l.date})"
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(context, "Delete blocked: locked $detail (<= ${AppPrefs.getFirmLockDate(context, firmId)}).", Toast.LENGTH_LONG).show()
+                                    }
+                                    return@launch
+                                }
+                            }
+                            val deletedTxns = AccountingEngine.deleteLoanWithOptionalRollback(db, l, shouldRollback)
+                            val gTrash = Gson()
+                            deletedTxns.forEach { t ->
+                                AppPrefs.addTrashEntry(
+                                    context,
+                                    TrashEntry(
+                                        id = t.id,
+                                        firmId = firmId,
+                                        kind = "TXN",
+                                        title = "${t.type} #${t.no.ifBlank { "-" }}",
+                                        subtitle = t.partyName.ifBlank { t.date },
+                                        amount = t.total,
+                                        deletedAt = delTime,
+                                        payloadJson = gTrash.toJson(t)
+                                    )
                                 )
-                            )
-                            AppPrefs.removeReconciledTxnId(context, firmId, t.id)
-                            AppPrefs.recordAuditLog(context, firmId, "DELETE", t.type, t.no, t.partyName, t.total, 0.0, "Loan deleted (${l.title}) • Date: ${t.date}")
-                        }
-                        AppPrefs.recordAuditLog(context, firmId, "DELETE", "Loan", "", l.title, l.balance, 0.0, "Lender: ${l.lender.ifBlank { "-" }} • RollbackTxns: ${deletedTxns.size}")
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(
-                                context,
-                                if (deletedTxns.isNotEmpty()) "Loan deleted (${deletedTxns.size} linked txn moved to Recycle Bin)" else "Loan deleted",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                                AppPrefs.removeReconciledTxnId(context, firmId, t.id)
+                                AppPrefs.recordAuditLog(context, firmId, "DELETE", t.type, t.no, t.partyName, t.total, 0.0, "Loan deleted (${l.title}) • Date: ${t.date}")
+                            }
+                            AppPrefs.recordAuditLog(context, firmId, "DELETE", "Loan", "", l.title, l.balance, 0.0, "Lender: ${l.lender.ifBlank { "-" }} • RollbackTxns: ${deletedTxns.size}")
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(
+                                    context,
+                                    if (deletedTxns.isNotEmpty()) "Loan deleted (${deletedTxns.size} linked txn moved to Recycle Bin)" else "Loan deleted",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(context, "Loan delete failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                            }
                         }
                     }
-                    deletingLoan = null
                 }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { deletingLoan = null }) { Text("Cancel") } }
@@ -698,7 +838,8 @@ fun DeskCrudManagerSheet(
         var saleAmtText by remember(a.id) { mutableStateOf("%.0f".format(a.value)) }
         var sMode by remember(a.id) { mutableStateOf(if (banks.isNotEmpty()) "Bank / UPI" else "Cash") }
         var sBank by remember(a.id) { mutableStateOf(banks.firstOrNull()) }
-        val sAmt = saleAmtText.toDoubleOrNull() ?: 0.0
+        val parsedSaleAmt = if (saleAmtText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(saleAmtText)
+        val sAmt = parsedSaleAmt ?: 0.0
         val gainLoss = sAmt - a.value
         AlertDialog(
             onDismissRequest = { sellingAsset = null },
@@ -706,15 +847,19 @@ fun DeskCrudManagerSheet(
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Book Value: ₹%.2f".format(a.value), color = TextMuted, fontSize = 12.sp)
-                    OutlinedTextField(value = saleAmtText, onValueChange = { saleAmtText = it }, label = { Text("Sale Proceeds (₹)") }, singleLine = true)
+                    OutlinedTextField(value = saleAmtText, onValueChange = { saleAmtText = it }, label = { Text("Sale Proceeds (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                     Text(if (gainLoss >= 0) "Gain on Sale: ₹%.2f".format(gainLoss) else "Loss on Sale: ₹%.2f".format(-gainLoss), color = if (gainLoss >= 0) SuccessGreen else SaleRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(selected = sMode == "Cash", onClick = { sMode = "Cash" }, label = { Text("Cash") })
                         FilterChip(selected = sMode == "Bank / UPI", onClick = { sMode = "Bank / UPI" }, label = { Text("Bank / UPI") })
                     }
-                    if (sMode == "Bank / UPI" && banks.isNotEmpty()) {
-                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            banks.forEach { b -> FilterChip(selected = sBank?.id == b.id, onClick = { sBank = b }, label = { Text(b.name, fontSize = 11.sp) }) }
+                    if (sMode == "Bank / UPI") {
+                        if (banks.isNotEmpty()) {
+                            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                banks.forEach { b -> FilterChip(selected = sBank?.id == b.id, onClick = { sBank = b }, label = { Text(b.name, fontSize = 11.sp) }) }
+                            }
+                        } else {
+                            Text("Koi Bank Account nahi hai — pehle Bank add karein ya Cash chunein.", fontSize = 11.sp, color = SaleRed, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -725,19 +870,26 @@ fun DeskCrudManagerSheet(
                         Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
                         return@Button
                     }
-                    if (sAmt >= 0.0) {
-                        scope.launch(Dispatchers.IO) {
-                            try {
-                                AccountingEngine.sellAsset(db, a, sAmt, sMode, sBank?.name ?: "", today)
-                                AppPrefs.recordAuditLog(context, firmId, "EDIT", "Asset Sale", "", a.name, a.value, sAmt, "BookVal ₹${"%.2f".format(Locale.US, a.value)} → Sale ₹${"%.2f".format(Locale.US, sAmt)} • $sMode • Date: $today")
-                                withContext(Dispatchers.Main) {
-                                    sellingAsset = null
-                                    Toast.makeText(context, "Asset Sold & Gain/Loss posted!", Toast.LENGTH_SHORT).show()
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    Toast.makeText(context, "Asset sale failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
-                                }
+                    if (parsedSaleAmt == null || parsedSaleAmt < 0.0) {
+                        Toast.makeText(context, "Valid Sale Proceeds (≥ 0) dalein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    if (sMode == "Bank / UPI" && sBank == null) {
+                        Toast.makeText(context, "Bank/UPI sale ke liye pehle Bank Account select/add karein ya Cash chunein", Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
+                    val chosenSaleBank = if (sMode == "Bank / UPI") sBank?.name.orEmpty() else ""
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            AccountingEngine.sellAsset(db, a, parsedSaleAmt, sMode, chosenSaleBank, today)
+                            AppPrefs.recordAuditLog(context, firmId, "EDIT", "Asset Sale", "", a.name, a.value, parsedSaleAmt, "BookVal ₹${"%.2f".format(Locale.US, a.value)} → Sale ₹${"%.2f".format(Locale.US, parsedSaleAmt)} • $sMode • Date: $today")
+                            withContext(Dispatchers.Main) {
+                                sellingAsset = null
+                                Toast.makeText(context, "Asset Sold & Gain/Loss posted!", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(context, "Asset sale failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
                             }
                         }
                     }
@@ -763,42 +915,55 @@ fun DeskCrudManagerSheet(
             },
             confirmButton = {
                 Button(colors = ButtonDefaults.buttonColors(containerColor = SaleRed), onClick = {
-                    if (rollbackPurch && AppPrefs.isDateLocked(context, firmId, a.date)) {
-                        Toast.makeText(context, "Locked asset entry (<= ${AppPrefs.getFirmLockDate(context, firmId)}) rollback nahi ho sakti.", Toast.LENGTH_LONG).show()
-                        deletingAsset = null
-                        return@Button
-                    }
+                    val shouldRollback = rollbackPurch
                     val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                    deletingAsset = null
                     scope.launch(Dispatchers.IO) {
-                        val deletedTxns = AccountingEngine.deleteAssetWithOptionalRollback(db, a, rollbackPurch)
-                        val gTrash = Gson()
-                        deletedTxns.forEach { t ->
-                            AppPrefs.addTrashEntry(
-                                context,
-                                TrashEntry(
-                                    id = t.id,
-                                    firmId = firmId,
-                                    kind = "TXN",
-                                    title = "${t.type} #${t.no.ifBlank { "-" }}",
-                                    subtitle = t.partyName.ifBlank { t.date },
-                                    amount = t.total,
-                                    deletedAt = delTime,
-                                    payloadJson = gTrash.toJson(t)
+                        try {
+                            if (shouldRollback) {
+                                val linkedPurch = AccountingEngine.findLinkedAssetPurchaseTxns(dao.getTxnsForFirm(firmId), a.id)
+                                val lockedDates = linkedPurch.map { it.date }.filter { AppPrefs.isDateLocked(context, firmId, it) }.distinct()
+                                if (AppPrefs.isDateLocked(context, firmId, a.date) || lockedDates.isNotEmpty()) {
+                                    val detail = if (lockedDates.isNotEmpty()) "linked purchase (${lockedDates.joinToString(", ")})" else "asset (${a.date})"
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(context, "Delete blocked: locked $detail (<= ${AppPrefs.getFirmLockDate(context, firmId)}).", Toast.LENGTH_LONG).show()
+                                    }
+                                    return@launch
+                                }
+                            }
+                            val deletedTxns = AccountingEngine.deleteAssetWithOptionalRollback(db, a, shouldRollback)
+                            val gTrash = Gson()
+                            deletedTxns.forEach { t ->
+                                AppPrefs.addTrashEntry(
+                                    context,
+                                    TrashEntry(
+                                        id = t.id,
+                                        firmId = firmId,
+                                        kind = "TXN",
+                                        title = "${t.type} #${t.no.ifBlank { "-" }}",
+                                        subtitle = t.partyName.ifBlank { t.date },
+                                        amount = t.total,
+                                        deletedAt = delTime,
+                                        payloadJson = gTrash.toJson(t)
+                                    )
                                 )
-                            )
-                            AppPrefs.removeReconciledTxnId(context, firmId, t.id)
-                            AppPrefs.recordAuditLog(context, firmId, "DELETE", t.type, t.no, t.partyName, t.total, 0.0, "Asset deleted (${a.name}) • Date: ${t.date}")
-                        }
-                        AppPrefs.recordAuditLog(context, firmId, "DELETE", "Fixed Asset", "", a.name, a.value, 0.0, "Cat: ${a.category} • RollbackPurch: ${deletedTxns.size}")
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(
-                                context,
-                                if (deletedTxns.isNotEmpty()) "Asset deleted (${deletedTxns.size} linked txn moved to Recycle Bin)" else "Asset deleted",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                                AppPrefs.removeReconciledTxnId(context, firmId, t.id)
+                                AppPrefs.recordAuditLog(context, firmId, "DELETE", t.type, t.no, t.partyName, t.total, 0.0, "Asset deleted (${a.name}) • Date: ${t.date}")
+                            }
+                            AppPrefs.recordAuditLog(context, firmId, "DELETE", "Fixed Asset", "", a.name, a.value, 0.0, "Cat: ${a.category} • RollbackPurch: ${deletedTxns.size}")
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(
+                                    context,
+                                    if (deletedTxns.isNotEmpty()) "Asset deleted (${deletedTxns.size} linked txn moved to Recycle Bin)" else "Asset deleted",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(context, "Asset delete failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                            }
                         }
                     }
-                    deletingAsset = null
                 }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { deletingAsset = null }) { Text("Cancel") } }
@@ -925,7 +1090,17 @@ fun DeskCrudManagerSheet(
                             godowns.forEach { g -> DropdownMenuItem(text = { Text(g.name) }, onClick = { toG = g; toExp = false }) }
                         }
                     }
-                    OutlinedTextField(value = qtyText, onValueChange = { qtyText = it }, label = { Text("Transfer Qty (${selItem.unit})") }, singleLine = true)
+                    val defGdnName = godowns.firstOrNull()?.name.orEmpty()
+                    val availFromG = AccountingEngine.computeAvailableGodownStock(
+                        selItem.godownStocksJson, selItem.stock, fromG.name, defGdnName
+                    )
+                    Text(
+                        "Available in ${fromG.name}: ${AccountingEngine.formatQtyCompact4(availFromG)} ${selItem.unit}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (availFromG <= 0.0) SaleRed else SuccessGreen
+                    )
+                    OutlinedTextField(value = qtyText, onValueChange = { qtyText = it }, label = { Text("Transfer Qty (${selItem.unit})") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                 }
             },
             confirmButton = {
@@ -934,15 +1109,67 @@ fun DeskCrudManagerSheet(
                         Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
                         return@Button
                     }
-                    val q = qtyText.toDoubleOrNull() ?: 0.0
-                    if (q > 0 && fromG.id != toG.id) {
+                    val q = AccountingEngine.parseFiniteDoubleOrNull(qtyText)
+                    if (q == null || q <= 0.0) {
+                        Toast.makeText(context, "Valid Transfer Qty (> 0) dalein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    if (fromG.id == toG.id) {
+                        Toast.makeText(context, "From aur To godown alag select karein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    val defGdnName = godowns.firstOrNull()?.name.orEmpty()
+                    val availFromG = AccountingEngine.computeAvailableGodownStock(
+                        selItem.godownStocksJson, selItem.stock, fromG.name, defGdnName
+                    )
+                    if (q > availFromG + 0.0001) {
+                        pendingLowGodownXfer = Triple(selItem, fromG.name to toG.name, q to availFromG)
+                        return@Button
+                    }
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            AccountingEngine.createGodownTransfer(db, firmId, selItem, fromG.name, toG.name, q, today)
+                            AppPrefs.recordAuditLog(context, firmId, "EDIT", "Godown Transfer", "", "${fromG.name} → ${toG.name}", 0.0, q, "Item: ${selItem.name} • Qty: $q ${selItem.unit} • Date: $today")
+                            withContext(Dispatchers.Main) {
+                                showGodownTransfer = false
+                                Toast.makeText(context, "Transferred $q ${selItem.unit} to ${toG.name}", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(context, "Transfer failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }) { Text("Transfer") }
+            },
+            dismissButton = { TextButton(onClick = { showGodownTransfer = false }) { Text("Cancel") } }
+        )
+    }
+
+    pendingLowGodownXfer?.let { (xItem, route, qtys) ->
+        val (fromName, toName) = route
+        val (reqQty, availQty) = qtys
+        val afterQty = availQty - reqQty
+        AlertDialog(
+            onDismissRequest = { pendingLowGodownXfer = null },
+            title = { Text("Low Stock in $fromName", fontWeight = FontWeight.Bold, color = WarningOrange) },
+            text = {
+                Text(
+                    "${xItem.name}: $fromName me sirf ${AccountingEngine.formatQtyCompact4(availQty)} ${xItem.unit} available hai. ${AccountingEngine.formatQtyCompact4(reqQty)} ${xItem.unit} transfer karne par $fromName ka stock ${AccountingEngine.formatQtyCompact4(afterQty)} ho jayega. Continue karein?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = WarningOrange),
+                    onClick = {
+                        pendingLowGodownXfer = null
                         scope.launch(Dispatchers.IO) {
                             try {
-                                AccountingEngine.createGodownTransfer(db, firmId, selItem, fromG.name, toG.name, q, today)
-                                AppPrefs.recordAuditLog(context, firmId, "EDIT", "Godown Transfer", "", "${fromG.name} → ${toG.name}", 0.0, q, "Item: ${selItem.name} • Qty: $q ${selItem.unit} • Date: $today")
+                                AccountingEngine.createGodownTransfer(db, firmId, xItem, fromName, toName, reqQty, today)
+                                AppPrefs.recordAuditLog(context, firmId, "EDIT", "Godown Transfer", "", "$fromName → $toName", 0.0, reqQty, "Item: ${xItem.name} • Qty: $reqQty ${xItem.unit} • LowStockOverride • Date: $today")
                                 withContext(Dispatchers.Main) {
                                     showGodownTransfer = false
-                                    Toast.makeText(context, "Transferred $q ${selItem.unit} to ${toG.name}", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Transferred $reqQty ${xItem.unit} to $toName", Toast.LENGTH_SHORT).show()
                                 }
                             } catch (e: Exception) {
                                 withContext(Dispatchers.Main) {
@@ -951,9 +1178,11 @@ fun DeskCrudManagerSheet(
                             }
                         }
                     }
-                }) { Text("Transfer") }
+                ) { Text("Transfer Anyway") }
             },
-            dismissButton = { TextButton(onClick = { showGodownTransfer = false }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(onClick = { pendingLowGodownXfer = null }) { Text("Cancel") }
+            }
         )
     }
 }
