@@ -1870,7 +1870,7 @@ private fun ReportBuildContext.buildItemStockReports(): ReportDataset? {
             var totQty = 0.0
             rangedTxns.forEach { t ->
                 safeParseLines(t.itemsJson).forEach { l ->
-                    if (l.batchNo.isNotBlank() || l.mfgDate.isNotBlank()) {
+                    if (!l.batchNo.isNullOrBlank() || !l.mfgDate.isNullOrBlank()) {
                         totQty += l.qty
                         rows.add(listOf(t.date, "${t.type} #${t.no}", l.name, l.batchNo.ifBlank { "-" }, l.mfgDate.ifBlank { "-" }, "${r0(l.qty)} ${l.unit}", r2(l.total)))
                     }

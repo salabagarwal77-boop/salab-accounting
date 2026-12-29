@@ -969,7 +969,7 @@ fun PaymentEntryDialog(
                                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                     Text("Settle ₹", fontSize = 10.5.sp, color = BrandBlue, fontWeight = FontWeight.SemiBold)
                                                     Surface(
-                                                        color = Color.White,
+                                                        color = CardWhite,
                                                         shape = RoundedCornerShape(5.dp),
                                                         border = BorderStroke(1.dp, if (isOverDue) WarningOrange else BrandBlue.copy(alpha = 0.6f)),
                                                         modifier = Modifier.width(88.dp).height(28.dp)
@@ -1286,7 +1286,7 @@ fun AddItemToBillScreen(
     val unitChoices = remember(matchedItem?.id) {
         val list = mutableListOf<String>()
         matchedItem?.let { m ->
-            if (m.unit.isNotBlank()) list.add(m.unit)
+            if (!m.unit.isNullOrBlank()) list.add(m.unit)
             if (m.secUnit.isNotBlank() && list.none { it.equals(m.secUnit, ignoreCase = true) }) list.add(m.secUnit)
         }
         COMMON_UNITS.forEach { u ->
@@ -1525,9 +1525,9 @@ fun AddItemToBillScreen(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = {
                         IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
                     },
@@ -1552,7 +1552,7 @@ fun AddItemToBillScreen(
             }
         },
         bottomBar = {
-            Surface(color = Color.White, shadowElevation = 10.dp) {
+            Surface(color = CardWhite, shadowElevation = 10.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
                     Row(
@@ -1599,7 +1599,7 @@ fun AddItemToBillScreen(
         ) {
             // Top Form White Card
             Surface(
-                color = Color.White,
+                color = CardWhite,
                 shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.dp, BorderSubtle),
                 modifier = Modifier.fillMaxWidth()
@@ -2036,7 +2036,7 @@ fun AddItemToBillScreen(
                                                     }
                                                 }
                                                 Surface(
-                                                    color = Color.White,
+                                                    color = CardWhite,
                                                     shape = RoundedCornerShape(9.dp),
                                                     border = BorderStroke(1.dp, BorderSubtle),
                                                     modifier = Modifier.width(78.dp).height(36.dp)
@@ -2169,7 +2169,7 @@ fun AddItemToBillScreen(
                 }
             }
 
-            if (itemCfg.showBatchField) Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+            if (itemCfg.showBatchField) Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2221,7 +2221,7 @@ private fun TransportationDetailsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color.White
+        containerColor = CardWhite
     ) {
         Column(
             modifier = Modifier
@@ -2702,9 +2702,9 @@ fun InvoiceEntrySheet(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = {
                         IconButton(onClick = {
                             if (!isViewMode && genSettings.warnUnsavedChanges && lines.isNotEmpty()) showUnsavedDialog = true
@@ -2774,7 +2774,7 @@ fun InvoiceEntrySheet(
             }
         },
         bottomBar = {
-            Surface(color = Color.White, shadowElevation = 10.dp) {
+            Surface(color = CardWhite, shadowElevation = 10.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
                     if (isViewMode) {
@@ -2870,7 +2870,7 @@ fun InvoiceEntrySheet(
         ) {
             // 1. Invoice No. | Date Header Card
             item {
-                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
@@ -2934,7 +2934,7 @@ fun InvoiceEntrySheet(
 
             // 2. Party Balance + Customer Name * + E-Way Bill No.
             item {
-                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -3052,7 +3052,7 @@ fun InvoiceEntrySheet(
 
             // 3. Executive "Billed Items | Rate incl. tax v" Banner + Item Cards + "+ Add Items" Button
             item {
-                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -3095,7 +3095,7 @@ fun InvoiceEntrySheet(
 
                                 if (txnSettings.allowInclusiveTaxToggle) Box {
                                     Surface(
-                                        color = Color.White,
+                                        color = CardWhite,
                                         shape = RoundedCornerShape(8.dp),
                                         border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.25f)),
                                         modifier = Modifier.clickable(enabled = !isViewMode) { taxDropdownExpanded = true }
@@ -3172,7 +3172,7 @@ fun InvoiceEntrySheet(
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Row(modifier = Modifier.weight(1f).padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                        Surface(color = Color.White, shape = RoundedCornerShape(4.dp), border = BorderStroke(1.dp, Color(0xFFE2E8F0))) {
+                                                        Surface(color = CardWhite, shape = RoundedCornerShape(4.dp), border = BorderStroke(1.dp, Color(0xFFE2E8F0))) {
                                                             Text(
                                                                 "#${idx + 1}",
                                                                 fontSize = 11.sp,
@@ -3209,7 +3209,7 @@ fun InvoiceEntrySheet(
                                                 }
 
                                                 // Show multi-selected sizes / description cleanly right under title!
-                                                if (l.description.isNotBlank()) {
+                                                if (!l.description.isNullOrBlank()) {
                                                     Text(
                                                         l.description,
                                                         fontSize = 11.5.sp,
@@ -3218,19 +3218,19 @@ fun InvoiceEntrySheet(
                                                         lineHeight = 15.sp
                                                     )
                                                 }
-                                                if (l.freeQty > 0.0 || l.countVal.isNotBlank()) {
+                                                if (l.freeQty > 0.0 || !l.countVal.isNullOrBlank()) {
                                                     Text(buildString {
                                                         if (l.freeQty > 0.0) append("Free Qty: ${fmtCleanNum(l.freeQty)} ${l.unit}${if (!l.freeVariantName.isNullOrBlank()) " (${l.freeVariantName})" else ""}")
-                                                        if (l.freeQty > 0.0 && l.countVal.isNotBlank()) append(" • ")
-                                                        if (l.countVal.isNotBlank()) append("${txnSettings.countLabel.ifBlank { "Count" }}: ${l.countVal}")
+                                                        if (l.freeQty > 0.0 && !l.countVal.isNullOrBlank()) append(" • ")
+                                                        if (!l.countVal.isNullOrBlank()) append("${txnSettings.countLabel.ifBlank { "Count" }}: ${l.countVal}")
                                                     }, fontSize = 10.5.sp, color = SuccessGreen, fontWeight = FontWeight.Medium)
                                                 }
-                                                if (l.batchNo.isNotBlank() || l.mfgDate.isNotBlank()) {
+                                                if (!l.batchNo.isNullOrBlank() || !l.mfgDate.isNullOrBlank()) {
                                                     Text(
                                                         buildString {
-                                                            if (l.batchNo.isNotBlank()) append("Batch: ${l.batchNo}")
-                                                            if (l.batchNo.isNotBlank() && l.mfgDate.isNotBlank()) append(" • ")
-                                                            if (l.mfgDate.isNotBlank()) append("Mfg: ${l.mfgDate}")
+                                                            if (!l.batchNo.isNullOrBlank()) append("Batch: ${l.batchNo}")
+                                                            if (!l.batchNo.isNullOrBlank() && !l.mfgDate.isNullOrBlank()) append(" • ")
+                                                            if (!l.mfgDate.isNullOrBlank()) append("Mfg: ${l.mfgDate}")
                                                         },
                                                         fontSize = 10.5.sp,
                                                         color = TextMuted
@@ -3301,7 +3301,7 @@ fun InvoiceEntrySheet(
 
             // 4. Discount & Charges + Total Amount + Received + Balance Due Card
             item {
-                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -3320,7 +3320,7 @@ fun InvoiceEntrySheet(
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.8f)),
-                                    color = Color.White,
+                                    color = CardWhite,
                                     modifier = Modifier.weight(1f).height(42.dp)
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxSize()) {
@@ -3358,7 +3358,7 @@ fun InvoiceEntrySheet(
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                                    color = Color.White,
+                                    color = CardWhite,
                                     modifier = Modifier.weight(1f).height(42.dp)
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxSize()) {
@@ -3577,7 +3577,7 @@ fun InvoiceEntrySheet(
 
             // 5. Payment Type, No. of copies, State of Supply, Transportation Details
             item {
-                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -3865,7 +3865,7 @@ fun InvoiceEntrySheet(
 
             // 6. Optional Due Date & Note
             item {
-                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = dueDate,

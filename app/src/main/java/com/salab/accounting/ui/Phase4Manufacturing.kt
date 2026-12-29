@@ -423,9 +423,9 @@ fun ManufacturingSheet(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = {
                         IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
                     },
@@ -566,7 +566,7 @@ fun ManufacturingSheet(
                     Spacer(Modifier.height(6.dp))
 
                     if (bomGroups.isEmpty()) {
-                        Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(
                                 modifier = Modifier.padding(24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -914,7 +914,7 @@ fun ManufacturingSheet(
                     Spacer(Modifier.height(6.dp))
 
                     if (prodGroups.isEmpty()) {
-                        Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(
                                 modifier = Modifier.padding(24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1296,9 +1296,9 @@ fun BomFormulaEditorScreen(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = {
                         IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
                     },
@@ -1342,7 +1342,7 @@ fun BomFormulaEditorScreen(
             }
         },
         bottomBar = {
-            Surface(color = Color.White, shadowElevation = 10.dp) {
+            Surface(color = CardWhite, shadowElevation = 10.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
                     Row(
@@ -1439,7 +1439,7 @@ fun BomFormulaEditorScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Finished Good & Variant Card
-            Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
@@ -1656,7 +1656,7 @@ fun BomFormulaEditorScreen(
                 }
             }
             if (mats.isEmpty()) {
-                Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                     Text("Koi raw material add nahi hai. '+ Add More' dabayein.", fontSize = 12.sp, color = TextMuted, modifier = Modifier.padding(16.dp))
                 }
             } else {
@@ -1691,7 +1691,7 @@ fun BomFormulaEditorScreen(
             }
 
             if (extras.isEmpty()) {
-                Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                     Text("Labour, Stitching ya Packing jaisi additional cost '+ Add More' se add karein.", fontSize = 12.sp, color = TextMuted, modifier = Modifier.padding(16.dp))
                 }
             } else {
@@ -1731,7 +1731,7 @@ fun BomFormulaEditorScreen(
         ModalBottomSheet(
             onDismissRequest = { showCopyFromMenu = false },
             sheetState = copySheetState,
-            containerColor = Color.White
+            containerColor = CardWhite
         ) {
             Column(
                 modifier = Modifier
@@ -1793,7 +1793,7 @@ fun BomFormulaEditorScreen(
                             val isCurrentProduct = curFgKey != null && curFgKey == grp.key
                             val isExp = copyFiltering || copyGroups.size == 1 || (copyExpanded[grp.key] == true)
                             Surface(
-                                color = Color.White,
+                                color = CardWhite,
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, if (isExp || isCurrentProduct) BrandBlue.copy(alpha = 0.4f) else Color(0xFFE2E8F0)),
                                 modifier = Modifier.fillMaxWidth()
@@ -2330,9 +2330,9 @@ fun ManufacturingProduceScreen(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = {
                         IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
                     },
@@ -2374,7 +2374,7 @@ fun ManufacturingProduceScreen(
             }
         },
         bottomBar = {
-            Surface(color = Color.White, shadowElevation = 10.dp) {
+            Surface(color = CardWhite, shadowElevation = 10.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
                     Box(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 9.dp)) {
@@ -2535,7 +2535,7 @@ fun ManufacturingProduceScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Top White Section: Item Heading, Variant Selector, Quantity, Unit, Date (matches 1000179882.jpg!)
-            Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp)) {
+            Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         "Manufacturing ${selectedFg?.name?.uppercase() ?: ""}${if (selectedVariant.isNotBlank()) " ($selectedVariant)" else ""}",
@@ -2789,7 +2789,7 @@ fun ManufacturingProduceScreen(
                     }
                 }
                 if (scaledMats.isEmpty()) {
-                    Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Text("Koi raw material add nahi hai. '+ Add More' se raw material dalein.", fontSize = 12.sp, color = TextMuted, modifier = Modifier.padding(16.dp))
                     }
                 } else {
@@ -2841,7 +2841,7 @@ fun ManufacturingProduceScreen(
                 val costOnlySum = scaledExtras.filter { it.amount > 0.009 && AccountingEngine.resolveExtraPayMode(it, payMode) == "Cost Only" }.sumOf { it.amount }
 
                 Surface(
-                    color = Color.White,
+                    color = CardWhite,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, BrandBlueLight),
                     modifier = Modifier.fillMaxWidth()
@@ -3029,7 +3029,7 @@ fun ManufacturingProduceScreen(
             }
 
             Surface(
-                color = Color.White,
+                color = CardWhite,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, BorderSubtle),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
@@ -3329,7 +3329,7 @@ private fun MfgRawMaterialCard(
     onDelete: () -> Unit
 ) {
     Surface(
-        color = Color.White,
+        color = CardWhite,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, BorderSubtle),
         modifier = Modifier.fillMaxWidth().clickable(onClick = onEdit)
@@ -3407,7 +3407,7 @@ private fun MfgExtraCostCard(
         else -> Triple(SurfaceTonal, TextMuted, "Default on batch")
     }
     Surface(
-        color = Color.White,
+        color = CardWhite,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, BorderSubtle),
         modifier = Modifier.fillMaxWidth().clickable(onClick = onEdit)

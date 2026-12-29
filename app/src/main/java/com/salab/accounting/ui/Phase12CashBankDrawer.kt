@@ -160,7 +160,7 @@ fun SalabSideDrawerContent(
     val primaryTone = MaterialTheme.colorScheme.primary
     ModalDrawerSheet(
         modifier = Modifier.width(300.dp),
-        drawerContainerColor = Color.White
+        drawerContainerColor = CardWhite
     ) {
         Column(
             modifier = Modifier
@@ -183,7 +183,7 @@ fun SalabSideDrawerContent(
                     Surface(
                         modifier = Modifier.size(50.dp),
                         shape = RoundedCornerShape(14.dp),
-                        color = Color.White,
+                        color = CardWhite,
                         border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.5f))
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -203,7 +203,7 @@ fun SalabSideDrawerContent(
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
                             text = activeFirm?.name?.uppercase() ?: "ADD YOUR FIRM",
-                            color = Color.White,
+                            color = CardWhite,
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-0.2).sp,
@@ -232,7 +232,7 @@ fun SalabSideDrawerContent(
                             ) {
                                 Text(
                                     text = "Change Company ($firmsCount)",
-                                    color = Color.White,
+                                    color = CardWhite,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1
@@ -379,9 +379,9 @@ fun SalabSideDrawerContent(
                 val appVersionLabel = remember(context) {
                     try {
                         context.packageManager.getPackageInfo(context.packageName, 0)
-                            .versionName?.takeIf { it.isNotBlank() } ?: "1.0.0-phase110"
+                            .versionName?.takeIf { it.isNotBlank() } ?: "1.0.0-phase112"
                     } catch (_: Exception) {
-                        "1.0.0-phase110"
+                        "1.0.0-phase112"
                     }
                 }
                 Text("Version : $appVersionLabel", fontSize = 12.sp, color = TextMuted)
@@ -550,7 +550,7 @@ fun CompanySwitcherDialog(
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Box(
-                                        modifier = Modifier.size(36.dp).clip(CircleShape).background(Color.White),
+                                        modifier = Modifier.size(36.dp).clip(CircleShape).background(CardWhite),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         val logoBmp = logo
@@ -913,9 +913,9 @@ fun BusinessDashboardSheet(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
                     title = { Text("Business Dashboard", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 )
@@ -1082,9 +1082,9 @@ fun CashInHandSheet(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
                     title = {
                         if (searchOpen) {
@@ -1117,7 +1117,7 @@ fun CashInHandSheet(
             }
         },
         bottomBar = {
-            Surface(color = Color.White, shadowElevation = 10.dp) {
+            Surface(color = CardWhite, shadowElevation = 10.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
                     Row(
@@ -1189,7 +1189,7 @@ fun CashInHandSheet(
                             )
                         }
                         Surface(
-                            color = Color.White,
+                            color = CardWhite,
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.28f)),
                             modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).clickable {
@@ -1229,7 +1229,7 @@ fun CashInHandSheet(
 
             if (shown.isEmpty()) {
                 item {
-                    Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Box(modifier = Modifier.padding(32.dp), contentAlignment = Alignment.Center) {
                             Text("Abhi koi cash entry nahi hai", color = TextMuted, fontSize = 13.5.sp)
                         }
@@ -1238,7 +1238,7 @@ fun CashInHandSheet(
             } else {
                 items(shown, key = { it.first.id }) { (t, impact) ->
                     Surface(
-                        color = Color.White,
+                        color = CardWhite,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier.fillMaxWidth().clickable {
@@ -1509,9 +1509,9 @@ fun BankAccountsSheet(
         Scaffold(
             containerColor = canvasBg,
             topBar = {
-                Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                     TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
                         title = {
                             if (searchOpen) {
@@ -1544,7 +1544,7 @@ fun BankAccountsSheet(
                 }
             },
             bottomBar = {
-                Surface(color = Color.White, shadowElevation = 10.dp) {
+                Surface(color = CardWhite, shadowElevation = 10.dp) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
                         Row(
@@ -1587,7 +1587,7 @@ fun BankAccountsSheet(
             ) {
                 if (filteredBanks.isEmpty()) {
                     item {
-                        Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                        Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                             Box(modifier = Modifier.padding(36.dp), contentAlignment = Alignment.Center) {
                                 Text(
                                     if (banks.isEmpty()) "Koi bank account add nahi hai.\nNeeche 'Add Bank' button dabayein."
@@ -1604,7 +1604,7 @@ fun BankAccountsSheet(
                         val liveBal = calcBankLiveBalance(b, txns)
                         val isPrint = printingBankId == b.id
                         Surface(
-                            color = Color.White,
+                            color = CardWhite,
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, BorderSubtle),
                             modifier = Modifier.fillMaxWidth().clickable { selectedBankId = b.id }
@@ -1935,7 +1935,7 @@ private fun DepositWithdrawBottomSheet(
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color.White) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = CardWhite) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2038,9 +2038,9 @@ private fun BankDetailLedgerSheet(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
                     title = { Text("Bank Details", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark) },
                     actions = {
@@ -2075,7 +2075,7 @@ private fun BankDetailLedgerSheet(
         ) {
             // Bank Name Header Strip
             item {
-                Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
+                Surface(color = CardWhite, modifier = Modifier.fillMaxWidth()) {
                     Text(
                         bank.name,
                         fontSize = 16.sp,
@@ -2157,7 +2157,7 @@ private fun BankDetailLedgerSheet(
             if (shownEntries.isEmpty()) {
                 item {
                     Surface(
-                        color = Color.White,
+                        color = CardWhite,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
                     ) {
@@ -2169,7 +2169,7 @@ private fun BankDetailLedgerSheet(
             } else {
                 items(shownEntries, key = { it.first.id }) { (t, imp) ->
                     Surface(
-                        color = Color.White,
+                        color = CardWhite,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier
@@ -2916,9 +2916,9 @@ fun SettingsHubScreen(
     Scaffold(
         containerColor = if (selectedEntry == null) canvasBg else Color.White,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = {
                         IconButton(onClick = {
                             if (selectedEntry != null) {
@@ -2989,7 +2989,7 @@ fun SettingsHubScreen(
                 } else {
                     items(filteredItems, key = { it.key }) { entry ->
                         Surface(
-                            color = Color.White,
+                            color = CardWhite,
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, BorderSubtle),
                             modifier = Modifier.fillMaxWidth().clickable { activeSection = entry.key; searchOpen = false; searchQuery = "" }
@@ -3017,7 +3017,7 @@ fun SettingsHubScreen(
             }
         } else {
             Column(
-                modifier = Modifier.padding(padding).imePadding().fillMaxSize().background(Color.White).verticalScroll(rememberScrollState()).padding(bottom = 28.dp)
+                modifier = Modifier.padding(padding).imePadding().fillMaxSize().background(CardWhite).verticalScroll(rememberScrollState()).padding(bottom = 28.dp)
             ) {
                 when (selectedEntry.key) {
                     "general" -> {
@@ -4034,7 +4034,7 @@ private fun SettingsStepperRow(label: String, value: Int, minVal: Int, maxVal: I
 @Composable
 private fun SettingsComingSoonCard(sectionTitle: String) {
     Surface(
-        color = Color.White,
+        color = CardWhite,
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
         modifier = Modifier.fillMaxWidth()

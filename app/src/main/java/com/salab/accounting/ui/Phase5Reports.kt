@@ -111,9 +111,9 @@ fun ReportsAndExportsSheet(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark)
@@ -233,7 +233,7 @@ fun ReportsAndExportsSheet(
             if (searchQuery.isBlank()) {
                 item {
                     Surface(
-                        color = Color.White,
+                        color = CardWhite,
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.25f)),
                         modifier = Modifier.fillMaxWidth()
@@ -283,7 +283,7 @@ private fun ReportCategoryCard(
 ) {
     val primaryTone = MaterialTheme.colorScheme.primary
     Surface(
-        color = Color.White,
+        color = CardWhite,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, BorderSubtle),
         modifier = Modifier.fillMaxWidth()
@@ -396,9 +396,9 @@ private fun ReportDetailViewer(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark)
@@ -433,7 +433,7 @@ private fun ReportDetailViewer(
                                     .background(CaBadgeBlue)
                                     .padding(horizontal = 4.dp, vertical = 1.dp)
                             ) {
-                                Text("CA", color = Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("CA", color = CardWhite, fontSize = 8.5.sp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                     }
@@ -469,7 +469,7 @@ private fun ReportDetailViewer(
                             .padding(horizontal = 7.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("xls", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                        Text("xls", color = CardWhite, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
                     }
                 }
                 )
@@ -479,7 +479,7 @@ private fun ReportDetailViewer(
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
             // Date Preset & Range Bar (White)
-            Surface(color = Color.White, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+            Surface(color = CardWhite, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
                 Column {
                     HorizontalDivider(color = Color(0xFFE2E8F0))
                     Row(
@@ -579,7 +579,7 @@ private fun ReportDetailViewer(
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
                                 border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                                color = Color.White,
+                                color = CardWhite,
                                 modifier = Modifier.clickable { showFiltersSheet = true }
                             ) {
                                 Row(
@@ -636,7 +636,7 @@ private fun ReportDetailViewer(
                     if (def.needsParty) {
                         item {
                             Surface(
-                                color = Color.White,
+                                color = CardWhite,
                                 shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, BorderSubtle),
                                 modifier = Modifier.fillMaxWidth().clickable { showPartyPicker = true }
@@ -678,7 +678,7 @@ private fun ReportDetailViewer(
                     if (def.needsBank && banks.isNotEmpty()) {
                         item {
                             Surface(
-                                color = Color.White,
+                                color = CardWhite,
                                 shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, BorderSubtle),
                                 modifier = Modifier.fillMaxWidth().clickable { showBankPicker = true }
@@ -710,7 +710,7 @@ private fun ReportDetailViewer(
                     if (def.needsLoan && loans.isNotEmpty()) {
                         item {
                             Surface(
-                                color = Color.White,
+                                color = CardWhite,
                                 shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, BorderSubtle),
                                 modifier = Modifier.fillMaxWidth().clickable { showLoanPicker = true }
@@ -774,7 +774,7 @@ private fun ReportDetailViewer(
                                             try { Color(AndroidColor.parseColor(kpi.colorHex)) } catch (_: Exception) { BrandBlue }
                                         }
                                         Surface(
-                                            color = Color.White,
+                                            color = CardWhite,
                                             shape = RoundedCornerShape(14.dp),
                                             border = BorderStroke(1.dp, BorderSubtle),
                                             modifier = Modifier.weight(1f)
@@ -842,7 +842,7 @@ private fun ReportDetailViewer(
 
                         // Quick Multi-Format Download Strip
                         item {
-                            Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+                            Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -885,7 +885,7 @@ private fun ReportDetailViewer(
     // ---------- MODAL BOTTOM SHEETS ----------
 
     if (showExportSheet) {
-        ModalBottomSheet(onDismissRequest = { showExportSheet = false }, containerColor = Color.White) {
+        ModalBottomSheet(onDismissRequest = { showExportSheet = false }, containerColor = CardWhite) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -988,7 +988,7 @@ private fun ReportDetailViewer(
     }
 
     if (showFiltersSheet) {
-        ModalBottomSheet(onDismissRequest = { showFiltersSheet = false }, containerColor = Color.White) {
+        ModalBottomSheet(onDismissRequest = { showFiltersSheet = false }, containerColor = CardWhite) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1083,7 +1083,7 @@ private fun ReportDetailViewer(
         val matches = parties.filter {
             pQuery.isBlank() || it.name.contains(pQuery, true) || it.phone.contains(pQuery, true)
         }.sortedBy { it.name.lowercase() }
-        ModalBottomSheet(onDismissRequest = { showPartyPicker = false }, containerColor = Color.White) {
+        ModalBottomSheet(onDismissRequest = { showPartyPicker = false }, containerColor = CardWhite) {
             Column(
                 modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().heightIn(max = 480.dp).padding(horizontal = 16.dp).padding(bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1131,7 +1131,7 @@ private fun ReportDetailViewer(
     }
 
     if (showBankPicker) {
-        ModalBottomSheet(onDismissRequest = { showBankPicker = false }, containerColor = Color.White) {
+        ModalBottomSheet(onDismissRequest = { showBankPicker = false }, containerColor = CardWhite) {
             Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Select Bank Account", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextDark)
                 banks.forEach { b ->
@@ -1154,7 +1154,7 @@ private fun ReportDetailViewer(
     }
 
     if (showLoanPicker) {
-        ModalBottomSheet(onDismissRequest = { showLoanPicker = false }, containerColor = Color.White) {
+        ModalBottomSheet(onDismissRequest = { showLoanPicker = false }, containerColor = CardWhite) {
             Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Select Loan Account", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextDark)
                 Surface(
@@ -1213,7 +1213,7 @@ private fun ExportPillBtn(label: String, color: Color, modifier: Modifier = Modi
         modifier = modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)
     ) {
         Box(modifier = Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
-            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(label, color = CardWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }
 }
@@ -1261,7 +1261,7 @@ private fun ReportTableCard(dataset: ReportDataset) {
     }
 
     Surface(
-        color = Color.White,
+        color = CardWhite,
         shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, BorderSubtle),
         modifier = Modifier.fillMaxWidth()
@@ -1386,7 +1386,7 @@ private fun ReportTableCard(dataset: ReportDataset) {
             } else {
                 Row(modifier = Modifier.fillMaxWidth()) {
                     // Sticky Column 0
-                    Column(modifier = Modifier.width(pinW).background(Color.White)) {
+                    Column(modifier = Modifier.width(pinW).background(CardWhite)) {
                         val isNum0 = 0 in dataset.numericCols
                         Box(
                             modifier = Modifier.fillMaxWidth().height(hdrH).background(SurfaceTonal).padding(horizontal = 8.dp),
@@ -1530,7 +1530,7 @@ private fun StatementIllustration() {
             )
             repeat(4) { i ->
                 drawRoundRect(
-                    color = Color.White,
+                    color = CardWhite,
                     topLeft = Offset(w * 0.2f, h * (0.24f + i * 0.11f)),
                     size = Size(w * 0.36f, 6f),
                     cornerRadius = CornerRadius(3f, 3f)
@@ -1540,7 +1540,7 @@ private fun StatementIllustration() {
         // Front tilted sheet
         rotate(degrees = 10f, pivot = Offset(w * 0.6f, h * 0.52f)) {
             drawRoundRect(
-                color = Color.White,
+                color = CardWhite,
                 topLeft = Offset(w * 0.34f, h * 0.12f),
                 size = Size(w * 0.54f, h * 0.74f),
                 cornerRadius = CornerRadius(8f, 8f)

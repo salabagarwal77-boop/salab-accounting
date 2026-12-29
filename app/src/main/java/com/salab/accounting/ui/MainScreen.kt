@@ -264,6 +264,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         showTxnFilterSheet ||
         showAutoBackupDialog ||
         showPartyDialog ||
+        showItemDialog ||
         showFirmSettings ||
         showAddFirmDialog ||
         showPinDialog ||
@@ -292,6 +293,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             showAutoBackupDialog -> showAutoBackupDialog = false
             showCompanySwitcher -> showCompanySwitcher = false
             showPartyDialog -> { showPartyDialog = false; editingParty = null }
+            showItemDialog -> { showItemDialog = false; editingItem = null }
             showFirmSettings -> { showFirmSettings = false; editingFirmTarget = null }
             showAddFirmDialog -> showAddFirmDialog = false
             paymentDialogType != null -> paymentDialogType = null
@@ -617,7 +619,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                 val isPrimaryUnit = line.baseQty <= 0.0 || kotlin.math.abs(line.baseQty - line.qty) < 0.001
                                 if (isPrimaryUnit && line.itemId != 0L && line.rate > 0.0) {
                                     dao.getItemById(line.itemId)?.let { curItem ->
-                                        if (line.variantName.isNotBlank()) {
+                                        if (!line.variantName.isNullOrBlank()) {
                                             val updVars = parseVariants(curItem.variantsJson).map { v ->
                                                 if (v.name.equals(line.variantName, true)) {
                                                     if (itemCfgMain.wholesalePriceEnabled && v.wholeRate > 0.0) v.copy(wholeRate = line.rate) else v.copy(rate = line.rate)
@@ -1473,10 +1475,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             Scaffold(
                 containerColor = canvasBg,
                 topBar = {
-                    if (!isSearching) Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                    if (!isSearching) Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                         TopAppBar(
                             colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = Color.White,
+                                containerColor = CardWhite,
                                 titleContentColor = TextDark
                             ),
                             navigationIcon = {
@@ -1552,7 +1554,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     }
                 },
                 bottomBar = {
-                    if (!isSearching) Surface(color = Color.White, shadowElevation = 10.dp) {
+                    if (!isSearching) Surface(color = CardWhite, shadowElevation = 10.dp) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
                             Row(
@@ -1617,7 +1619,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 Column(modifier = Modifier.padding(padding).imePadding().fillMaxSize()) {
                     // Compact Tabs + Search pinned; collapses TopAppBar/cards/bottomBar while searching so results stay above keyboard
                     if (activeFirm != null) {
-                        Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                        Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (isSearching) 6.dp else 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1968,7 +1970,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                     }
                                     if (filtered.isEmpty()) {
                                         item(key = "empty_parties") {
-                                            Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                            Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                                                 Column(
                                                     modifier = Modifier.padding(24.dp),
                                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -2117,7 +2119,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                     }
                                     if (filtered.isEmpty()) {
                                         item(key = "empty_items") {
-                                            Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                            Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                                                 Column(
                                                     modifier = Modifier.padding(24.dp),
                                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -2305,7 +2307,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                     }
                                     if (filtered.isEmpty()) {
                                         item(key = "empty_txns") {
-                                            Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                            Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                                                 Column(
                                                     modifier = Modifier.padding(24.dp),
                                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -3555,7 +3557,7 @@ private fun TxnTypeFilterBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color.White
+        containerColor = CardWhite
     ) {
         Column(
             modifier = Modifier
@@ -3625,7 +3627,7 @@ private fun QuickAddBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color.White
+        containerColor = CardWhite
     ) {
         Column(
             modifier = Modifier

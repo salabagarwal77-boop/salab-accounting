@@ -516,9 +516,9 @@ fun TransactionDetailEditSheet(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
                     title = { Text("${txn.type} #${txn.no}", fontWeight = FontWeight.ExtraBold, fontSize = 16.5.sp, letterSpacing = (-0.2).sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
@@ -1138,9 +1138,9 @@ fun RateCardEditorSheet(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) } },
                     title = { Text("Rate Card", fontWeight = FontWeight.ExtraBold, fontSize = 17.5.sp, letterSpacing = (-0.2).sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     actions = {
@@ -1213,7 +1213,7 @@ fun RateCardEditorSheet(
                             )
 
                             Surface(
-                                color = Color.White,
+                                color = CardWhite,
                                 shape = RoundedCornerShape(10.dp),
                                 shadowElevation = 1.dp,
                                 border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
@@ -1228,10 +1228,10 @@ fun RateCardEditorSheet(
                                             .padding(horizontal = 10.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Size", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(1.25f))
-                                        Text("Rate (₹)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.78f).padding(end = 6.dp))
-                                        Text("Packing", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(0.95f))
-                                        Text("Remarks", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(1.05f))
+                                        Text("Size", color = CardWhite, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(1.25f))
+                                        Text("Rate (₹)", color = CardWhite, fontWeight = FontWeight.Bold, fontSize = 11.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.78f).padding(end = 6.dp))
+                                        Text("Packing", color = CardWhite, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(0.95f))
+                                        Text("Remarks", color = CardWhite, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(1.05f))
                                     }
 
                                     sec.items.forEachIndexed { blkIdx, blk ->

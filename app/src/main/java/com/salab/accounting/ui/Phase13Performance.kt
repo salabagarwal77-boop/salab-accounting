@@ -99,7 +99,7 @@ private fun PerfDatePresetBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    color = Color.White,
+                    color = CardWhite,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, BorderSubtle),
                     modifier = Modifier.weight(1f).clickable {
@@ -119,7 +119,7 @@ private fun PerfDatePresetBar(
                     }
                 }
                 Surface(
-                    color = Color.White,
+                    color = CardWhite,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, BorderSubtle),
                     modifier = Modifier.weight(1f).clickable {
@@ -146,7 +146,7 @@ private fun PerfDatePresetBar(
 @Composable
 private fun PerfMiniStat(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
     Surface(
-        color = Color.White,
+        color = CardWhite,
         shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, BorderSubtle),
         modifier = modifier
@@ -304,9 +304,9 @@ fun PartyPerformanceSheet(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark)
@@ -389,7 +389,7 @@ fun PartyPerformanceSheet(
             // Customers / Suppliers Toggle
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White).padding(4.dp),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CardWhite).padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val custSel = mode == "customers"
@@ -443,7 +443,7 @@ fun PartyPerformanceSheet(
                                     Text(bestCustomer.partyName, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Surface(color = Color(0xFF92400E), shape = RoundedCornerShape(10.dp)) {
-                                    Text("${bestCustomer.performanceScore}/100", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
+                                    Text("${bestCustomer.performanceScore}/100", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = CardWhite, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -549,7 +549,7 @@ fun PartyPerformanceSheet(
 
             if (shownRows.isEmpty()) {
                 item {
-                    Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                         Box(modifier = Modifier.padding(32.dp), contentAlignment = Alignment.Center) {
                             Text("Selected period/filter me koi party data nahi mila.", color = TextMuted, fontSize = 13.sp)
                         }
@@ -558,7 +558,7 @@ fun PartyPerformanceSheet(
             } else {
                 itemsIndexed(shownRows, key = { _, r -> "${r.partyId}_${r.partyName.trim().lowercase(Locale.US)}" }) { idx, r ->
                     Surface(
-                        color = Color.White,
+                        color = CardWhite,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, if (idx == 0 && mode == "customers" && r.performanceScore > 0) Color(0xFFFCD34D) else BorderSubtle),
                         modifier = Modifier.fillMaxWidth().clickable { selectedRow = r }
@@ -619,7 +619,7 @@ fun PartyPerformanceSheet(
     }
 
     selectedRow?.let { r ->
-        ModalBottomSheet(onDismissRequest = { selectedRow = null }, containerColor = Color.White) {
+        ModalBottomSheet(onDismissRequest = { selectedRow = null }, containerColor = CardWhite) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -774,9 +774,9 @@ fun ItemPerformanceSheet(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark)
@@ -867,7 +867,7 @@ fun ItemPerformanceSheet(
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Surface(color = Color.White, shape = CircleShape, modifier = Modifier.size(34.dp)) {
+                                Surface(color = CardWhite, shape = CircleShape, modifier = Modifier.size(34.dp)) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(Icons.Default.Star, null, tint = SuccessGreen, modifier = Modifier.size(20.dp))
                                     }
@@ -877,7 +877,7 @@ fun ItemPerformanceSheet(
                                     Text(bestItem.itemName, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Surface(color = SuccessGreen, shape = RoundedCornerShape(10.dp)) {
-                                    Text("${bestItem.performanceScore}/100", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
+                                    Text("${bestItem.performanceScore}/100", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = CardWhite, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -973,7 +973,7 @@ fun ItemPerformanceSheet(
 
             if (shownRows.isEmpty()) {
                 item {
-                    Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                         Box(modifier = Modifier.padding(32.dp), contentAlignment = Alignment.Center) {
                             Text("Selected period/filter me koi item data nahi mila.", color = TextMuted, fontSize = 13.sp)
                         }
@@ -982,7 +982,7 @@ fun ItemPerformanceSheet(
             } else {
                 itemsIndexed(shownRows, key = { _, r -> "${r.itemId}_${r.itemName.trim().lowercase(Locale.US)}" }) { idx, r ->
                     Surface(
-                        color = Color.White,
+                        color = CardWhite,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, if (idx == 0 && r.performanceScore > 0) SuccessGreen.copy(alpha = 0.5f) else BorderSubtle),
                         modifier = Modifier.fillMaxWidth().clickable { selectedRow = r }
@@ -1034,7 +1034,7 @@ fun ItemPerformanceSheet(
     }
 
     selectedRow?.let { r ->
-        ModalBottomSheet(onDismissRequest = { selectedRow = null }, containerColor = Color.White) {
+        ModalBottomSheet(onDismissRequest = { selectedRow = null }, containerColor = CardWhite) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

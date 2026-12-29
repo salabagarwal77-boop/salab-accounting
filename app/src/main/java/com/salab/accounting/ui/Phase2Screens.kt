@@ -451,7 +451,7 @@ private fun PartyPendingBillsCard(
     val visibleBills = if (showAllRows) filteredBills else filteredBills.take(5)
 
     Surface(
-        color = Color.White,
+        color = CardWhite,
         shape = RoundedCornerShape(14.dp),
         shadowElevation = 1.dp,
         border = BorderStroke(1.dp, BrandBlueLight),
@@ -836,9 +836,9 @@ fun PartyDetailsSheet(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = {
                         IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
                     },
@@ -884,7 +884,7 @@ fun PartyDetailsSheet(
         bottomBar = {
             if (onTakePayment != null || onAddSale != null || onQuickVoucher != null) {
                 val isPayableParty = party.bal < 0.0
-                Surface(color = Color.White, shadowElevation = 10.dp) {
+                Surface(color = CardWhite, shadowElevation = 10.dp) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
                         Row(
@@ -929,7 +929,7 @@ fun PartyDetailsSheet(
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Icon(Icons.Default.Add, contentDescription = "All Entries", tint = Color.White, modifier = Modifier.size(18.dp))
-                                    Text("All", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = Color.White, maxLines = 1, softWrap = false)
+                                    Text("All", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = CardWhite, maxLines = 1, softWrap = false)
                                 }
                             }
                             Button(
@@ -961,7 +961,7 @@ fun PartyDetailsSheet(
         ) {
             item {
                 Surface(
-                    color = Color.White,
+                    color = CardWhite,
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, BorderSubtle),
                     modifier = Modifier.fillMaxWidth()
@@ -1133,7 +1133,7 @@ fun PartyDetailsSheet(
             if (onTakePayment != null || onAddSale != null || onQuickVoucher != null) {
                 item(key = "party_quick_entry_strip") {
                     Surface(
-                        color = Color.White,
+                        color = CardWhite,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier.fillMaxWidth()
@@ -1204,7 +1204,7 @@ fun PartyDetailsSheet(
             }
 
             item {
-                Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1278,7 +1278,7 @@ fun PartyDetailsSheet(
                     var rowMenuExpanded by remember { mutableStateOf(false) }
                     val isPayment = t.type == "Payment-In" || t.type == "Payment-Out"
                     Surface(
-                        color = Color.White,
+                        color = CardWhite,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier
@@ -1381,7 +1381,7 @@ fun PartyDetailsSheet(
         ModalBottomSheet(
             onDismissRequest = { showPartyQuickSheet = false },
             sheetState = partySheetState,
-            containerColor = Color.White
+            containerColor = CardWhite
         ) {
             Column(
                 modifier = Modifier
@@ -1498,7 +1498,7 @@ fun ItemDetailsSheet(
                 val vqMap = l.variantQtys
                 val vDesc = when {
                     !vqMap.isNullOrEmpty() -> vqMap.entries.filter { it.value > 0.0 }.joinToString(", ") { "${it.key}:${fmtItemNum(it.value)}" }
-                    l.variantName.isNotBlank() -> l.variantName
+                    !l.variantName.isNullOrBlank() -> l.variantName
                     else -> ""
                 }
                 val titleStr = if (t.type == "Quotation") "Estimate/Quotation" else t.type
@@ -1607,9 +1607,9 @@ fun ItemDetailsSheet(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = {
                         IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
                     },
@@ -1625,7 +1625,7 @@ fun ItemDetailsSheet(
                                 .padding(horizontal = 8.dp, vertical = 5.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("xls", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                            Text("xls", color = CardWhite, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
                         }
                         IconButton(onClick = onEditItem) {
                             Icon(Icons.Default.Edit, contentDescription = "Edit Item", tint = primaryTone)
@@ -1660,7 +1660,7 @@ fun ItemDetailsSheet(
             }
         },
         bottomBar = {
-            Surface(color = Color.White, shadowElevation = 10.dp) {
+            Surface(color = CardWhite, shadowElevation = 10.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
                     Row(
@@ -1699,7 +1699,7 @@ fun ItemDetailsSheet(
         ) {
             // Top Item Summary Card
             item {
-                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1800,7 +1800,7 @@ fun ItemDetailsSheet(
             // Variant-wise Stock & Quick Actions Card (ONLY when item has variants!)
             if (variants.isNotEmpty()) {
                 item {
-                    Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+                    Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1875,7 +1875,7 @@ fun ItemDetailsSheet(
 
             if (ledgerRows.isEmpty()) {
                 item {
-                    Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Surface(color = CardWhite, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Box(modifier = Modifier.padding(28.dp), contentAlignment = Alignment.Center) {
                             Text("Abhi is item ka koi stock movement nahi hai.", color = TextMuted, fontSize = 13.sp)
                         }
@@ -1884,7 +1884,7 @@ fun ItemDetailsSheet(
             } else {
                 items(ledgerRows) { row ->
                     Surface(
-                        color = Color.White,
+                        color = CardWhite,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier
@@ -2176,9 +2176,9 @@ fun ItemEditorScreen(
     Scaffold(
         containerColor = canvasBg,
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardWhite)) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite),
                     navigationIcon = {
                         IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextDark) }
                     },
@@ -2188,7 +2188,7 @@ fun ItemEditorScreen(
             }
         },
         bottomBar = {
-            Surface(color = Color.White, shadowElevation = 10.dp) {
+            Surface(color = CardWhite, shadowElevation = 10.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
                     Row(
@@ -2237,7 +2237,7 @@ fun ItemEditorScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Product / Services Switch Card
-            Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (itemCfg.itemType == "Products and Services") {
                         Row(
@@ -2332,7 +2332,7 @@ fun ItemEditorScreen(
                 }
             }
 
-            Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, BorderSubtle), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when (activeTab) {
                         "general" -> {
@@ -3129,7 +3129,7 @@ fun ItemStockHistoryDialog(
                 val vqMap = l.variantQtys
                 val vStr = when {
                     !vqMap.isNullOrEmpty() -> " [${vqMap.entries.filter { it.value > 0 }.joinToString(",") { "${it.key}:${fmtItemNum(it.value)}" }}]"
-                    l.variantName.isNotBlank() -> " [${l.variantName}]"
+                    !l.variantName.isNullOrBlank() -> " [${l.variantName}]"
                     else -> ""
                 }
                 list.add(Triple(t.date, "${t.type} #${t.no} • ${t.partyName}$vStr", if (l.freeQty > 0.0) "$sign${fmtItemNum(l.qty)} (+${fmtItemNum(l.freeQty)} Free) ${l.unit}" else "$sign${fmtItemNum(l.qty)} ${l.unit}"))
