@@ -44,6 +44,18 @@ object AccountingEngine {
 
     fun round2(value: Double): Double = round(value * 100.0) / 100.0
 
+    /**
+     * Compact 4-decimal quantity formatter shared across Manufacturing UI & Production Slips.
+     * Guarded against NaN / Infinity and normalizes -0.0 to "0".
+     */
+    fun formatQtyCompact4(v: Double): String {
+        if (!v.isFinite()) return "0"
+        val clean = round(v * 10000.0) / 10000.0
+        val norm = if (abs(clean) < 1e-9) 0.0 else clean
+        return if (norm % 1.0 == 0.0) "%.0f".format(Locale.US, norm)
+        else "%.4f".format(Locale.US, norm).trimEnd('0').trimEnd('.')
+    }
+
     fun parseFiniteDoubleOrNull(raw: String): Double? {
         val clean = raw.trim()
         if (clean.isEmpty() || clean == "." || clean == "-" || clean == "+") return null
@@ -508,6 +520,78 @@ object AccountingEngine {
         val negativeVariantItems: List<Pair<ItemEntity, List<String>>> = emptyList()
     )
 
+    data class BankRefCounts(
+        val directAdjustTransferCount: Int = 0,
+        val otherTxnCount: Int = 0,
+        val chequeCount: Int = 0,
+        val bomCount: Int = 0,
+        val productionCount: Int = 0
+    ) {
+        val totalOtherRefs: Int get() = otherTxnCount + chequeCount + bomCount + productionCount
+        val totalAllRefs: Int get() = directAdjustTransferCount + totalOtherRefs
+    }
+
+    /**
+     * Counts all references to a bank account across transactions, cheques, BOM formulas,
+     * and production snapshots so Delete Bank can warn users accurately before deleting.
+     */
+    fun countBankReferences(
+        bankName: String,
+        txns: List<TxnEntity>,
+        cheques: List<ChequeEntity> = emptyList(),
+        boms: List<BomEntity> = emptyList(),
+        productions: List<ProductionEntity> = emptyList()
+    ): BankRefCounts {
+        val target = bankName.trim()
+        if (target.isEmpty()) return BankRefCounts()
+        var direct = 0
+        var other = 0
+        txns.forEach { t ->
+            when {
+                t.type == "Bank Adjust" && t.bankName.trim().equals(target, ignoreCase = true) -> direct++
+                t.type == "Bank Transfer" && parseBankTransferLink(t)?.let { (f, to) ->
+                    f.trim().equals(target, ignoreCase = true) || to.trim().equals(target, ignoreCase = true)
+                } == true -> direct++
+                t.payMode == "Bank / UPI" && t.bankName.trim().equals(target, ignoreCase = true) -> other++
+                t.payMode == "Split" -> {
+                    val sp = parseSplitPayment(t.note)
+                    if (sp != null && sp.bankAmt > 0.005 && sp.bankName.trim().equals(target, ignoreCase = true)) {
+                        other++
+                    }
+                }
+            }
+        }
+        val chqCnt = cheques.count { it.bankName.trim().equals(target, ignoreCase = true) }
+        val bomCnt = boms.count { b ->
+            com.salab.accounting.ui.parseBomExtras(b.extraListJson).any { ex ->
+                ex.bankName?.trim().equals(target, ignoreCase = true)
+            }
+        }
+        val prodCnt = productions.count { p ->
+            parseProdBankName(p).trim().equals(target, ignoreCase = true) ||
+                parseProdExtrasSnapshot(p).any { ex -> ex.bankName?.trim().equals(target, ignoreCase = true) }
+        }
+        return BankRefCounts(
+            directAdjustTransferCount = direct,
+            otherTxnCount = other,
+            chequeCount = chqCnt,
+            bomCount = bomCnt,
+            productionCount = prodCnt
+        )
+    }
+
+    fun findLinkedChequeTxns(txns: List<TxnEntity>, chequeId: Long): List<TxnEntity> =
+        if (chequeId == 0L) emptyList() else txns.filter { parseChequeId(it.note) == chequeId }
+
+    fun findLinkedLoanTxns(txns: List<TxnEntity>, loanId: Long): List<TxnEntity> =
+        if (loanId == 0L) emptyList() else txns.filter { parseLoanId(it.note) == loanId }
+
+    fun findLinkedAssetPurchaseTxns(txns: List<TxnEntity>, assetId: Long): List<TxnEntity> =
+        if (assetId == 0L) emptyList() else txns.filter {
+            val l = parseAssetLink(it.note)
+            l != null && l.assetId == assetId && l.op == "PURCH"
+        }
+
     // ---------- SAFE BASE64 TAG HELPERS ----------
 
     private const val B64_URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -901,7 +985,7 @@ object AccountingEngine {
             val kv = entry.trim().split("=")
             if (kv.size != 2) return@mapNotNull null
             val tid = kv[0].trim().toLongOrNull() ?: return@mapNotNull null
-            val amt = kv[1].trim().toDoubleOrNull() ?: return@mapNotNull null
+            val amt = parseFiniteDoubleOrNull(kv[1]) ?: return@mapNotNull null
             if (tid > 0L && amt > 0.0) BillAllocation(tid, round2(amt)) else null
         }
     }
@@ -943,7 +1027,7 @@ object AccountingEngine {
         // 1. Apply explicit [BILL_ALLOC:...] allocations from Payment txns
         var unallocatedCredit = 0.0
         partyTxns.filter { it.type == payType }.forEach { p ->
-            val pDisc = readTag(p.note, "PDISC")?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+            val pDisc = readTag(p.note, "PDISC")?.let { parseFiniteDoubleOrNull(it) }?.coerceAtLeast(0.0) ?: 0.0
             val payTotal = round2(p.total + pDisc)
             val allocs = parseBillAllocTag(p.note)
             if (allocs.isNotEmpty()) {
@@ -1001,8 +1085,8 @@ object AccountingEngine {
 
     fun parseLoanEmiSplit(t: TxnEntity): LoanEmiSplit {
         val lid = parseLoanId(t.note)
-        val prin = readTag(t.note, "LOAN_PRIN")?.toDoubleOrNull()
-        val intr = readTag(t.note, "LOAN_INT")?.toDoubleOrNull()
+        val prin = readTag(t.note, "LOAN_PRIN")?.let { parseFiniteDoubleOrNull(it) }
+        val intr = readTag(t.note, "LOAN_INT")?.let { parseFiniteDoubleOrNull(it) }
         if (prin != null || intr != null) {
             return LoanEmiSplit(lid, prin ?: 0.0, intr ?: 0.0)
         }
@@ -1019,7 +1103,7 @@ object AccountingEngine {
     fun parseAssetLink(note: String): AssetTxnLink? {
         val aid = readTag(note, "ASSET_ID")?.toLongOrNull() ?: return null
         val op = readTag(note, "ASSET_OP") ?: ""
-        val bv = readTag(note, "ASSET_BV")?.toDoubleOrNull() ?: 0.0
+        val bv = readTag(note, "ASSET_BV")?.let { parseFiniteDoubleOrNull(it) } ?: 0.0
         return AssetTxnLink(aid, op, bv)
     }
 
@@ -1031,7 +1115,7 @@ object AccountingEngine {
         val p = raw.split(":")
         if (p.size != 4) return null
         val iid = p[0].toLongOrNull() ?: return null
-        val q = p[3].toDoubleOrNull() ?: return null
+        val q = parseFiniteDoubleOrNull(p[3]) ?: return null
         return GodownXferLink(iid, b64Dec(p[1]), b64Dec(p[2]), q)
     }
 
@@ -1043,13 +1127,13 @@ object AccountingEngine {
         val p = raw.split(":")
         if (p.size != 3) return null
         val iid = p[0].toLongOrNull() ?: return null
-        val d = p[2].toDoubleOrNull() ?: return null
+        val d = parseFiniteDoubleOrNull(p[2]) ?: return null
         return StockAdjLink(iid, b64Dec(p[1]), d)
     }
 
     fun encodeOpeningAdjTag(signedDelta: Double): String = "[OP_ADJ:$signedDelta]"
 
-    fun parseOpeningAdjDelta(note: String): Double? = readTag(note, "OP_ADJ")?.toDoubleOrNull()
+    fun parseOpeningAdjDelta(note: String): Double? = readTag(note, "OP_ADJ")?.let { parseFiniteDoubleOrNull(it) }
 
     fun syncOpeningAdjTag(note: String, newAbsTotal: Double): String {
         val oldSigned = parseOpeningAdjDelta(note) ?: 0.0
@@ -1182,8 +1266,8 @@ object AccountingEngine {
         val raw = readTag(note, "SPLIT_PAY") ?: return null
         val parts = raw.split(":")
         if (parts.size < 2) return null
-        val cAmt = parts[0].toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
-        val bAmt = parts[1].toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        val cAmt = parseFiniteDoubleOrNull(parts[0]) ?: return null
+        val bAmt = parseFiniteDoubleOrNull(parts[1]) ?: return null
         val bName = if (parts.size >= 3 && parts[2].isNotBlank()) b64Dec(parts[2]).trim() else ""
         return SplitPayment(round2(cAmt.coerceAtLeast(0.0)), round2(bAmt.coerceAtLeast(0.0)), bName)
     }
@@ -1361,7 +1445,7 @@ object AccountingEngine {
     }
 
     fun parseProdOverhead(p: ProductionEntity): Double {
-        return readTag(p.note, "MFG_OH")?.toDoubleOrNull() ?: 0.0
+        return readTag(p.note, "MFG_OH")?.let { parseFiniteDoubleOrNull(it) } ?: 0.0
     }
 
     data class MfgOverheadPosting(
@@ -3605,7 +3689,7 @@ object AccountingEngine {
     suspend fun reverseChequeStatus(db: AppDatabase, cheque: ChequeEntity, newStatus: String) {
         val dao = db.dao()
         db.withTransaction {
-            val linked = dao.getTxnsForFirm(cheque.firmId).filter { parseChequeId(it.note) == cheque.id }
+            val linked = findLinkedChequeTxns(dao.getTxnsForFirm(cheque.firmId), cheque.id)
             linked.forEach { t ->
                 applyEffects(dao, t, reverse = true)
                 dao.deleteTxn(t)
@@ -3617,7 +3701,7 @@ object AccountingEngine {
     suspend fun deleteChequeWithRollback(db: AppDatabase, cheque: ChequeEntity) {
         val dao = db.dao()
         db.withTransaction {
-            val linked = dao.getTxnsForFirm(cheque.firmId).filter { parseChequeId(it.note) == cheque.id }
+            val linked = findLinkedChequeTxns(dao.getTxnsForFirm(cheque.firmId), cheque.id)
             linked.forEach { t ->
                 applyEffects(dao, t, reverse = true)
                 dao.deleteTxn(t)
@@ -3702,7 +3786,7 @@ object AccountingEngine {
         val deletedTxns = mutableListOf<TxnEntity>()
         db.withTransaction {
             if (rollbackLinkedTxns) {
-                dao.getTxnsForFirm(loan.firmId).filter { parseLoanId(it.note) == loan.id }.forEach { t ->
+                findLinkedLoanTxns(dao.getTxnsForFirm(loan.firmId), loan.id).forEach { t ->
                     dao.deleteTxn(t)
                     deletedTxns.add(t)
                 }
@@ -3782,10 +3866,7 @@ object AccountingEngine {
         val deletedTxns = mutableListOf<TxnEntity>()
         db.withTransaction {
             if (rollbackPurchase) {
-                dao.getTxnsForFirm(asset.firmId).filter {
-                    val l = parseAssetLink(it.note)
-                    l != null && l.assetId == asset.id && l.op == "PURCH"
-                }.forEach { t ->
+                findLinkedAssetPurchaseTxns(dao.getTxnsForFirm(asset.firmId), asset.id).forEach { t ->
                     dao.deleteTxn(t)
                     deletedTxns.add(t)
                 }

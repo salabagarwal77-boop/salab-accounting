@@ -358,7 +358,7 @@ object NativeExportUtils {
             .replace("+", "")
             .trim()
         if (cleaned.isEmpty() || cleaned.any { ch -> !(ch.isDigit() || ch == '.' || ch == '-') }) return null
-        return cleaned.toDoubleOrNull()?.takeIf { !it.isNaN() && !it.isInfinite() }
+        return AccountingEngine.parseFiniteDoubleOrNull(cleaned)
     }
 
     // ---------- REAL OPENXML .XLSX EXPORTER (NO EXTERNAL LIBS) ----------
@@ -4846,8 +4846,8 @@ object NativeExportUtils {
     }
 
     fun compareSizeNames(a: String, b: String): Int {
-        val na = Regex("^(\\d+(?:\\.\\d+)?)").find(a.trim())?.value?.toDoubleOrNull()
-        val nb = Regex("^(\\d+(?:\\.\\d+)?)").find(b.trim())?.value?.toDoubleOrNull()
+        val na = Regex("^(\\d+(?:\\.\\d+)?)").find(a.trim())?.value?.let { AccountingEngine.parseFiniteDoubleOrNull(it) }
+        val nb = Regex("^(\\d+(?:\\.\\d+)?)").find(b.trim())?.value?.let { AccountingEngine.parseFiniteDoubleOrNull(it) }
         if (na != null && nb != null) {
             val c = na.compareTo(nb)
             return if (c != 0) c else a.compareTo(b, ignoreCase = true)
@@ -5799,9 +5799,7 @@ object NativeExportUtils {
         }
     }
 
-    private fun fmtProdQty(v: Double): String =
-        if (v % 1.0 == 0.0) "%.0f".format(Locale.US, v)
-        else "%.3f".format(Locale.US, v).trimEnd('0').trimEnd('.')
+    private fun fmtProdQty(v: Double): String = AccountingEngine.formatQtyCompact4(v)
 
     private fun resolveProductionSlipData(
         prod: ProductionEntity,
@@ -5854,7 +5852,8 @@ object NativeExportUtils {
         sb.appendLine("Product: ${prod.fgName}${if (variant.isNotBlank()) " ($variant)" else ""}")
         sb.appendLine("Qty Produced: ${fmtProdQty(prod.qtyProduced)} $unitLbl")
         if (godownName.isNotBlank()) sb.appendLine("Godown: $godownName")
-        sb.appendLine("Overhead Mode: $payMode${if (bankName.isNotBlank()) " ($bankName)" else ""}")
+        val ohBreakupText = AccountingEngine.formatProdOverheadBreakup(prod, cur).ifBlank { "Cost Only" }
+        sb.appendLine("Overhead Mode: $ohBreakupText")
         if (mats.isNotEmpty()) {
             sb.appendLine("-------------------")
             sb.appendLine("Raw Materials:")
@@ -6067,8 +6066,16 @@ object NativeExportUtils {
             canvas.drawText("Production Date", leftX + 12f, y + 14f, lblP)
             canvas.drawText(formatDateDashDdMmYyyy(prod.date), leftX + 12f, y + 29f, valP)
 
-            canvas.drawText("Overhead Accounting", leftX + col3 + 12f, y + 14f, lblP)
-            canvas.drawText(payMode, leftX + col3 + 12f, y + 29f, valP)
+            canvas.drawText("Overhead Accounting", leftX + col3 + 12f, y + 13f, lblP)
+            val ohPdfText = AccountingEngine.formatProdOverheadBreakup(prod, cur).ifBlank { "Cost Only" }
+            val ohPdfPaint = Paint(valP).apply { textSize = if (ohPdfText.length > 22) 7.4f else 9.2f }
+            val ohPdfLines = wrapTextToWidth(ohPdfText, ohPdfPaint, col3 - 20f, maxLines = 2)
+            if (ohPdfLines.size <= 1) {
+                canvas.drawText(ohPdfLines.firstOrNull().orEmpty(), leftX + col3 + 12f, y + 29f, ohPdfPaint)
+            } else {
+                canvas.drawText(ohPdfLines[0], leftX + col3 + 12f, y + 24f, ohPdfPaint)
+                canvas.drawText(ohPdfLines[1], leftX + col3 + 12f, y + 33f, ohPdfPaint)
+            }
 
             canvas.drawText("Bank / BOM Ref", leftX + col3 * 2f + 12f, y + 14f, lblP)
             val refText = when {
