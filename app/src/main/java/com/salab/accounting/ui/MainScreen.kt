@@ -1269,7 +1269,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         )
     }
 
-    if (viewingParty == null && viewingItem == null && !showItemEditor && invoiceSheetType == null && !showManufacturing && !showReports && !showRateCardEditor && !showDeskCrud && !showDashboard && !showCashInHand && !showBankAccounts && !showSettingsHub && editingTxn == null) {
+    if (viewingParty == null && viewingItem == null && !showItemEditor && invoiceSheetType == null && !showManufacturing && !showReports && !showRateCardEditor && !showDeskCrud && !showDashboard && !showPartyPerformance && !showItemPerformance && !showCashInHand && !showBankAccounts && !showSettingsHub && editingTxn == null) {
         val totGet = parties.filter { it.bal > 0 }.sumOf { it.bal }
         val totGive = parties.filter { it.bal < 0 }.sumOf { kotlin.math.abs(it.bal) }
         val curSymMain = remember(showSettingsHub) { AppPrefs.currencySymbol(context) }
