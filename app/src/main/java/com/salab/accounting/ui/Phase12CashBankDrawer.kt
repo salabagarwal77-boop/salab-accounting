@@ -187,9 +187,10 @@ fun SalabSideDrawerContent(
                         border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.5f))
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            if (firmLogo != null) {
+                            val drawerLogo = firmLogo
+                            if (drawerLogo != null) {
                                 Image(
-                                    bitmap = firmLogo.asImageBitmap(),
+                                    bitmap = drawerLogo.asImageBitmap(),
                                     contentDescription = "Firm Logo",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -552,8 +553,9 @@ fun CompanySwitcherDialog(
                                         modifier = Modifier.size(36.dp).clip(CircleShape).background(Color.White),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        if (logo != null) {
-                                            Image(bitmap = logo.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                        val logoBmp = logo
+                                        if (logoBmp != null) {
+                                            Image(bitmap = logoBmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                         } else {
                                             Text(initials, color = BrandBlue, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                                         }

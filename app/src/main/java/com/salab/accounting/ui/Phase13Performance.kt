@@ -598,7 +598,7 @@ fun PartyPerformanceSheet(
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     val dueLabel = if (r.maxOverdueDays > 30) "Due (${r.maxOverdueDays}d)" else "Balance"
-                                    val dueVal = if (r.currentBalance > 0.005) fmtPerfRs(r.currentBalance, curSym) else if (r.currentBalance < -0.005) "Give ${fmtPerfRs(abs(r.currentBalance, curSym))}" else "Clear"
+                                    val dueVal = if (r.currentBalance > 0.005) fmtPerfRs(r.currentBalance, curSym) else if (r.currentBalance < -0.005) "Give ${fmtPerfRs(abs(r.currentBalance), curSym)}" else "Clear"
                                     PerfMetricCell(dueLabel, dueVal, if (r.maxOverdueDays > 60) SaleRed else if (r.currentBalance > 0.005) WarningOrange else SuccessGreen, Modifier.weight(1f))
                                     PerfMetricCell("Return %", "${"%.1f".format(Locale.US, r.returnRatePct)}%", if (r.returnRatePct >= 15.0) SaleRed else TextDark, Modifier.weight(0.8f))
                                     PerfMetricCell("Top Item", r.topItemName.ifBlank { "-" }, BrandBlue, Modifier.weight(1.2f))
@@ -606,7 +606,7 @@ fun PartyPerformanceSheet(
                             } else {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     PerfMetricCell("Net Purchase", fmtPerfRs(r.purchaseTaxable, curSym), BrandBlue, Modifier.weight(1f))
-                                    PerfMetricCell("Live Balance", if (r.currentBalance < -0.005) "Give ${fmtPerfRs(abs(r.currentBalance, curSym))}" else fmtPerfRs(r.currentBalance, curSym), if (r.currentBalance < -0.005) WarningOrange else TextDark, Modifier.weight(1f))
+                                    PerfMetricCell("Live Balance", if (r.currentBalance < -0.005) "Give ${fmtPerfRs(abs(r.currentBalance), curSym)}" else fmtPerfRs(r.currentBalance, curSym), if (r.currentBalance < -0.005) WarningOrange else TextDark, Modifier.weight(1f))
                                     PerfMetricCell("Last Txn", r.lastTxnDate.ifBlank { "-" }, TextMuted, Modifier.weight(1f))
                                 }
                             }
@@ -653,7 +653,7 @@ fun PartyPerformanceSheet(
                 PerfDetailRow("Net Purchase", fmtPerfExactRs(r.purchaseTaxable, curSym))
                 PerfDetailRow(
                     "Live Balance",
-                    if (r.currentBalance > 0.005) "You'll Get ${fmtPerfExactRs(r.currentBalance, curSym)}" else if (r.currentBalance < -0.005) "You'll Give ${fmtPerfExactRs(abs(r.currentBalance, curSym))}" else "Settled (${curSym}0)",
+                    if (r.currentBalance > 0.005) "You'll Get ${fmtPerfExactRs(r.currentBalance, curSym)}" else if (r.currentBalance < -0.005) "You'll Give ${fmtPerfExactRs(abs(r.currentBalance), curSym)}" else "Settled (${curSym}0)",
                     if (r.currentBalance > 0.005) WarningOrange else SuccessGreen
                 )
                 if (r.maxOverdueDays > 0L) PerfDetailRow("Oldest Pending Bill", "${r.maxOverdueDays} days", if (r.maxOverdueDays > 60) SaleRed else WarningOrange)
