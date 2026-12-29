@@ -3244,7 +3244,6 @@ object NativeExportUtils {
                 val sellerRight = tSellerRight
                 val invLeft = tInvLeft
                 val sellerLines = tSellerLines
-                val invMetaRows = tInvMetaRows
                 val topRowH = tTopRowH
 
                 drawOrnamentalGoldBox(canvas, leftX, y, sellerRight, y + topRowH, boxCreamFill, outerGoldStroke, innerGoldStroke)
