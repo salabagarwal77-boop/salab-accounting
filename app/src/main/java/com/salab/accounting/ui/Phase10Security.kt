@@ -703,6 +703,11 @@ object AppPrefs {
         }
     }
 
+    fun currencySymbol(context: Context): String {
+        val cached = cachedCurrencySymbol.trim()
+        return if (cached.isNotEmpty()) cached else getGeneralSettings(context).businessCurrency.ifBlank { "₹" }
+    }
+
     fun getGeneralSettings(context: Context): GeneralSettings {
         val raw = prefs(context).getString(KEY_GENERAL_SETTINGS, "") ?: ""
         val parsed = if (raw.isBlank()) GeneralSettings() else try {

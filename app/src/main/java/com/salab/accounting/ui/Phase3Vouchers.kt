@@ -411,7 +411,7 @@ internal fun PartySearchPickerDialog(
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp)) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = { query = "" }, modifier = Modifier.size(40.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
                             }
                         }
@@ -533,6 +533,16 @@ fun PaymentEntryDialog(
     var amountText by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("Cash") }
     var selectedBank by remember { mutableStateOf(banks.firstOrNull()) }
+    var bankInitDone by remember { mutableStateOf(banks.isNotEmpty()) }
+    LaunchedEffect(banks) {
+        val cur = selectedBank
+        if (cur != null) {
+            selectedBank = banks.find { it.id == cur.id }
+        } else if (!bankInitDone && banks.isNotEmpty()) {
+            selectedBank = banks.firstOrNull()
+            bankInitDone = true
+        }
+    }
     var bankExpanded by remember { mutableStateOf(false) }
     var splitCashText by remember { mutableStateOf("") }
     var splitBankText by remember { mutableStateOf("") }
@@ -831,6 +841,13 @@ fun PaymentEntryDialog(
                             }
                         }
                     }
+                } else if (mode == "Bank / UPI" || (mode == "Split" && splitBankVal > 0.005)) {
+                    Text(
+                        "Abhi koi Bank Account add nahi hai — Drawer → Bank Accounts me Bank add karein ya Cash chunein.",
+                        fontSize = 11.sp,
+                        color = SaleRed,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
                 if (pendingBillsForParty.isNotEmpty()) {
                     val allSelected = pendingBillsForParty.all { selectedBillAllocs.containsKey(it.txn.id) }
@@ -1035,8 +1052,12 @@ fun PaymentEntryDialog(
                         Toast.makeText(context, "Amount 0 se zyada dalein", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
-                    if (mode == "Split" && splitBankVal > 0.005 && banks.isNotEmpty() && selectedBank == null) {
-                        Toast.makeText(context, "Split Bank/UPI amount ke liye Bank Account select karein", Toast.LENGTH_SHORT).show()
+                    if (mode == "Bank / UPI" && amt > 0.005 && selectedBank == null) {
+                        Toast.makeText(context, "Bank / UPI ke liye pehle Bank Account add/select karein", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    if (mode == "Split" && splitBankVal > 0.005 && selectedBank == null) {
+                        Toast.makeText(context, "Split Bank/UPI amount ke liye pehle Bank Account add/select karein", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
                     val effPayMode = if (mode == "Split" && amt <= 0.005 && isPartyPayment && pDisc > 0.0) "Cash" else mode
@@ -1244,9 +1265,8 @@ fun AddItemToBillScreen(
     fun findLastPartyRate(itemId: Long): Double? {
         if (!itemCfg.partyWiseItemRate) return null
         val pid = selectedParty?.id ?: return null
-        val lineType = object : TypeToken<List<BillLine>>() {}.type
         txns.filter { it.partyId == pid && it.type == type }.forEach { t ->
-            val ls: List<BillLine> = try { Gson().fromJson(t.itemsJson, lineType) ?: emptyList() } catch (_: Exception) { emptyList() }
+            val ls: List<BillLine> = AccountingEngine.safeParseBillLines(t.itemsJson)
             val match = ls.find { it.itemId == itemId }
             if (match != null && match.rate > 0) return match.rate
         }
@@ -1281,10 +1301,9 @@ fun AddItemToBillScreen(
     val last5SalePrices = remember(matchedItem?.id, txns.size, txnSettings.showLast5SalePrices) {
         val mid = matchedItem?.id ?: return@remember emptyList<Pair<String, Double>>()
         if (!txnSettings.showLast5SalePrices) return@remember emptyList<Pair<String, Double>>()
-        val lineType = object : TypeToken<List<BillLine>>() {}.type
         val out = mutableListOf<Pair<String, Double>>()
         txns.filter { it.type == "Sale" }.forEach { t ->
-            val ls: List<BillLine> = try { Gson().fromJson(t.itemsJson, lineType) ?: emptyList() } catch (_: Exception) { emptyList() }
+            val ls: List<BillLine> = AccountingEngine.safeParseBillLines(t.itemsJson)
             ls.find { it.itemId == mid && it.rate > 0.0 }?.let { match ->
                 if (out.size < 5) out.add(t.date to match.rate)
             }
@@ -1293,8 +1312,8 @@ fun AddItemToBillScreen(
     }
 
     val qVal = if (totalVariantQty > 0.0) totalVariantQty else (AccountingEngine.parseFiniteDoubleOrNull(qtyText) ?: 0.0)
-    val rVal = AccountingEngine.parseFiniteDoubleOrNull(rateText) ?: 0.0
-    val gVal = if (gstActive) (AccountingEngine.parseFiniteDoubleOrNull(gstText) ?: 0.0) else 0.0
+    val rVal = (AccountingEngine.parseFiniteDoubleOrNull(rateText) ?: 0.0).coerceAtLeast(0.0)
+    val gVal = if (gstActive) (AccountingEngine.parseFiniteDoubleOrNull(gstText) ?: 0.0).coerceIn(0.0, 100.0) else 0.0
     val dPctVal = if (itemCfg.itemWiseDiscount) (AccountingEngine.parseFiniteDoubleOrNull(discPctText) ?: 0.0).coerceIn(0.0, 100.0) else 0.0
     val grossVal = qVal * rVal
     val dAmtVal = grossVal * (dPctVal / 100.0)
@@ -1417,6 +1436,25 @@ fun AddItemToBillScreen(
         if (finalQty <= 0.0) {
             Toast.makeText(context, "Quantity 0 se zyada honi chahiye", Toast.LENGTH_SHORT).show()
             return
+        }
+        val rawRateParsed = if (rateText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(rateText)
+        if (rawRateParsed == null || rawRateParsed < 0.0) {
+            Toast.makeText(context, "Valid Rate (≥ 0) dalein", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (gstActive && gstText.isNotBlank()) {
+            val rawGstParsed = AccountingEngine.parseFiniteDoubleOrNull(gstText)
+            if (rawGstParsed == null || !AccountingEngine.isValidGstPct(rawGstParsed)) {
+                Toast.makeText(context, "GST % 0 se 100 ke beech hona chahiye", Toast.LENGTH_SHORT).show()
+                return
+            }
+        }
+        if (itemCfg.itemWiseDiscount && discPctText.isNotBlank()) {
+            val rawDiscParsed = AccountingEngine.parseFiniteDoubleOrNull(discPctText)
+            if (rawDiscParsed == null || rawDiscParsed !in 0.0..100.0) {
+                Toast.makeText(context, "Discount % 0 se 100 ke beech hona chahiye", Toast.LENGTH_SHORT).show()
+                return
+            }
         }
         val m = matchedItem ?: items.find { it.name.trim().equals(cleanName, true) }
         val useSec = m != null && m.secUnit.isNotBlank() && m.conv > 0.0 && unit.equals(m.secUnit, ignoreCase = true)
@@ -1944,7 +1982,7 @@ fun AddItemToBillScreen(
                                     val availStk = vObj?.stock ?: 0.0
                                     val exceeds = checkStockOut && vObj != null && curQ > availStk
                                     Surface(
-                                        color = if (curQ > 0.0) Color(0xFFEFF6FF) else Color.White,
+                                        color = if (curQ > 0.0) BrandBlueLight else Color.White,
                                         shape = RoundedCornerShape(10.dp),
                                         border = BorderStroke(1.dp, if (exceeds) WarningOrange else if (curQ > 0.0) BrandBlue.copy(alpha = 0.5f) else Color(0xFFE2E8F0)),
                                         modifier = Modifier.fillMaxWidth()
@@ -2419,23 +2457,24 @@ fun InvoiceEntrySheet(
     val savedAppPin = remember { AppPrefs.getPin(context) }
     var payMode by remember(editingTxn?.id) { mutableStateOf(editingTxn?.payMode ?: "Cash") }
     var payModeExpanded by remember { mutableStateOf(false) }
+    val origBankName = remember(editingTxn?.id) {
+        editingTxn?.let { et -> initialMeta.splitBankName.ifBlank { et.bankName }.trim() }.orEmpty()
+    }
+    val origBankMissing = origBankName.isNotBlank() && banks.none { it.name.equals(origBankName, ignoreCase = true) }
     var selectedBank by remember(editingTxn?.id) {
         mutableStateOf(
-            editingTxn?.let { et ->
-                val targetName = initialMeta.splitBankName.ifBlank { et.bankName }
-                banks.find { it.name.equals(targetName, ignoreCase = true) }
-            } ?: banks.firstOrNull()
+            if (origBankName.isNotBlank()) banks.find { it.name.equals(origBankName, ignoreCase = true) }
+            else banks.firstOrNull()
         )
     }
     LaunchedEffect(banks) {
         val cur = selectedBank
-        if (cur == null) {
-            selectedBank = editingTxn?.let { et ->
-                val targetName = initialMeta.splitBankName.ifBlank { et.bankName }
-                banks.find { it.name.equals(targetName, ignoreCase = true) }
-            } ?: banks.firstOrNull()
+        selectedBank = if (cur != null) {
+            banks.find { it.id == cur.id }
+        } else if (origBankName.isNotBlank()) {
+            banks.find { it.name.equals(origBankName, ignoreCase = true) }
         } else {
-            selectedBank = banks.find { it.id == cur.id } ?: banks.firstOrNull()
+            banks.firstOrNull()
         }
     }
     var bankExpanded by remember { mutableStateOf(false) }
@@ -2457,11 +2496,7 @@ fun InvoiceEntrySheet(
     val lines = remember(editingTxn?.id) {
         mutableStateListOf<BillLine>().apply {
             if (editingTxn != null) {
-                try {
-                    val lt = object : TypeToken<List<BillLine>>() {}.type
-                    val parsed: List<BillLine> = Gson().fromJson(editingTxn.itemsJson, lt) ?: emptyList()
-                    addAll(parsed)
-                } catch (_: Exception) {}
+                addAll(AccountingEngine.safeParseBillLines(editingTxn.itemsJson))
             }
         }
     }
@@ -2541,11 +2576,12 @@ fun InvoiceEntrySheet(
                 godownName = selectedGodown,
                 splitCashAmt = if (payMode == "Split") splitCashVal else 0.0,
                 splitBankAmt = if (payMode == "Split") splitBankVal else 0.0,
-                splitBankName = if (payMode == "Split" && splitBankVal > 0.005) (selectedBank?.name ?: "") else ""
+                splitBankName = if (payMode == "Split" && splitBankVal > 0.005) (selectedBank?.name ?: if (origBankMissing) origBankName else "") else ""
             )
         )
         val gstinSnap = if (p != null) p.gstin else AccountingEngine.parsePartyGstinTag(editingTxn?.note.orEmpty())
         val finalNote = if (gstinSnap.isNotBlank()) AccountingEngine.encodePartyGstinTag(encodedNote, gstinSnap) else encodedNote
+        val effSavedBank = selectedBank?.name ?: if (origBankMissing) origBankName else ""
         return TxnEntity(
             id = editingTxn?.id ?: AccountingEngine.nextId(),
             firmId = firm.id,
@@ -2565,7 +2601,7 @@ fun InvoiceEntrySheet(
             extraCharge = extraCharge,
             roundOff = roundOffVal,
             isInterState = isInterState,
-            bankName = if (payMode == "Bank / UPI" || (payMode == "Split" && splitBankVal > 0.005)) (selectedBank?.name ?: "") else ""
+            bankName = if (payMode == "Bank / UPI" || (payMode == "Split" && splitBankVal > 0.005)) effSavedBank else ""
         )
     }
 
@@ -2610,8 +2646,9 @@ fun InvoiceEntrySheet(
             Toast.makeText(context, "Customer / Party select karein", Toast.LENGTH_SHORT).show()
             return
         }
-        if (payMode == "Split" && splitBankVal > 0.005 && banks.isNotEmpty() && selectedBank == null) {
-            Toast.makeText(context, "Split Bank/UPI amount ke liye Bank Account select karein", Toast.LENGTH_SHORT).show()
+        val needsInvoiceBank = (payMode == "Bank / UPI" && paidAmt > 0.005) || (payMode == "Split" && splitBankVal > 0.005)
+        if (needsInvoiceBank && selectedBank == null && !origBankMissing) {
+            Toast.makeText(context, "Bank / UPI ke liye pehle Bank Account add/select karein", Toast.LENGTH_SHORT).show()
             return
         }
         if (duplicateInvTxn != null) {
@@ -3164,7 +3201,7 @@ fun InvoiceEntrySheet(
                                                             softWrap = false
                                                         )
                                                         if (!isViewMode) {
-                                                            IconButton(modifier = Modifier.size(28.dp), onClick = { lines.removeAt(idx) }) {
+                                                            IconButton(modifier = Modifier.size(40.dp), onClick = { lines.removeAt(idx) }) {
                                                                 Icon(Icons.Default.Delete, contentDescription = "Remove", tint = SaleRed, modifier = Modifier.size(16.dp))
                                                             }
                                                         }
@@ -3685,6 +3722,22 @@ fun InvoiceEntrySheet(
                                     }
                                 }
                             }
+                            if (selectedBank == null && origBankMissing && (payMode == "Bank / UPI" || (payMode == "Split" && splitBankVal > 0.005))) {
+                                Text(
+                                    "Purana bank \"$origBankName\" delete ho chuka hai — naya bank chunein (warna \"$origBankName\" preserve rahega).",
+                                    fontSize = 11.sp,
+                                    color = WarningOrange,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        } else if (payMode == "Bank / UPI" || (payMode == "Split" && splitBankVal > 0.005)) {
+                            Text(
+                                if (origBankMissing) "Bank \"$origBankName\" delete ho chuka hai aur abhi koi naya bank add nahi hai — \"$origBankName\" preserve rahega."
+                                else "Abhi koi Bank Account add nahi hai — Drawer → Bank Accounts me Bank add karein ya Cash chunein.",
+                                fontSize = 11.sp,
+                                color = if (origBankMissing) WarningOrange else SaleRed,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
 
                         HorizontalDivider(color = Color(0xFFF1F5F9))

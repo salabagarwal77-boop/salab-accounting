@@ -520,7 +520,7 @@ fun ManufacturingSheet(
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp)) },
                         trailingIcon = {
                             if (bomSearch.isNotEmpty()) {
-                                IconButton(onClick = { bomSearch = "" }, modifier = Modifier.size(28.dp)) {
+                                IconButton(onClick = { bomSearch = "" }, modifier = Modifier.size(40.dp)) {
                                     Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
                                 }
                             }
@@ -782,7 +782,7 @@ fun ManufacturingSheet(
                                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                                 TextButton(
                                                                     contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
-                                                                    modifier = Modifier.height(28.dp),
+                                                                    modifier = Modifier.heightIn(min = 38.dp),
                                                                     onClick = {
                                                                         producingBom = b
                                                                         producePreselectFgId = b.fgId
@@ -797,7 +797,7 @@ fun ManufacturingSheet(
                                                                 }
                                                                 TextButton(
                                                                     contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
-                                                                    modifier = Modifier.height(28.dp),
+                                                                    modifier = Modifier.heightIn(min = 38.dp),
                                                                     onClick = {
                                                                         runWithPinGuard("Edit BOM Formula") {
                                                                             editingBom = b
@@ -811,7 +811,7 @@ fun ManufacturingSheet(
                                                                     Spacer(Modifier.width(2.dp))
                                                                     Text("Edit", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
                                                                 }
-                                                                IconButton(modifier = Modifier.size(28.dp), onClick = { runWithPinGuard("Delete BOM Formula") { deletingBom = b } }) {
+                                                                IconButton(modifier = Modifier.size(38.dp), onClick = { runWithPinGuard("Delete BOM Formula") { deletingBom = b } }) {
                                                                     Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SaleRed, modifier = Modifier.size(16.dp))
                                                                 }
                                                             }
@@ -868,7 +868,7 @@ fun ManufacturingSheet(
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp)) },
                         trailingIcon = {
                             if (histSearch.isNotEmpty()) {
-                                IconButton(onClick = { histSearch = "" }, modifier = Modifier.size(28.dp)) {
+                                IconButton(onClick = { histSearch = "" }, modifier = Modifier.size(40.dp)) {
                                     Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
                                 }
                             }
@@ -1053,21 +1053,21 @@ fun ManufacturingSheet(
                                                             horizontalArrangement = Arrangement.End,
                                                             verticalAlignment = Alignment.CenterVertically
                                                         ) {
-                                                            IconButton(modifier = Modifier.size(30.dp), onClick = {
+                                                            IconButton(modifier = Modifier.size(38.dp), onClick = {
                                                                 val fgMatch = items.find { it.id == p.fgId }
                                                                 val bomMatch = boms.find { it.id == p.bomId }
                                                                 NativeExportUtils.shareProductionSlipText(context, firm, p, fgMatch, bomMatch)
                                                             }) {
                                                                 Icon(Icons.Default.Share, contentDescription = "Share Production Slip", tint = SuccessGreen, modifier = Modifier.size(16.dp))
                                                             }
-                                                            IconButton(modifier = Modifier.size(30.dp), onClick = {
+                                                            IconButton(modifier = Modifier.size(38.dp), onClick = {
                                                                 val fgMatch = items.find { it.id == p.fgId }
                                                                 val bomMatch = boms.find { it.id == p.bomId }
                                                                 NativeExportUtils.generateProductionSlipPdf(context, firm, p, fgMatch, bomMatch)
                                                             }) {
                                                                 Icon(Icons.Default.PictureAsPdf, contentDescription = "Production Slip PDF", tint = primaryTone, modifier = Modifier.size(17.dp))
                                                             }
-                                                            IconButton(modifier = Modifier.size(30.dp), onClick = {
+                                                            IconButton(modifier = Modifier.size(38.dp), onClick = {
                                                                 runWithPinGuard("Edit Manufacturing Batch") {
                                                                     editingProd = p
                                                                     producingBom = boms.find { it.id == p.bomId }
@@ -1078,7 +1078,7 @@ fun ManufacturingSheet(
                                                             }) {
                                                                 Icon(Icons.Default.Edit, contentDescription = "Edit Batch", tint = BrandBlue, modifier = Modifier.size(17.dp))
                                                             }
-                                                            IconButton(modifier = Modifier.size(30.dp), onClick = { runWithPinGuard("Delete Manufacturing Batch") { deletingProd = p } }) {
+                                                            IconButton(modifier = Modifier.size(38.dp), onClick = { runWithPinGuard("Delete Manufacturing Batch") { deletingProd = p } }) {
                                                                 Icon(Icons.Default.Delete, contentDescription = "Rollback Production", tint = SaleRed, modifier = Modifier.size(17.dp))
                                                             }
                                                         }
@@ -1752,7 +1752,7 @@ fun BomFormulaEditorScreen(
                         Text("Copy BOM Formula", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextDark)
                         Text("Product heading tap karke variant choose karein", fontSize = 11.5.sp, color = TextMuted)
                     }
-                    IconButton(onClick = { showCopyFromMenu = false }, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = { showCopyFromMenu = false }, modifier = Modifier.size(40.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = TextDark)
                     }
                 }
@@ -1764,7 +1764,7 @@ fun BomFormulaEditorScreen(
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp)) },
                     trailingIcon = {
                         if (copySearch.isNotEmpty()) {
-                            IconButton(onClick = { copySearch = "" }, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = { copySearch = "" }, modifier = Modifier.size(40.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
                             }
                         }
@@ -2180,17 +2180,23 @@ fun ManufacturingProduceScreen(
         mutableStateOf(if (saved == "Split") "Cash" else saved)
     }
     var payModeTouched by remember(editingProduction?.id) { mutableStateOf(editingProduction != null) }
+    val origProdBankName = remember(editingProduction?.id) {
+        editingProduction?.let { AccountingEngine.parseProdBankName(it).trim() }.orEmpty()
+    }
     var selectedBank by remember(editingProduction?.id) {
-        val savedBank = editingProduction?.let { AccountingEngine.parseProdBankName(it) } ?: ""
-        mutableStateOf(banks.find { it.name.equals(savedBank, true) } ?: banks.firstOrNull())
+        mutableStateOf(
+            if (origProdBankName.isNotBlank()) banks.find { it.name.equals(origProdBankName, true) }
+            else banks.firstOrNull()
+        )
     }
     LaunchedEffect(banks) {
         val cur = selectedBank
-        if (cur == null) {
-            val savedBank = editingProduction?.let { AccountingEngine.parseProdBankName(it) } ?: ""
-            selectedBank = banks.find { it.name.equals(savedBank, true) } ?: banks.firstOrNull()
+        selectedBank = if (cur != null) {
+            banks.find { it.id == cur.id }
+        } else if (origProdBankName.isNotBlank()) {
+            banks.find { it.name.equals(origProdBankName, true) }
         } else {
-            selectedBank = banks.find { it.id == cur.id } ?: banks.firstOrNull()
+            banks.firstOrNull()
         }
     }
     var bankExp by remember { mutableStateOf(false) }
@@ -2837,7 +2843,7 @@ fun ManufacturingProduceScreen(
                 Surface(
                     color = Color.White,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, Color(0xFFDBEAFE)),
+                    border = BorderStroke(1.dp, BrandBlueLight),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -2942,6 +2948,14 @@ fun ManufacturingProduceScreen(
                                             })
                                         }
                                     }
+                                }
+                                if (summaryExtraBank.isNotBlank() && banks.none { it.name.equals(summaryExtraBank, true) }) {
+                                    Text(
+                                        "Purana bank \"$summaryExtraBank\" delete ho chuka hai — naya bank account select karein ya Cash chunein.",
+                                        fontSize = 11.sp,
+                                        color = WarningOrange,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                             } else {
                                 Text(
@@ -3196,7 +3210,7 @@ fun ManufacturingProduceScreen(
             existing = currentEditScaled,
             banks = banks,
             defaultPayMode = currentEditScaled?.let { AccountingEngine.resolveExtraPayMode(it, payMode) } ?: payMode.ifBlank { "Cash" },
-            defaultBankName = selectedBank?.name ?: banks.firstOrNull()?.name.orEmpty(),
+            defaultBankName = selectedBank?.name.orEmpty().ifBlank { origProdBankName },
             helperNote = "Is batch me isi account se amount adjust hoga (baaki cost heads alag rakh sakte hain).",
             onDismiss = { showExtraDialog = false; editingExtraIdx = null },
             onSave = { updatedBatchEx ->
@@ -3327,7 +3341,7 @@ private fun MfgRawMaterialCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(mat.name.uppercase() + (mat.variantName?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = TextDark, lineHeight = 18.sp, modifier = Modifier.weight(1f).padding(end = 6.dp))
-                IconButton(modifier = Modifier.size(26.dp), onClick = onDelete) {
+                IconButton(modifier = Modifier.size(38.dp), onClick = onDelete) {
                     Icon(Icons.Default.DeleteOutline, contentDescription = "Remove RM", tint = TextMuted, modifier = Modifier.size(20.dp))
                 }
             }
@@ -3405,7 +3419,7 @@ private fun MfgExtraCostCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(extra.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = TextDark, lineHeight = 18.sp, modifier = Modifier.weight(1f).padding(end = 6.dp))
-                IconButton(modifier = Modifier.size(26.dp), onClick = onDelete) {
+                IconButton(modifier = Modifier.size(38.dp), onClick = onDelete) {
                     Icon(Icons.Default.DeleteOutline, contentDescription = "Remove Cost", tint = TextMuted, modifier = Modifier.size(20.dp))
                 }
             }
@@ -3734,7 +3748,7 @@ private fun MfgItemSearchPickerDialog(
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp)) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = { query = "" }, modifier = Modifier.size(40.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
                             }
                         }
@@ -3830,17 +3844,23 @@ private fun AddEditExtraCostDialog(
             ?: "Cash"
         mutableStateOf(init)
     }
+    val targetBankName = remember(existing, defaultBankName) {
+        existing?.bankName?.trim().orEmpty().ifBlank { defaultBankName.trim() }
+    }
     var selBank by remember(existing, defaultBankName) {
-        val savedB = existing?.bankName?.trim().orEmpty().ifBlank { defaultBankName.trim() }
-        mutableStateOf(banks.find { it.name.equals(savedB, true) } ?: banks.firstOrNull())
+        mutableStateOf(
+            if (targetBankName.isNotBlank()) banks.find { it.name.equals(targetBankName, true) }
+            else banks.firstOrNull()
+        )
     }
     LaunchedEffect(banks) {
         val cur = selBank
-        if (cur == null) {
-            val savedB = existing?.bankName?.trim().orEmpty().ifBlank { defaultBankName.trim() }
-            selBank = banks.find { it.name.equals(savedB, true) } ?: banks.firstOrNull()
+        selBank = if (cur != null) {
+            banks.find { it.id == cur.id }
+        } else if (targetBankName.isNotBlank()) {
+            banks.find { it.name.equals(targetBankName, true) }
         } else {
-            selBank = banks.find { it.id == cur.id } ?: banks.firstOrNull()
+            banks.firstOrNull()
         }
     }
     var bankMenuExp by remember { mutableStateOf(false) }
@@ -3904,6 +3924,14 @@ private fun AddEditExtraCostDialog(
                                     DropdownMenuItem(text = { Text(b.name) }, onClick = { selBank = b; bankMenuExp = false })
                                 }
                             }
+                        }
+                        if (selBank == null && targetBankName.isNotBlank() && banks.none { it.name.equals(targetBankName, true) }) {
+                            Text(
+                                "Purana bank \"$targetBankName\" delete ho chuka hai — naya bank account select karein.",
+                                fontSize = 11.sp,
+                                color = WarningOrange,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     } else {
                         Text(

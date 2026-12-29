@@ -51,6 +51,7 @@ fun FirmSettingsDialog(
     onSave: (FirmEntity) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var name by remember(firm.id) { mutableStateOf(firm.name) }
     var gstin by remember(firm.id) { mutableStateOf(firm.gstin) }
     var phone by remember(firm.id) { mutableStateOf(firm.phone) }
@@ -65,29 +66,46 @@ fun FirmSettingsDialog(
     var prefix by remember(firm.id) { mutableStateOf(firm.invPrefix) }
     var confirmDelete by remember { mutableStateOf(false) }
 
-    var logoBmp by remember(firm.id) { mutableStateOf(FirmMediaStore.loadBitmap(context, firm.id, "logo")) }
-    var signBmp by remember(firm.id) { mutableStateOf(FirmMediaStore.loadBitmap(context, firm.id, "sign")) }
+    var logoBmp by remember(firm.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var signBmp by remember(firm.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(firm.id) {
+        val loaded = withContext(Dispatchers.IO) {
+            FirmMediaStore.loadBitmap(context, firm.id, "logo") to FirmMediaStore.loadBitmap(context, firm.id, "sign")
+        }
+        logoBmp = loaded.first
+        signBmp = loaded.second
+    }
 
     val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            val saved = FirmMediaStore.saveImageFromUri(context, uri, firm.id, "logo")
-            if (saved.isNotBlank()) {
-                logoBmp = FirmMediaStore.loadBitmap(context, firm.id, "logo")
-                Toast.makeText(context, "Firm Logo Uploaded!", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(context, "Logo load error", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val bmp = withContext(Dispatchers.IO) {
+                    val saved = FirmMediaStore.saveImageFromUri(context, uri, firm.id, "logo")
+                    if (saved.isNotBlank()) FirmMediaStore.loadBitmap(context, firm.id, "logo") else null
+                }
+                if (bmp != null) {
+                    logoBmp = bmp
+                    Toast.makeText(context, "Firm Logo Uploaded!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Logo load error", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
 
     val signPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            val saved = FirmMediaStore.saveImageFromUri(context, uri, firm.id, "sign")
-            if (saved.isNotBlank()) {
-                signBmp = FirmMediaStore.loadBitmap(context, firm.id, "sign")
-                Toast.makeText(context, "Signature Uploaded!", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(context, "Signature load error", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val bmp = withContext(Dispatchers.IO) {
+                    val saved = FirmMediaStore.saveImageFromUri(context, uri, firm.id, "sign")
+                    if (saved.isNotBlank()) FirmMediaStore.loadBitmap(context, firm.id, "sign") else null
+                }
+                if (bmp != null) {
+                    signBmp = bmp
+                    Toast.makeText(context, "Signature Uploaded!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Signature load error", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -163,13 +181,13 @@ fun FirmSettingsDialog(
                                 OutlinedButton(
                                     onClick = { logoPicker.launch("image/*") },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(30.dp)
+                                    modifier = Modifier.heightIn(min = 38.dp)
                                 ) { Text(if (logoBmp == null) "Upload" else "Change", fontSize = 11.sp) }
                                 if (logoBmp != null) {
                                     TextButton(
                                         onClick = { FirmMediaStore.deleteImage(context, firm.id, "logo"); logoBmp = null },
                                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                        modifier = Modifier.height(30.dp)
+                                        modifier = Modifier.heightIn(min = 38.dp)
                                     ) { Text("Remove", fontSize = 11.sp, color = SaleRed) }
                                 }
                             }
@@ -206,13 +224,13 @@ fun FirmSettingsDialog(
                                 OutlinedButton(
                                     onClick = { signPicker.launch("image/*") },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(30.dp)
+                                    modifier = Modifier.heightIn(min = 38.dp)
                                 ) { Text(if (signBmp == null) "Upload" else "Change", fontSize = 11.sp) }
                                 if (signBmp != null) {
                                     TextButton(
                                         onClick = { FirmMediaStore.deleteImage(context, firm.id, "sign"); signBmp = null },
                                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                        modifier = Modifier.height(30.dp)
+                                        modifier = Modifier.heightIn(min = 38.dp)
                                     ) { Text("Remove", fontSize = 11.sp, color = SaleRed) }
                                 }
                             }
@@ -314,11 +332,26 @@ fun TransactionDetailEditSheet(
     var paidText by remember(txn.id) { mutableStateOf(if (txn.paidAmt > 0.0) fmtRcPrice(txn.paidAmt) else "") }
     var payDiscText by remember(txn.id) { mutableStateOf(if (origMeta.paymentDiscount > 0.0) fmtRcPrice(origMeta.paymentDiscount) else "") }
     var payMode by remember(txn.id) { mutableStateOf(txn.payMode) }
+    val origBankName = remember(txn.id) { origMeta.splitBankName.ifBlank { txn.bankName }.trim() }
+    val origBankMissing = origBankName.isNotBlank() && banks.none { it.name.equals(origBankName, ignoreCase = true) }
     var selectedBank by remember(txn.id) {
-        val targetBankNm = origMeta.splitBankName.ifBlank { txn.bankName }
-        mutableStateOf(banks.find { it.name.equals(targetBankNm, ignoreCase = true) } ?: banks.firstOrNull())
+        mutableStateOf(
+            if (origBankName.isNotBlank()) banks.find { it.name.equals(origBankName, ignoreCase = true) }
+            else banks.firstOrNull()
+        )
+    }
+    LaunchedEffect(banks) {
+        val cur = selectedBank
+        selectedBank = if (cur != null) {
+            banks.find { it.id == cur.id }
+        } else if (origBankName.isNotBlank()) {
+            banks.find { it.name.equals(origBankName, ignoreCase = true) }
+        } else {
+            banks.firstOrNull()
+        }
     }
     var bankExpanded by remember(txn.id) { mutableStateOf(false) }
+    var isSaving by remember(txn.id) { mutableStateOf(false) }
     var splitCashText by remember(txn.id) {
         mutableStateOf(if (origMeta.splitCashAmt > 0.005) fmtRcPrice(origMeta.splitCashAmt) else "")
     }
@@ -386,6 +419,7 @@ fun TransactionDetailEditSheet(
     }
 
     fun performSaveEdit() {
+        if (isSaving) return
         val cleanDate = date.trim().ifBlank { today }
         val splitSumNow = AccountingEngine.round2(splitCashVal + splitBankVal)
         val newTotal = if (isSinglePaymentType && payMode == "Split") {
@@ -406,8 +440,8 @@ fun TransactionDetailEditSheet(
         }
         val effSplitCash = if (effPayMode == "Split" && splitSumNow > 0.005) splitCashVal else 0.0
         val effSplitBank = if (effPayMode == "Split" && splitSumNow > 0.005) splitBankVal else 0.0
-        val fallbackOldBank = if (banks.isEmpty()) origMeta.splitBankName.ifBlank { txn.bankName } else ""
-        val effSplitBankName = if (effPayMode == "Split" && effSplitBank > 0.005) (selectedBank?.name ?: fallbackOldBank) else ""
+        val preservedBankName = if (origBankMissing) origBankName else ""
+        val effSplitBankName = if (effPayMode == "Split" && effSplitBank > 0.005) (selectedBank?.name ?: preservedBankName) else ""
         val updated = txn.copy(
             no = no.trim(),
             date = cleanDate,
@@ -417,7 +451,7 @@ fun TransactionDetailEditSheet(
             payMode = effPayMode,
             note = rebuildNoteWithPreservedTags(note, newTotal, newPayDisc, effPayMode, effSplitCash, effSplitBank, effSplitBankName),
             bankName = when {
-                effPayMode == "Bank / UPI" -> selectedBank?.name ?: if (banks.isEmpty()) txn.bankName else ""
+                effPayMode == "Bank / UPI" -> selectedBank?.name ?: preservedBankName
                 effPayMode == "Split" && effSplitBank > 0.005 -> effSplitBankName
                 else -> ""
             }
@@ -431,38 +465,50 @@ fun TransactionDetailEditSheet(
             }
             if (isEmpty()) append("Date: ${updated.date}")
         }.trim()
+        val editNoteSnapshot = note.trim()
+        isSaving = true
         scope.launch(Dispatchers.IO) {
-            val affIds = buildSet {
-                AccountingEngine.safeParseBillLines(txn.itemsJson).forEach { if (it.itemId > 0L) add(it.itemId) }
-                AccountingEngine.safeParseBillLines(updated.itemsJson).forEach { if (it.itemId > 0L) add(it.itemId) }
+            try {
+                val affIds = buildSet {
+                    AccountingEngine.safeParseBillLines(txn.itemsJson).forEach { if (it.itemId > 0L) add(it.itemId) }
+                    AccountingEngine.safeParseBillLines(updated.itemsJson).forEach { if (it.itemId > 0L) add(it.itemId) }
+                }
+                val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(firm.id), affIds)
+                AccountingEngine.replaceTransaction(db, txn, updated, opRates)
+                AppPrefs.recordAuditLog(context, firm.id, "EDIT", updated.type, updated.no, updated.partyName, txn.total, updated.total, diffSummary)
+                if (txn.type == "Opening Adj") {
+                    val oldSigned = AccountingEngine.parseOpeningAdjDelta(txn.note) ?: 0.0
+                    val newSigned = AccountingEngine.parseOpeningAdjDelta(updated.note) ?: 0.0
+                    AppPrefs.addOpeningAuditEntry(
+                        context,
+                        OpeningAuditEntry(
+                            id = AccountingEngine.nextId(),
+                            firmId = firm.id,
+                            kind = "PARTY",
+                            targetId = txn.partyId,
+                            targetName = txn.partyName,
+                            date = updated.date,
+                            prevValue = oldSigned,
+                            newValue = newSigned,
+                            delta = AccountingEngine.round2(newSigned - oldSigned),
+                            unitOrLabel = "₹",
+                            reason = "Edited: ${editNoteSnapshot.ifBlank { "Opening Adj updated" }}",
+                            createdAt = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                        )
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    isSaving = false
+                    Toast.makeText(context, "Saved & All Ledgers Adjusted!", Toast.LENGTH_SHORT).show()
+                    onBack()
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    isSaving = false
+                    Toast.makeText(context, "Save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                }
             }
-            val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(firm.id), affIds)
-            AccountingEngine.replaceTransaction(db, txn, updated, opRates)
-            AppPrefs.recordAuditLog(context, firm.id, "EDIT", updated.type, updated.no, updated.partyName, txn.total, updated.total, diffSummary)
         }
-        if (txn.type == "Opening Adj") {
-            val oldSigned = AccountingEngine.parseOpeningAdjDelta(txn.note) ?: 0.0
-            val newSigned = AccountingEngine.parseOpeningAdjDelta(updated.note) ?: 0.0
-            AppPrefs.addOpeningAuditEntry(
-                context,
-                OpeningAuditEntry(
-                    id = AccountingEngine.nextId(),
-                    firmId = firm.id,
-                    kind = "PARTY",
-                    targetId = txn.partyId,
-                    targetName = txn.partyName,
-                    date = updated.date,
-                    prevValue = oldSigned,
-                    newValue = newSigned,
-                    delta = AccountingEngine.round2(newSigned - oldSigned),
-                    unitOrLabel = "₹",
-                    reason = "Edited: ${note.trim().ifBlank { "Opening Adj updated" }}",
-                    createdAt = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
-                )
-            )
-        }
-        Toast.makeText(context, "Saved & All Ledgers Adjusted!", Toast.LENGTH_SHORT).show()
-        onBack()
     }
 
     val primaryTone = MaterialTheme.colorScheme.primary
@@ -736,6 +782,22 @@ fun TransactionDetailEditSheet(
                                     }
                                 }
                             }
+                            if (selectedBank == null && origBankMissing && (payMode == "Bank / UPI" || (payMode == "Split" && splitBankVal > 0.005))) {
+                                Text(
+                                    "Purana bank \"$origBankName\" delete ho chuka hai — naya bank chunein (warna \"$origBankName\" preserve rahega).",
+                                    fontSize = 11.sp,
+                                    color = WarningOrange,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        } else if (payMode == "Bank / UPI" || (payMode == "Split" && splitBankVal > 0.005)) {
+                            Text(
+                                if (origBankMissing) "Bank \"$origBankName\" delete ho chuka hai aur abhi koi naya bank add nahi hai — \"$origBankName\" preserve rahega."
+                                else "Abhi koi Bank Account add nahi hai — Drawer → Bank Accounts me Bank add karein ya Cash chunein.",
+                                fontSize = 11.sp,
+                                color = if (origBankMissing) WarningOrange else SaleRed,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     } else {
                         Text(
@@ -907,17 +969,20 @@ fun TransactionDetailEditSheet(
                             Toast.makeText(context, "Amount 0 se zyada dalein", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
-                        if (payMode == "Split" && splitBankVal > 0.005 && banks.isNotEmpty() && selectedBank == null) {
-                            Toast.makeText(context, "Split Bank/UPI amount ke liye Bank Account select karein", Toast.LENGTH_SHORT).show()
+                        val chkPaid = if (isSinglePaymentType) chkTotal else (AccountingEngine.parseFiniteDoubleOrNull(paidText) ?: 0.0)
+                        val needsBankSel = (payMode == "Bank / UPI" && chkPaid > 0.005) || (payMode == "Split" && splitBankVal > 0.005)
+                        if (needsBankSel && selectedBank == null && !origBankMissing) {
+                            Toast.makeText(context, "Bank / UPI ke liye pehle Bank Account add/select karein", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
                         if (AppPrefs.getTransactionSettings(context).passcodeForEditDelete && AppPrefs.getPin(context).isNotBlank()) { showPinGuard = "edit"; return@Button }
                         performSaveEdit()
                     },
+                    enabled = !isSaving,
                     colors = ButtonDefaults.buttonColors(containerColor = primaryTone, contentColor = Color.White),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().height(50.dp)
-                ) { Text("Save Changes & Re-Apply Ledger", fontWeight = FontWeight.Bold, fontSize = 14.5.sp) }
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().height(50.dp)
+                ) { Text(if (isSaving) "Saving..." else "Save Changes & Re-Apply Ledger", fontWeight = FontWeight.Bold, fontSize = 14.5.sp) }
             }
         }
     }
@@ -1132,6 +1197,7 @@ fun RateCardEditorSheet(
                 }
             } else {
                 LazyColumn(
+                    modifier = Modifier.navigationBarsPadding(),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {

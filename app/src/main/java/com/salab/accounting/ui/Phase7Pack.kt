@@ -42,6 +42,7 @@ fun SizeStockMatrixDialog(
     onDismiss: () -> Unit,
     onSaveVariants: (List<SizeVariant>) -> Unit
 ) {
+    val context = LocalContext.current
     val initialVars = remember(item.id) { parseVariants(item.variantsJson) }
     val varStocks = remember(item.id) {
         mutableStateListOf<SizeVariant>().apply {
@@ -88,16 +89,28 @@ fun SizeStockMatrixDialog(
                         modifier = Modifier.weight(1f)
                     )
                     Button(onClick = {
-                        if (newSizeName.isNotBlank()) {
-                            varStocks.add(SizeVariant(name = newSizeName.trim(), stock = 0.0, rate = item.saleRate))
-                            newSizeName = ""
+                        val clean = newSizeName.trim()
+                        if (clean.isNotBlank()) {
+                            if (varStocks.any { it.name.trim().equals(clean, ignoreCase = true) }) {
+                                Toast.makeText(context, "Size \"$clean\" pehle se maujood hai", Toast.LENGTH_SHORT).show()
+                            } else {
+                                varStocks.add(SizeVariant(name = clean, stock = 0.0, rate = item.saleRate))
+                                newSizeName = ""
+                            }
                         }
                     }) { Text("+") }
                 }
             }
         },
         confirmButton = {
-            Button(onClick = { onSaveVariants(varStocks.toList()) }) { Text("Save Matrix") }
+            Button(onClick = {
+                val dups = AccountingEngine.findDuplicateVariantNames(varStocks.map { it.name })
+                if (dups.isNotEmpty()) {
+                    Toast.makeText(context, "Duplicate size naam hatayein: ${dups.joinToString(", ")}", Toast.LENGTH_LONG).show()
+                } else {
+                    onSaveVariants(varStocks.toList())
+                }
+            }) { Text("Save Matrix") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
@@ -208,7 +221,7 @@ fun DeskCrudManagerSheet(
                     }
                 }
             }
-            LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(modifier = Modifier.navigationBarsPadding(), contentPadding = PaddingValues(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (section) {
                     "cheques" -> items(cheques, key = { it.id }) { c ->
                         val statusColor = when (c.status) {
@@ -306,7 +319,7 @@ fun DeskCrudManagerSheet(
                                             }
                                         }) { Text("Set Pending", color = BrandBlue, fontSize = 11.sp) }
                                     }
-                                    IconButton(modifier = Modifier.size(32.dp), onClick = {
+                                    IconButton(modifier = Modifier.size(40.dp), onClick = {
                                         scope.launch(Dispatchers.IO) {
                                             try {
                                                 val linkedDates = AccountingEngine.findLinkedChequeTxns(dao.getTxnsForFirm(firmId), c.id)
@@ -320,10 +333,33 @@ fun DeskCrudManagerSheet(
                                                     }
                                                     return@launch
                                                 }
-                                                AccountingEngine.deleteChequeWithRollback(db, c)
-                                                AppPrefs.recordAuditLog(context, firmId, "DELETE", "Cheque", c.chequeNo, c.partyName, c.amount, 0.0, "${c.type} (${c.status}) • Date: ${c.date}")
+                                                val delTime = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date())
+                                                val deletedTxns = AccountingEngine.deleteChequeWithRollback(db, c)
+                                                val gTrash = Gson()
+                                                deletedTxns.forEach { t ->
+                                                    AppPrefs.addTrashEntry(
+                                                        context,
+                                                        TrashEntry(
+                                                            id = t.id,
+                                                            firmId = firmId,
+                                                            kind = "TXN",
+                                                            title = "${t.type} #${t.no.ifBlank { "-" }}",
+                                                            subtitle = t.partyName.ifBlank { t.date },
+                                                            amount = t.total,
+                                                            deletedAt = delTime,
+                                                            payloadJson = gTrash.toJson(t)
+                                                        )
+                                                    )
+                                                    AppPrefs.removeReconciledTxnId(context, firmId, t.id)
+                                                    AppPrefs.recordAuditLog(context, firmId, "DELETE", t.type, t.no, t.partyName, t.total, 0.0, "Cheque deleted (#${c.chequeNo}) • Date: ${t.date}")
+                                                }
+                                                AppPrefs.recordAuditLog(context, firmId, "DELETE", "Cheque", c.chequeNo, c.partyName, c.amount, 0.0, "${c.type} (${c.status}) • Date: ${c.date} • RollbackTxns: ${deletedTxns.size}")
                                                 withContext(Dispatchers.Main) {
-                                                    Toast.makeText(context, "Cheque deleted & reversed", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(
+                                                        context,
+                                                        if (deletedTxns.isNotEmpty()) "Cheque deleted (${deletedTxns.size} linked txn moved to Recycle Bin)" else "Cheque deleted & reversed",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
                                                 }
                                             } catch (e: Exception) {
                                                 withContext(Dispatchers.Main) {

@@ -45,6 +45,7 @@ val ALL_REPORT_DEFS: List<ReportDef> = listOf(
 
     // 2. Party reports (5)
     ReportDef("party_statement", "Party Statement", "Party reports", needsParty = true, supportsTheme = true),
+    ReportDef("party_performance", "Party Performance & Ranking", "Party reports"),
     ReportDef("party_wise_pl", "Party Wise Profit & Loss", "Party reports"),
     ReportDef("all_parties", "All Parties Report", "Party reports"),
     ReportDef("party_by_items", "Party Report by Items", "Party reports", needsParty = false),
@@ -67,6 +68,7 @@ val ALL_REPORT_DEFS: List<ReportDef> = listOf(
     // 4. Item/Stock reports (13)
     ReportDef("stock_summary", "Stock Summary Report", "Item/Stock reports"),
     ReportDef("item_by_party", "Item Report by Party", "Item/Stock reports"),
+    ReportDef("item_performance", "Item Performance & Ranking", "Item/Stock reports"),
     ReportDef("item_wise_pl", "Item Wise Profit & Loss", "Item/Stock reports"),
     ReportDef("low_stock_summary", "Low Stock Summary Report", "Item/Stock reports"),
     ReportDef("item_detail", "Item Detail Report", "Item/Stock reports"),
@@ -807,6 +809,45 @@ private fun ReportBuildContext.buildPartyReports(): ReportDataset? {
                     )
                 }
             }
+        }
+
+        "party_performance" -> {
+            val asOn = filter.toDate.ifBlank { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()) }
+            val perfRows = AccountingEngine.computePartyPerformance(parties, items, txns, filter.fromDate, filter.toDate, asOn)
+            val activeBuyers = perfRows.filter { it.billCount > 0 || it.returnCount > 0 || it.netSaleTaxable > 0.005 }
+            val bestParty = activeBuyers.firstOrNull()
+            val totSale = activeBuyers.sumOf { it.netSaleTaxable }
+            val totProf = activeBuyers.sumOf { it.estProfit }
+            val rows = perfRows.filter { it.billCount > 0 || it.returnCount > 0 || it.purchaseTaxable > 0.005 || it.badge == "Inactive" }
+                .mapIndexed { idx, r ->
+                    listOf(
+                        "${idx + 1}",
+                        r.partyName,
+                        r.badge,
+                        "${r.performanceScore}",
+                        "${r.billCount}",
+                        r2(r.netSaleTaxable),
+                        r2(r.estProfit),
+                        "${"%.1f".format(Locale.US, r.profitMarginPct)}%",
+                        "${"%.1f".format(Locale.US, r.returnRatePct)}%",
+                        r2(r.currentBalance),
+                        r.topItemName.ifBlank { "-" }
+                    )
+                }
+            base(
+                kpis = listOf(
+                    ReportKpi("Best Party", bestParty?.partyName?.take(18) ?: "-", "#B45309"),
+                    ReportKpi("Net Sale", rs(totSale), "#15803D"),
+                    ReportKpi("Est. Profit", rs(totProf), if (totProf >= 0) "#15803D" else "#E53935"),
+                    ReportKpi("Active Buyers", "${activeBuyers.size}", "#1565C0")
+                ),
+                headers = listOf("#", "Party", "Status", "Score", "Bills", "Net Sale", "Est. Profit", "Margin", "Ret %", "Balance", "Top Item"),
+                rows = rows,
+                totals = listOf("", "Total (${activeBuyers.size} buyers)", "", "", "${activeBuyers.sumOf { it.billCount }}", r2(totSale), r2(totProf), if (totSale > 0.01) "${"%.1f".format(Locale.US, totProf / totSale * 100.0)}%" else "0%", "", "", ""),
+                weights = listOf(0.4f, 1.8f, 0.95f, 0.6f, 0.55f, 1.0f, 0.95f, 0.7f, 0.65f, 0.95f, 1.3f),
+                numCols = setOf(0, 3, 4, 5, 6, 9),
+                footnote = if (activeBuyers.any { it.hasMissingCost }) "Note: Kuch items ka Purchase Cost ₹0 hone se profit estimate approximate hai." else "Score / 100: Sale 40%, Profit 25%, Repeat Bills 20%, Return & Overdue Health 15%."
+            )
         }
 
         "party_wise_pl" -> {
@@ -1591,6 +1632,46 @@ private fun ReportBuildContext.buildItemStockReports(): ReportDataset? {
             )
         }
 
+        "item_performance" -> {
+            val asOn = filter.toDate.ifBlank { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()) }
+            val perfRows = AccountingEngine.computeItemPerformance(items, txns, filter.fromDate, filter.toDate, asOn, includeZeroSale = true)
+            val soldRows = perfRows.filter { it.invoiceCount > 0 || abs(it.soldQty) > 0.0001 }
+            val bestItem = soldRows.firstOrNull()
+            val totSale = soldRows.sumOf { it.netSaleTaxable }
+            val totProf = soldRows.sumOf { it.estProfit }
+            val deadCnt = perfRows.count { it.badge == "Dead Stock" }
+            val rows = perfRows.mapIndexed { idx, r ->
+                listOf(
+                    "${idx + 1}",
+                    r.itemName,
+                    r.badge,
+                    "${r.performanceScore}",
+                    r2(r.soldQty),
+                    r2(r.netSaleTaxable),
+                    r2(r.estProfit),
+                    "${"%.1f".format(Locale.US, r.marginPct)}%",
+                    "${r.uniqueBuyerCount}",
+                    "${"%.1f".format(Locale.US, r.returnRatePct)}%",
+                    r2(r.currentStock),
+                    r.topVariantName.ifBlank { "-" }
+                )
+            }
+            base(
+                kpis = listOf(
+                    ReportKpi("Best Item", bestItem?.itemName?.take(18) ?: "-", "#15803D"),
+                    ReportKpi("Net Sale", rs(totSale), "#1565C0"),
+                    ReportKpi("Est. Profit", rs(totProf), if (totProf >= 0) "#15803D" else "#E53935"),
+                    ReportKpi("Dead Stock", "$deadCnt", if (deadCnt > 0) "#E53935" else "#64748B")
+                ),
+                headers = listOf("#", "Item", "Status", "Score", "Qty", "Net Sale", "Est. Profit", "Margin", "Buyers", "Ret %", "Stock", "Top Size"),
+                rows = rows,
+                totals = listOf("", "Total (${soldRows.size} sold)", "", "", r2(soldRows.sumOf { it.soldQty }), r2(totSale), r2(totProf), if (totSale > 0.01) "${"%.1f".format(Locale.US, totProf / totSale * 100.0)}%" else "0%", "", "", "", ""),
+                weights = listOf(0.4f, 1.85f, 0.95f, 0.55f, 0.7f, 0.95f, 0.95f, 0.65f, 0.6f, 0.6f, 0.75f, 0.85f),
+                numCols = setOf(0, 3, 4, 5, 6, 8, 10),
+                footnote = if (soldRows.any { it.hasMissingCost }) "Note: Kuch items ka Purchase Cost ₹0 hone se Margin % approximate hai." else "Score / 100: Sale 35%, Profit 30%, Demand & Buyers 20%, Low-Return Health 15%."
+            )
+        }
+
         "item_wise_pl" -> {
             data class Acc(var qty: Double = 0.0, var sale: Double = 0.0, var cost: Double = 0.0)
             val map = linkedMapOf<String, Acc>()
@@ -2225,16 +2306,20 @@ private fun ReportBuildContext.buildMiscReports(): ReportDataset? {
             val targetLoans = if (selLoan != null) listOf(selLoan) else loans
             val totPrincipal = targetLoans.sumOf { it.principal }
             val totBal = targetLoans.sumOf { it.balance }
-            val emiTxns = rangedTxns.filter { t ->
-                (t.type == "Loan EMI" || t.type == "Loan Receipt" || AccountingEngine.isLegacyLoanEmiExpense(t)) &&
-                    (selLoan == null || AccountingEngine.parseLoanId(t.note) == selLoan.id || t.partyName.contains(selLoan.title, true))
+            val loanTxns = rangedTxns.filter { t ->
+                val isLoanRow = t.type == "Loan EMI" || t.type == "Loan Receipt" || AccountingEngine.isLegacyLoanEmiExpense(t)
+                if (!isLoanRow) false
+                else if (selLoan == null) true
+                else AccountingEngine.matchesLoanStatementTxn(t, selLoan)
             }
+            val emiTxns = loanTxns.filter { AccountingEngine.isLoanEmiTxn(it) }
+            val disbursedCount = loanTxns.count { it.type == "Loan Receipt" }
             val totEmi = emiTxns.sumOf { it.total }
             val rows = mutableListOf<List<String>>()
             targetLoans.forEach { l ->
                 rows.add(listOf(l.date.ifBlank { "-" }, "Loan A/C", "${l.title} (${l.lender})", "%.1f%%".format(l.rate), r2(l.principal), r2(l.balance)))
             }
-            emiTxns.forEach { t ->
+            loanTxns.forEach { t ->
                 val tag = if (t.type == "Loan Receipt") "Disbursed" else "EMI (P+I)"
                 val detail = if (t.type == "Loan EMI") {
                     val sp = AccountingEngine.parseLoanEmiSplit(t)
@@ -2242,12 +2327,13 @@ private fun ReportBuildContext.buildMiscReports(): ReportDataset? {
                 } else t.partyName
                 rows.add(listOf(t.date, tag, detail, AccountingEngine.formatPayModeDisplay(t, "₹"), r2(t.total), "-"))
             }
+            val countSummary = if (disbursedCount > 0) "${emiTxns.size} EMIs, $disbursedCount disb." else "${emiTxns.size} EMIs"
             base(
                 title = if (selLoan != null) "Loan Statement — ${selLoan.title}" else "Loan Statement",
                 kpis = listOf(ReportKpi("Principal", rs(totPrincipal), "#1565C0"), ReportKpi("EMI Paid", rs(totEmi), "#15803D"), ReportKpi("Balance Due", rs(totBal), "#E53935")),
                 headers = listOf("Date", "Entry", "Loan / Lender", "Rate/Mode", "Amount", "Balance"),
                 rows = rows,
-                totals = listOf("Summary", "${targetLoans.size} loans", "${emiTxns.size} EMIs", "", r2(totEmi), r2(totBal)),
+                totals = listOf("Summary", "${targetLoans.size} loans", countSummary, "", r2(totEmi), r2(totBal)),
                 weights = listOf(0.95f, 0.9f, 1.9f, 0.85f, 1.0f, 1.0f),
                 numCols = setOf(4, 5),
                 extraFilter = if (selLoan != null) "Loan: ${selLoan.title}" else ""

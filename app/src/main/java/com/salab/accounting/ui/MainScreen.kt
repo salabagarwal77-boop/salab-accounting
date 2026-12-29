@@ -179,6 +179,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     var invoiceSheetType by remember { mutableStateOf<String?>(null) }
     var showManufacturing by remember { mutableStateOf(false) }
     var showReports by remember { mutableStateOf(false) }
+    var reportsInitialId by remember { mutableStateOf<String?>(null) }
     var showRateCardEditor by remember { mutableStateOf(false) }
     var showFirmSettings by remember { mutableStateOf(false) }
     var editingTxn by remember { mutableStateOf<TxnEntity?>(null) }
@@ -192,6 +193,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     var showQuickAddSheet by remember { mutableStateOf(false) }
     var showTxnFilterSheet by remember { mutableStateOf(false) }
     var showDashboard by remember { mutableStateOf(false) }
+    var showPartyPerformance by remember { mutableStateOf(false) }
+    var showItemPerformance by remember { mutableStateOf(false) }
     var showBankAccounts by remember { mutableStateOf(false) }
     var openAddBankOnStart by remember { mutableStateOf(false) }
     var showCashInHand by remember { mutableStateOf(false) }
@@ -245,6 +248,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         showCashInHand ||
         showDeskCrud ||
         showDashboard ||
+        showPartyPerformance ||
+        showItemPerformance ||
         showRecycleBin ||
         showAuditTrail ||
         pendingGstrExportKind != null ||
@@ -311,11 +316,13 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             viewingItem != null -> viewingItem = null
             viewingParty != null -> viewingParty = null
             showSettingsHub -> showSettingsHub = false
-            showReports -> showReports = false
+            showReports -> { showReports = false; reportsInitialId = null }
             showRateCardEditor -> showRateCardEditor = false
             showBankAccounts -> showBankAccounts = false
             showCashInHand -> showCashInHand = false
             showDeskCrud -> showDeskCrud = false
+            showPartyPerformance -> showPartyPerformance = false
+            showItemPerformance -> showItemPerformance = false
             showDashboard -> showDashboard = false
             searchQuery.isNotEmpty() || isSearchFocused -> clearSearchAndKeyboard()
             selectedTab != "parties" -> selectedTab = "parties"
@@ -1117,7 +1124,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             loans = loans,
             assets = assets,
             godowns = godowns,
-            onBack = { showReports = false }
+            initialReportId = reportsInitialId,
+            onBack = { showReports = false; reportsInitialId = null }
         )
     }
 
@@ -1154,7 +1162,17 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             firm = activeFirm,
             items = items,
             onBack = { showRateCardEditor = false },
-            onSaveItem = { upd -> scope.launch(Dispatchers.IO) { dao.insertItem(upd) } }
+            onSaveItem = { upd ->
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        dao.insertItem(upd)
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Rate update failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
         )
     }
     val deskFirmId = activeFirmId
@@ -1188,8 +1206,44 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             onBack = { showDashboard = false },
             onOpenCash = { showDashboard = false; openCashAdjustOnStart = false; showCashInHand = true },
             onOpenBanks = { showDashboard = false; openAddBankOnStart = false; showBankAccounts = true },
-            onOpenReports = { showDashboard = false; showReports = true },
-            onOpenBom = { showDashboard = false; mfgDirectFgId = null; mfgDirectVariant = ""; mfgStartInProduce = false; mfgStartInBomEditor = false; mfgEditingProd = null; showManufacturing = true }
+            onOpenReports = { showDashboard = false; reportsInitialId = null; showReports = true },
+            onOpenBom = { showDashboard = false; mfgDirectFgId = null; mfgDirectVariant = ""; mfgStartInProduce = false; mfgStartInBomEditor = false; mfgEditingProd = null; showManufacturing = true },
+            onOpenPartyPerformance = { showDashboard = false; showPartyPerformance = true },
+            onOpenItemPerformance = { showDashboard = false; showItemPerformance = true }
+        )
+    }
+    if (showPartyPerformance && activeFirm != null) {
+        PartyPerformanceSheet(
+            firm = activeFirm,
+            parties = parties,
+            items = items,
+            txns = txns,
+            boms = boms,
+            banks = banks,
+            productions = productions,
+            cheques = cheques,
+            loans = loans,
+            assets = assets,
+            godowns = godowns,
+            onOpenParty = { p -> showPartyPerformance = false; viewingParty = p },
+            onBack = { showPartyPerformance = false }
+        )
+    }
+    if (showItemPerformance && activeFirm != null) {
+        ItemPerformanceSheet(
+            firm = activeFirm,
+            parties = parties,
+            items = items,
+            txns = txns,
+            boms = boms,
+            banks = banks,
+            productions = productions,
+            cheques = cheques,
+            loans = loans,
+            assets = assets,
+            godowns = godowns,
+            onOpenItem = { itm -> showItemPerformance = false; viewingItem = itm },
+            onBack = { showItemPerformance = false }
         )
     }
     if (showCashInHand && activeFirm != null) {
@@ -1218,8 +1272,9 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     if (viewingParty == null && viewingItem == null && !showItemEditor && invoiceSheetType == null && !showManufacturing && !showReports && !showRateCardEditor && !showDeskCrud && !showDashboard && !showCashInHand && !showBankAccounts && !showSettingsHub && editingTxn == null) {
         val totGet = parties.filter { it.bal > 0 }.sumOf { it.bal }
         val totGive = parties.filter { it.bal < 0 }.sumOf { kotlin.math.abs(it.bal) }
-        val curMonth = SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date())
-        val todayDateStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+        val curSymMain = remember(showSettingsHub) { AppPrefs.currencySymbol(context) }
+        val curMonth = remember { SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date()) }
+        val todayDateStr = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) }
         val monthSale = txns.filter { it.type == "Sale" && it.date.startsWith(curMonth) }.sumOf { it.total }
         val todaySale = txns.filter { it.type == "Sale" && it.date == todayDateStr }.sumOf { it.total }
         val allSale = txns.filter { it.type == "Sale" }.sumOf { it.total }
@@ -1267,6 +1322,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         val partyGroups = remember(parties) {
             parties.map { it.groupName.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
         }
+        val partyMetaMap = remember(parties, ptyCfgMain.loyaltyPointsEnabled, showPartyDialog, showSettingsHub) {
+            if (!ptyCfgMain.loyaltyPointsEnabled) emptyMap()
+            else parties.associate { it.id to AppPrefs.getPartyMeta(context, it.id) }
+        }
         val itemCategoriesMap = remember(items, showItemEditor, showRateCardEditor, showSettingsHub) {
             items.associate { it.id to AppPrefs.getItemMeta(context, it.id).rateRangeGroup?.trim()?.uppercase(Locale.US).orEmpty() }
         }
@@ -1285,16 +1344,20 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 partyGroupFilter = "All"
             }
         }
-        val topItemName = remember(txns) {
-            val counts = mutableMapOf<String, Double>()
-            txns.filter { it.type == "Sale" }.forEach { t ->
-                try {
-                    val tType = object : TypeToken<List<BillLine>>() {}.type
-                    val ls: List<BillLine> = Gson().fromJson(t.itemsJson, tType) ?: emptyList()
-                    ls.forEach { l -> counts[l.name] = (counts[l.name] ?: 0.0) + l.qty }
-                } catch (_: Exception) {}
-            }
-            counts.maxByOrNull { it.value }?.key?.take(14) ?: "-"
+        val topItemName = remember(items, txns, todayDateStr) {
+            val fyRange = computeDatePresetRange("This FY")
+            val fyRows = AccountingEngine.computeItemPerformance(
+                items = items, txns = txns,
+                fromDate = fyRange.first, toDate = fyRange.second,
+                asOnIso = todayDateStr, includeZeroSale = false
+            )
+            val best = fyRows.firstOrNull()
+                ?: AccountingEngine.computeItemPerformance(
+                    items = items, txns = txns,
+                    fromDate = "", toDate = "",
+                    asOnIso = todayDateStr, includeZeroSale = false
+                ).firstOrNull()
+            best?.itemName?.take(16) ?: "-"
         }
 
         ModalNavigationDrawer(
@@ -1319,7 +1382,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                             "items_all" -> { selectedTab = "items" }
                             "add_item" -> if (activeFirmId != null) { editingItem = null; showItemEditor = true } else showAddFirmDialog = true
                             "dashboard" -> if (activeFirm != null) showDashboard = true else showAddFirmDialog = true
-                            "reports" -> if (activeFirm != null) showReports = true else showAddFirmDialog = true
+                            "party_performance" -> if (activeFirm != null) showPartyPerformance = true else showAddFirmDialog = true
+                            "item_performance" -> if (activeFirm != null) showItemPerformance = true else showAddFirmDialog = true
+                            "reports" -> if (activeFirm != null) { reportsInitialId = null; showReports = true } else showAddFirmDialog = true
+                            "low_stock_report" -> if (activeFirm != null) { reportsInitialId = "low_stock_summary"; showReports = true } else showAddFirmDialog = true
                             "sale" -> if (activeFirmId != null) { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Sale" } else showAddFirmDialog = true
                             "txns_sale" -> { selectedTab = "txns"; txnTypeFilter = "Sale" }
                             "pay_in" -> if (activeFirmId != null) paymentDialogType = "Payment-In" else showAddFirmDialog = true
@@ -1652,15 +1718,15 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                     ) {
                                         SummaryCard(
                                             title = "You'll Get",
-                                            value = "₹ %.0f".format(totGet),
-                                            sub = "You'll Give: ₹ %.0f".format(totGive),
+                                            value = "$curSymMain %.0f".format(totGet),
+                                            sub = "You'll Give: $curSymMain %.0f".format(totGive),
                                             subColor = WarningOrange,
                                             modifier = Modifier.weight(1f).clickable { selectedTab = "parties" }
                                         )
                                         SummaryCard(
                                             title = "Sale (This Month)",
-                                            value = "₹ %.0f".format(monthSale),
-                                            sub = "Total: ₹ %.0f".format(allSale),
+                                            value = "$curSymMain %.0f".format(monthSale),
+                                            sub = "Total: $curSymMain %.0f".format(allSale),
                                             subColor = TextMuted,
                                             modifier = Modifier.weight(1f).clickable { selectedTab = "txns" }
                                         )
@@ -1710,7 +1776,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                                         }
                                                     }
                                                 ) { Text("Backup", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = primaryTone) }
-                                                IconButton(onClick = { dismissBackupBanner = true }, modifier = Modifier.size(28.dp)) {
+                                                IconButton(onClick = { dismissBackupBanner = true }, modifier = Modifier.size(40.dp)) {
                                                     Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = TextMuted, modifier = Modifier.size(15.dp))
                                                 }
                                             }
@@ -1732,7 +1798,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text("Today's Sale", fontSize = 10.sp, color = TextMuted, fontWeight = FontWeight.Medium, maxLines = 1)
                                                 Spacer(Modifier.height(1.dp))
-                                                Text("₹ %.0f".format(todaySale), fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = SuccessGreen, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("$curSymMain %.0f".format(todaySale), fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = SuccessGreen, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                             Box(modifier = Modifier.padding(horizontal = 8.dp).width(1.dp).height(26.dp).background(BorderSubtle))
                                             Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1741,8 +1807,11 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                                 Text("$pendingRecvCount Due", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = WarningOrange, maxLines = 1)
                                             }
                                             Box(modifier = Modifier.padding(horizontal = 8.dp).width(1.dp).height(26.dp).background(BorderSubtle))
-                                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                                                Text("Top Item", fontSize = 10.sp, color = TextMuted, fontWeight = FontWeight.Medium, maxLines = 1)
+                                            Column(
+                                                modifier = Modifier.weight(1f).clickable { if (activeFirm != null) showItemPerformance = true },
+                                                horizontalAlignment = Alignment.End
+                                            ) {
+                                                Text("Top Item ↗", fontSize = 10.sp, color = TextMuted, fontWeight = FontWeight.Medium, maxLines = 1)
                                                 Spacer(Modifier.height(1.dp))
                                                 Text(topItemName, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = primaryTone, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
@@ -1765,6 +1834,11 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                                 FilterChip(selected = partyFilter == "all", onClick = { partyFilter = "all" }, label = { Text("All", fontSize = 11.sp) })
                                                 FilterChip(selected = partyFilter == "recv", onClick = { partyFilter = "recv" }, label = { Text("Get", fontSize = 11.sp) })
                                                 FilterChip(selected = partyFilter == "pay", onClick = { partyFilter = "pay" }, label = { Text("Give", fontSize = 11.sp) })
+                                                AssistChip(
+                                                    onClick = { if (activeFirm != null) showPartyPerformance = true },
+                                                    leadingIcon = { Icon(Icons.Default.EmojiEvents, null, tint = Color(0xFFB45309), modifier = Modifier.size(14.dp)) },
+                                                    label = { Text("Perf", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                                )
                                             }
                                             TextButton(
                                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
@@ -1917,7 +1991,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                         }
                                     }
                                     items(filtered, key = { it.id }) { p ->
-                                        val pMetaRow = if (ptyCfgMain.loyaltyPointsEnabled) AppPrefs.getPartyMeta(context, p.id) else null
+                                        val pMetaRow = if (ptyCfgMain.loyaltyPointsEnabled) partyMetaMap[p.id] else null
                                         val pts = if (pMetaRow != null) AccountingEngine.computePartyLoyaltyPoints(p.id, pMetaRow.openingLoyaltyPoints, ptyCfgMain.loyaltyPointsPer100, txns) else 0.0
                                         val lastTxnDt = partyLatestMap[p.id]?.first.orEmpty()
                                         val subParts = buildList {
@@ -1933,7 +2007,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                             ListCard(
                                                 title = p.name.uppercase(),
                                                 sub = subParts,
-                                                amount = "₹ %.2f".format(kotlin.math.abs(p.bal)),
+                                                amount = "$curSymMain %.2f".format(kotlin.math.abs(p.bal)),
                                                 tag = if (p.bal >= 0) "You'll Get" else "You'll Give",
                                                 amtColor = if (p.bal >= 0) SuccessGreen else WarningOrange
                                             )
@@ -1960,6 +2034,11 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                                                 label = { Text(f, fontSize = 11.sp) }
                                                             )
                                                         }
+                                                        AssistChip(
+                                                            onClick = { if (activeFirm != null) showItemPerformance = true },
+                                                            leadingIcon = { Icon(Icons.Default.TrendingUp, null, tint = SuccessGreen, modifier = Modifier.size(14.dp)) },
+                                                            label = { Text("Perf", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                                        )
                                                     }
                                                     Surface(
                                                         color = BrandBlueLight,
@@ -2140,11 +2219,11 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                                                     )
                                                                 }
                                                                 if (catBadge.isNotEmpty() && catTitle.isEmpty()) {
-                                                                    Text(catBadge, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                    Text(catBadge, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                                 }
                                                             }
                                                             IconButton(
-                                                                modifier = Modifier.size(28.dp),
+                                                                modifier = Modifier.size(40.dp),
                                                                 onClick = {
                                                                     clearSearchAndKeyboard()
                                                                     editingItem = itm
@@ -2166,11 +2245,11 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                                         Column(modifier = Modifier.weight(1f)) {
                                                             Text("Sale Price", fontSize = 11.sp, color = TextMuted)
-                                                            Text("₹ %.0f".format(itm.saleRate), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                                            Text("$curSymMain %.0f".format(itm.saleRate), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
                                                         }
                                                         Column(modifier = Modifier.weight(1f)) {
                                                             Text("Purchase Price", fontSize = 11.sp, color = TextMuted)
-                                                            Text("₹ %.0f".format(itm.purchRate), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                                            Text("$curSymMain %.0f".format(itm.purchRate), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
                                                         }
                                                         Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                                                             Text("In Stock", fontSize = 11.sp, color = TextMuted)
@@ -2191,7 +2270,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                                         ) {
                                                             Column {
                                                                 Text("MFG. Cost", fontSize = 10.5.sp, color = TextMuted)
-                                                                Text("₹ %.2f".format(mfgCost), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                                                Text("$curSymMain %.2f".format(mfgCost), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
                                                             }
                                                             if (vars.isNotEmpty()) {
                                                                 Text(
@@ -2210,7 +2289,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                 }
                                 else -> {
                                     val qTrim = searchQuery.trim()
-                                    val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                                    val todayStr = todayDateStr
                                     val filtered = txns
                                         .filter {
                                             qTrim.isEmpty() ||
@@ -2268,7 +2347,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                             ListCard(
                                                 title = t.partyName.ifBlank { t.type },
                                                 sub = "${t.type} ${if (t.no.isNotBlank()) "#${t.no}" else ""} • ${t.date}",
-                                                amount = "₹ %.2f".format(t.total),
+                                                amount = "$curSymMain %.2f".format(t.total),
                                                 tag = "Edit / PDF",
                                                 amtColor = BrandBlue
                                             )
@@ -2309,8 +2388,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                     "proforma" -> { editingInvoiceTxn = null; startInvoiceInViewMode = false; initialPartyForVoucher = null; invoiceSheetType = "Proforma Invoice" }
                     "other_income" -> paymentDialogType = "Other Income"
                     "dashboard" -> showDashboard = true
+                    "party_performance" -> showPartyPerformance = true
+                    "item_performance" -> showItemPerformance = true
                     "godown" -> showDeskCrud = true
-                    "reports" -> showReports = true
+                    "reports" -> { reportsInitialId = null; showReports = true }
                 }
             }
         )
@@ -2913,6 +2994,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             items = items,
             txns = txns,
             banks = banks,
+            productions = productions,
             onConfirmCloseFy = { closingFy, nextFy, newStartDate, keepArchive, clearProds, clearSettledChq, autoLockClosed, preservePending ->
                 showCloseFY = false
                 scope.launch {
@@ -3061,11 +3143,17 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 Button(onClick = {
                     if (name.isNotBlank()) {
                         scope.launch(Dispatchers.IO) {
-                            val newId = AccountingEngine.nextId()
-                            dao.insertFirm(FirmEntity(id = newId, name = name.trim(), gstin = gstin.trim().uppercase()))
-                            withContext(Dispatchers.Main) {
-                                activeFirmId = newId
-                                showAddFirmDialog = false
+                            try {
+                                val newId = AccountingEngine.nextId()
+                                dao.insertFirm(FirmEntity(id = newId, name = name.trim(), gstin = gstin.trim().uppercase()))
+                                withContext(Dispatchers.Main) {
+                                    activeFirmId = newId
+                                    showAddFirmDialog = false
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Firm save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                                }
                             }
                         }
                     }
@@ -3086,8 +3174,19 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             firmGstin = activeFirm?.gstin.orEmpty(),
             onDismiss = { showPartyDialog = false },
             onSave = { party ->
-                scope.launch(Dispatchers.IO) { AccountingEngine.savePartyWithRenameSync(db, party, editingParty?.name) }
-                showPartyDialog = false
+                val oldPartyName = editingParty?.name
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        AccountingEngine.savePartyWithRenameSync(db, party, oldPartyName)
+                        withContext(Dispatchers.Main) {
+                            showPartyDialog = false
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Party save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
             }
         )
     }
@@ -3099,8 +3198,19 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             existing = editingItem,
             onDismiss = { showItemDialog = false },
             onSave = { item ->
-                scope.launch(Dispatchers.IO) { AccountingEngine.saveItemWithRenameSync(db, item, editingItem?.name) }
-                showItemDialog = false
+                val oldItemName = editingItem?.name
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        AccountingEngine.saveItemWithRenameSync(db, item, oldItemName)
+                        withContext(Dispatchers.Main) {
+                            showItemDialog = false
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Item save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
             }
         )
     }
@@ -3113,9 +3223,26 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
                 val fid = activeFirmId
                 if (fid != null) {
-                    scope.launch(Dispatchers.IO) { AccountingEngine.saveSizeMatrixWithAudit(db, fid, item, newVars, dt) }
+                    if (AppPrefs.isDateLocked(context, fid, dt)) {
+                        Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, fid)}). Matrix adjust blocked.", Toast.LENGTH_LONG).show()
+                        return@SizeStockMatrixDialog
+                    }
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            AccountingEngine.saveSizeMatrixWithAudit(db, fid, item, newVars, dt)
+                            withContext(Dispatchers.Main) {
+                                matrixItem = null
+                                Toast.makeText(context, "Size matrix saved!", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(context, "Matrix save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                } else {
+                    matrixItem = null
                 }
-                matrixItem = null
             }
         )
     }
@@ -3137,6 +3264,10 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
                 val fid = activeFirmId
                 if (fid != null && kotlin.math.abs(signedDelta) > 0.0001) {
+                    if (AppPrefs.isDateLocked(context, fid, dt)) {
+                        Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, fid)}). Stock adjust blocked.", Toast.LENGTH_LONG).show()
+                        return@StockAdjustDialog
+                    }
                     val tag = listOf(vName, gdnName).filter { it.isNotBlank() }.joinToString(" • ")
                     scope.launch(Dispatchers.IO) {
                         try {
@@ -3161,11 +3292,30 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
                 val delta = updated.stock - item.stock
                 val fid = activeFirmId
+                val vName = adjustingVariantName
                 if (fid != null && kotlin.math.abs(delta) > 0.0001) {
-                    scope.launch(Dispatchers.IO) { AccountingEngine.applyManualStockAdjust(db, fid, item, adjustingVariantName, delta, dt, "Manual Stock Adjust") }
+                    if (AppPrefs.isDateLocked(context, fid, dt)) {
+                        Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, fid)}). Stock adjust blocked.", Toast.LENGTH_LONG).show()
+                        return@StockAdjustDialog
+                    }
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            AccountingEngine.applyManualStockAdjust(db, fid, item, vName, delta, dt, "Manual Stock Adjust")
+                            withContext(Dispatchers.Main) {
+                                adjustingItem = null
+                                adjustingVariantName = ""
+                                Toast.makeText(context, "Stock Adjusted!", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(context, "Stock adjust failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                } else {
+                    adjustingItem = null
+                    adjustingVariantName = ""
                 }
-                adjustingItem = null
-                adjustingVariantName = ""
             }
         )
     }
@@ -3240,7 +3390,7 @@ fun SummaryCard(title: String, value: String, sub: String, subColor: Color, modi
     Surface(
         modifier = modifier,
         color = CardWhite,
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, BorderSubtle),
         shadowElevation = 0.5.dp
     ) {
@@ -3257,10 +3407,8 @@ fun SummaryCard(title: String, value: String, sub: String, subColor: Color, modi
                 )
                 Text(
                     title,
-                    fontSize = 11.sp,
+                    style = MaterialTheme.typography.labelMedium,
                     color = TextMuted,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.1.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -3329,7 +3477,7 @@ fun ListCard(title: String, sub: String, amount: String, tag: String, amtColor: 
     }
     Surface(
         color = CardWhite,
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, BorderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -3366,12 +3514,12 @@ fun ListCard(title: String, sub: String, amount: String, tag: String, amtColor: 
                 ) {
                     Text(
                         tag,
-                        fontSize = 9.5.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = TextMuted,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -3437,7 +3585,7 @@ private fun TxnTypeFilterBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Filter by Voucher Type", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = TextDark)
-                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted)
                 }
             }
@@ -3507,7 +3655,7 @@ private fun QuickAddBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Quick Add — Daily Actions", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = TextDark)
-                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted)
                 }
             }
@@ -3546,6 +3694,8 @@ private fun QuickAddBottomSheet(
                     add(QuickAction("bank", "Bank Accounts", Icons.Default.AccountBalance, BrandBlue))
                     add(QuickAction("cash_adjust", "Cash Adjust", Icons.Default.Payments, SuccessGreen))
                     add(QuickAction("godown", "Cheques / Godown", Icons.Default.Warehouse, BrandBlue))
+                    add(QuickAction("party_performance", "Party Perf.", Icons.Default.EmojiEvents, WarningOrange))
+                    add(QuickAction("item_performance", "Item Perf.", Icons.Default.TrendingUp, SuccessGreen))
                     add(QuickAction("reports", "Reports / PDF", Icons.Default.Assessment, BrandBlue))
                 },
                 onAction = onAction

@@ -63,12 +63,15 @@ fun ReportsAndExportsSheet(
     loans: List<LoanEntity> = emptyList(),
     assets: List<AssetEntity> = emptyList(),
     godowns: List<GodownEntity> = emptyList(),
+    initialReportId: String? = null,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var favIds by remember { mutableStateOf(AppPrefs.getFavReports(context)) }
-    var activeReport by remember { mutableStateOf<ReportDef?>(null) }
+    var activeReport by remember(initialReportId) {
+        mutableStateOf(initialReportId?.let { id -> ALL_REPORT_DEFS.find { it.id == id } })
+    }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showHubMenu by remember { mutableStateOf(false) }
@@ -314,7 +317,7 @@ private fun ReportCategoryCard(
                         modifier = Modifier.weight(1f).padding(end = 8.dp)
                     )
                     IconButton(
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(40.dp),
                         onClick = { onToggleFav(def.id) }
                     ) {
                         Icon(
@@ -660,7 +663,7 @@ private fun ReportDetailViewer(
                                             )
                                         }
                                         IconButton(
-                                            modifier = Modifier.size(28.dp),
+                                            modifier = Modifier.size(40.dp),
                                             onClick = { filterState = filterState.copy(selectedPartyId = null) }
                                         ) {
                                             Icon(Icons.Default.Close, contentDescription = "Clear Party", tint = TextMuted, modifier = Modifier.size(18.dp))
@@ -1259,100 +1262,252 @@ private fun ReportTableCard(dataset: ReportDataset) {
 
     Surface(
         color = Color.White,
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, BorderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
-        val hScrollState = rememberScrollState()
-        Column(modifier = if (useHScroll) Modifier.horizontalScroll(hScrollState) else Modifier.fillMaxWidth()) {
-            // Header Row
-            Row(
-                modifier = Modifier
-                    .background(Color(0xFFF8FAFC))
-                    .then(if (useHScroll) Modifier.wrapContentWidth() else Modifier.fillMaxWidth())
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                dataset.headers.forEachIndexed { idx, h ->
-                    val isNum = idx in dataset.numericCols
-                    val m = if (useHScroll) Modifier.width(colWidthsDp[idx]).padding(end = 6.dp)
-                    else Modifier.weight(dataset.colWeights.getOrElse(idx) { 1f }).padding(end = 4.dp)
-                    Text(
-                        h,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextDark.copy(alpha = 0.78f),
-                        textAlign = if (isNum) TextAlign.End else TextAlign.Start,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = m
-                    )
-                }
-            }
-            HorizontalDivider(color = Color(0xFFE2E8F0))
-
-            if (dataset.rows.isEmpty()) {
-                Box(
+        if (!useHScroll) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
                     modifier = Modifier
-                        .then(if (useHScroll) Modifier.width(340.dp) else Modifier.fillMaxWidth())
-                        .padding(28.dp),
-                    contentAlignment = Alignment.Center
+                        .background(SurfaceTonal)
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Selected period me koi record nahi mila.", fontSize = 13.sp, color = TextMuted)
+                    dataset.headers.forEachIndexed { idx, h ->
+                        val isNum = idx in dataset.numericCols
+                        Text(
+                            h,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextDark.copy(alpha = 0.78f),
+                            textAlign = if (isNum) TextAlign.End else TextAlign.Start,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(dataset.colWeights.getOrElse(idx) { 1f }).padding(end = 4.dp)
+                        )
+                    }
                 }
-            } else {
-                dataset.rows.forEachIndexed { rIdx, row ->
+                HorizontalDivider(color = BorderSubtle)
+
+                if (dataset.rows.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+                        Text("Selected period me koi record nahi mila.", fontSize = 13.sp, color = TextMuted)
+                    }
+                } else {
+                    dataset.rows.forEachIndexed { rIdx, row ->
+                        Row(
+                            modifier = Modifier
+                                .background(if (rIdx % 2 == 1) SurfaceTonal else Color.White)
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            dataset.headers.indices.forEach { cIdx ->
+                                val isNum = cIdx in dataset.numericCols
+                                val valStr = row.getOrElse(cIdx) { "" }
+                                Text(
+                                    valStr,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (cIdx == 1) FontWeight.Medium else FontWeight.Normal,
+                                    color = if (valStr.startsWith("-")) SaleRed else TextDark,
+                                    textAlign = if (isNum) TextAlign.End else TextAlign.Start,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(dataset.colWeights.getOrElse(cIdx) { 1f }).padding(end = 4.dp)
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = BorderSubtle.copy(alpha = 0.55f))
+                    }
+                }
+
+                if (dataset.totalsRow.isNotEmpty()) {
                     Row(
                         modifier = Modifier
-                            .background(if (rIdx % 2 == 1) Color(0xFFF8FAFC) else Color.White)
-                            .then(if (useHScroll) Modifier.wrapContentWidth() else Modifier.fillMaxWidth())
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         dataset.headers.indices.forEach { cIdx ->
                             val isNum = cIdx in dataset.numericCols
-                            val valStr = row.getOrElse(cIdx) { "" }
-                            val m = if (useHScroll) Modifier.width(colWidthsDp[cIdx]).padding(end = 6.dp)
-                            else Modifier.weight(dataset.colWeights.getOrElse(cIdx) { 1f }).padding(end = 4.dp)
+                            val valStr = dataset.totalsRow.getOrElse(cIdx) { "" }
                             Text(
                                 valStr,
                                 fontSize = 12.sp,
-                                fontWeight = if (cIdx == 1 && !useHScroll) FontWeight.Medium else FontWeight.Normal,
-                                color = if (valStr.startsWith("-")) SaleRed else TextDark,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.primary,
                                 textAlign = if (isNum) TextAlign.End else TextAlign.Start,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = m
+                                modifier = Modifier.weight(dataset.colWeights.getOrElse(cIdx) { 1f }).padding(end = 4.dp)
                             )
                         }
                     }
-                    HorizontalDivider(color = Color(0xFFF1F5F9))
                 }
             }
-
-            if (dataset.totalsRow.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .background(MaterialTheme.colorScheme.primaryContainer)
-                        .then(if (useHScroll) Modifier.wrapContentWidth() else Modifier.fillMaxWidth())
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    dataset.headers.indices.forEach { cIdx ->
-                        val isNum = cIdx in dataset.numericCols
-                        val valStr = dataset.totalsRow.getOrElse(cIdx) { "" }
-                        val m = if (useHScroll) Modifier.width(colWidthsDp[cIdx]).padding(end = 6.dp)
-                        else Modifier.weight(dataset.colWeights.getOrElse(cIdx) { 1f }).padding(end = 4.dp)
-                        Text(
-                            valStr,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = if (isNum) TextAlign.End else TextAlign.Start,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = m
-                        )
+        } else {
+            // Wide table (5+ cols): pin Column 0 (sticky) while Columns 1..N scroll smoothly with fixed aligned row heights
+            val hScrollState = rememberScrollState()
+            val hdrH = 42.dp
+            val rowH = 44.dp
+            val totH = 42.dp
+            val pinW = colWidthsDp[0].coerceIn(82.dp, 148.dp)
+            if (dataset.rows.isEmpty()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .background(SurfaceTonal)
+                            .horizontalScroll(hScrollState)
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        dataset.headers.forEachIndexed { idx, h ->
+                            val isNum = idx in dataset.numericCols
+                            Text(
+                                h,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextDark.copy(alpha = 0.78f),
+                                textAlign = if (isNum) TextAlign.End else TextAlign.Start,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.width(colWidthsDp[idx]).padding(end = 6.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = BorderSubtle)
+                    Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+                        Text("Selected period me koi record nahi mila.", fontSize = 13.sp, color = TextMuted)
+                    }
+                }
+            } else {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    // Sticky Column 0
+                    Column(modifier = Modifier.width(pinW).background(Color.White)) {
+                        val isNum0 = 0 in dataset.numericCols
+                        Box(
+                            modifier = Modifier.fillMaxWidth().height(hdrH).background(SurfaceTonal).padding(horizontal = 8.dp),
+                            contentAlignment = if (isNum0) Alignment.CenterEnd else Alignment.CenterStart
+                        ) {
+                            Text(
+                                dataset.headers[0],
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextDark.copy(alpha = 0.85f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        HorizontalDivider(color = BorderSubtle)
+                        dataset.rows.forEachIndexed { rIdx, row ->
+                            val valStr = row.getOrElse(0) { "" }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(rowH)
+                                    .background(if (rIdx % 2 == 1) SurfaceTonal else Color.White)
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = if (isNum0) Alignment.CenterEnd else Alignment.CenterStart
+                            ) {
+                                Text(
+                                    valStr,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (valStr.startsWith("-")) SaleRed else TextDark,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            HorizontalDivider(color = BorderSubtle.copy(alpha = 0.55f))
+                        }
+                        if (dataset.totalsRow.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(totH).background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 8.dp),
+                                contentAlignment = if (isNum0) Alignment.CenterEnd else Alignment.CenterStart
+                            ) {
+                                Text(
+                                    dataset.totalsRow.getOrElse(0) { "" },
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    // Subtle vertical hairline divider separating pinned column from scrollable columns
+                    Box(modifier = Modifier.width(1.dp).background(BorderSubtle))
+                    // Scrollable Columns 1..N
+                    Column(modifier = Modifier.weight(1f).horizontalScroll(hScrollState)) {
+                        Row(
+                            modifier = Modifier.height(hdrH).background(SurfaceTonal).padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            for (idx in 1 until dataset.headers.size) {
+                                val isNum = idx in dataset.numericCols
+                                Text(
+                                    dataset.headers[idx],
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextDark.copy(alpha = 0.78f),
+                                    textAlign = if (isNum) TextAlign.End else TextAlign.Start,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.width(colWidthsDp[idx]).padding(end = 6.dp)
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = BorderSubtle)
+                        dataset.rows.forEachIndexed { rIdx, row ->
+                            Row(
+                                modifier = Modifier
+                                    .height(rowH)
+                                    .background(if (rIdx % 2 == 1) SurfaceTonal else Color.White)
+                                    .padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                for (cIdx in 1 until dataset.headers.size) {
+                                    val isNum = cIdx in dataset.numericCols
+                                    val valStr = row.getOrElse(cIdx) { "" }
+                                    Text(
+                                        valStr,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (cIdx == 1) FontWeight.Medium else FontWeight.Normal,
+                                        color = if (valStr.startsWith("-")) SaleRed else TextDark,
+                                        textAlign = if (isNum) TextAlign.End else TextAlign.Start,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.width(colWidthsDp[cIdx]).padding(end = 6.dp)
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = BorderSubtle.copy(alpha = 0.55f))
+                        }
+                        if (dataset.totalsRow.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.height(totH).background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                for (cIdx in 1 until dataset.headers.size) {
+                                    val isNum = cIdx in dataset.numericCols
+                                    val valStr = dataset.totalsRow.getOrElse(cIdx) { "" }
+                                    Text(
+                                        valStr,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        textAlign = if (isNum) TextAlign.End else TextAlign.Start,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.width(colWidthsDp[cIdx]).padding(end = 6.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

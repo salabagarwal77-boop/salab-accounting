@@ -142,8 +142,12 @@ fun SalabSideDrawerContent(
     var expBackup by remember { mutableStateOf(false) }
     var expUtilities by remember { mutableStateOf(false) }
 
-    val firmLogo = remember(activeFirm?.id, activeFirm?.name) {
-        activeFirm?.let { FirmMediaStore.loadBitmap(context, it.id, "logo") }
+    var firmLogo by remember(activeFirm?.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(activeFirm?.id) {
+        val fid = activeFirm?.id
+        firmLogo = if (fid != null) {
+            withContext(Dispatchers.IO) { FirmMediaStore.loadBitmap(context, fid, "logo") }
+        } else null
     }
     val firmInitials = remember(activeFirm?.name) {
         activeFirm?.name?.trim()?.split(" ")
@@ -253,6 +257,7 @@ fun SalabSideDrawerContent(
                     DrawerSubRow(Icons.Default.People, "All Parties", onRowClick = { onClose(); onAction("parties_all") }, onPlusClick = { onClose(); onAction("add_party") })
                     DrawerSubRow(Icons.Default.ArrowDownward, "Receivables (You'll Get)", onRowClick = { onClose(); onAction("parties_get") })
                     DrawerSubRow(Icons.Default.ArrowUpward, "Payables (You'll Give)", onRowClick = { onClose(); onAction("parties_give") })
+                    DrawerSubRow(Icons.Default.EmojiEvents, "Party Performance", subTitle = "Best buyers, profit & score", onRowClick = { onClose(); onAction("party_performance") })
                 }
             }
 
@@ -262,7 +267,8 @@ fun SalabSideDrawerContent(
                 Column(modifier = Modifier.fillMaxWidth().background(BgLight)) {
                     DrawerSubRow(Icons.Default.Inventory2, "All Items", onRowClick = { onClose(); onAction("items_all") }, onPlusClick = { onClose(); onAction("add_item") })
                     DrawerSubRow(Icons.Default.PriceChange, "Rate Card Editor", onRowClick = { onClose(); onAction("rate_card") })
-                    DrawerSubRow(Icons.Default.Warning, "Low Stock Alerts", onRowClick = { onClose(); onAction("reports") })
+                    DrawerSubRow(Icons.Default.Warning, "Low Stock Alerts", onRowClick = { onClose(); onAction("low_stock_report") })
+                    DrawerSubRow(Icons.Default.TrendingUp, "Item Performance", subTitle = "Best sellers, margin & dead stock", onRowClick = { onClose(); onAction("item_performance") })
                 }
             }
 
@@ -369,7 +375,15 @@ fun SalabSideDrawerContent(
 
             Spacer(Modifier.height(14.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Version : 1.0.0-phase84", fontSize = 12.sp, color = TextMuted)
+                val appVersionLabel = remember(context) {
+                    try {
+                        context.packageManager.getPackageInfo(context.packageName, 0)
+                            .versionName?.takeIf { it.isNotBlank() } ?: "1.0.0-phase108"
+                    } catch (_: Exception) {
+                        "1.0.0-phase108"
+                    }
+                }
+                Text("Version : $appVersionLabel", fontSize = 12.sp, color = TextMuted)
                 Text("Offline SQLite • Multi-Firm Edition", fontSize = 11.sp, color = TextMuted.copy(alpha = 0.75f))
             }
         }
@@ -521,7 +535,10 @@ fun CompanySwitcherDialog(
                 } else {
                     firms.forEach { f ->
                         val active = f.id == activeFirmId
-                        val logo = remember(f.id) { FirmMediaStore.loadBitmap(context, f.id, "logo") }
+                        var logo by remember(f.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                        LaunchedEffect(f.id) {
+                            logo = withContext(Dispatchers.IO) { FirmMediaStore.loadBitmap(context, f.id, "logo") }
+                        }
                         val initials = f.name.trim().split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }.ifBlank { "F" }
                         Surface(
                             color = if (active) BrandBlueLight else BgLight,
@@ -556,33 +573,33 @@ fun CompanySwitcherDialog(
                                 ) {
                                     TextButton(
                                         onClick = { if (onEditFirm != null) onEditFirm(f) else onEditActive() },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                        modifier = Modifier.height(28.dp)
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier.heightIn(min = 38.dp)
                                     ) {
-                                        Icon(Icons.Default.Edit, null, modifier = Modifier.size(13.dp), tint = BrandBlue)
+                                        Icon(Icons.Default.Edit, null, modifier = Modifier.size(14.dp), tint = BrandBlue)
                                         Spacer(Modifier.width(3.dp))
-                                        Text("Edit / Logo", fontSize = 10.5.sp, color = BrandBlue, fontWeight = FontWeight.SemiBold)
+                                        Text("Edit / Logo", fontSize = 11.sp, color = BrandBlue, fontWeight = FontWeight.SemiBold)
                                     }
                                     if (onBackupFirm != null) {
                                         TextButton(
                                             onClick = { onBackupFirm(f) },
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(28.dp)
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                            modifier = Modifier.heightIn(min = 38.dp)
                                         ) {
-                                            Icon(Icons.Default.Backup, null, modifier = Modifier.size(13.dp), tint = SuccessGreen)
+                                            Icon(Icons.Default.Backup, null, modifier = Modifier.size(14.dp), tint = SuccessGreen)
                                             Spacer(Modifier.width(3.dp))
-                                            Text("Backup", fontSize = 10.5.sp, color = SuccessGreen, fontWeight = FontWeight.SemiBold)
+                                            Text("Backup", fontSize = 11.sp, color = SuccessGreen, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                     if (onDeleteFirm != null) {
                                         TextButton(
                                             onClick = { firmPendingDelete = f },
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(28.dp)
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                            modifier = Modifier.heightIn(min = 38.dp)
                                         ) {
-                                            Icon(Icons.Default.Delete, null, modifier = Modifier.size(13.dp), tint = SaleRed)
+                                            Icon(Icons.Default.Delete, null, modifier = Modifier.size(14.dp), tint = SaleRed)
                                             Spacer(Modifier.width(3.dp))
-                                            Text("Delete", fontSize = 10.5.sp, color = SaleRed, fontWeight = FontWeight.SemiBold)
+                                            Text("Delete", fontSize = 11.sp, color = SaleRed, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
@@ -857,10 +874,14 @@ fun BusinessDashboardSheet(
     onOpenCash: () -> Unit,
     onOpenBanks: () -> Unit,
     onOpenReports: () -> Unit,
-    onOpenBom: () -> Unit
+    onOpenBom: () -> Unit,
+    onOpenPartyPerformance: () -> Unit = {},
+    onOpenItemPerformance: () -> Unit = {}
 ) {
-    val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-    val curMonth = SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date())
+    val dashCtx = LocalContext.current
+    val curSym = remember { AppPrefs.currencySymbol(dashCtx) }
+    val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) }
+    val curMonth = remember { SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date()) }
 
     val todaySale = txns.filter { it.type == "Sale" && it.date == today }.sumOf { it.total }
     val monthSale = txns.filter { it.type == "Sale" && it.date.startsWith(curMonth) }.sumOf { it.total }
@@ -924,26 +945,57 @@ fun BusinessDashboardSheet(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SummaryCard("Sale (Today)", "₹ %.0f".format(todaySale), "Month: ₹ %.0f".format(monthSale), SuccessGreen, Modifier.weight(1f))
-                SummaryCard("Net Profit (P&L)", "₹ %.0f".format(netProfit), "Excl. GST • Trading P&L", if (netProfit >= 0) SuccessGreen else SaleRed, Modifier.weight(1f))
+                SummaryCard("Sale (Today)", "$curSym %.0f".format(todaySale), "Month: $curSym %.0f".format(monthSale), SuccessGreen, Modifier.weight(1f))
+                SummaryCard("Net Profit (P&L)", "$curSym %.0f".format(netProfit), "Excl. GST • Trading P&L", if (netProfit >= 0) SuccessGreen else SaleRed, Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SummaryCard("Cash In-Hand", "₹ %.0f".format(cashBal), "Tap to view / edit", if (cashBal >= 0) SuccessGreen else SaleRed, Modifier.weight(1f).clickable { onOpenCash() })
-                SummaryCard("All Banks (${banks.size})", "₹ %.0f".format(banksBal), "Tap to view / edit", BrandBlue, Modifier.weight(1f).clickable { onOpenBanks() })
+                SummaryCard("Cash In-Hand", "$curSym %.0f".format(cashBal), "Tap to view / edit", if (cashBal >= 0) SuccessGreen else SaleRed, Modifier.weight(1f).clickable { onOpenCash() })
+                SummaryCard("All Banks (${banks.size})", "$curSym %.0f".format(banksBal), "Tap to view / edit", BrandBlue, Modifier.weight(1f).clickable { onOpenBanks() })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SummaryCard("You'll Get", "₹ %.0f".format(totGet), "${parties.count { it.bal > 0 }} parties", SuccessGreen, Modifier.weight(1f))
-                SummaryCard("You'll Give", "₹ %.0f".format(totGive), "${parties.count { it.bal < 0 }} parties", WarningOrange, Modifier.weight(1f))
+                SummaryCard("You'll Get", "$curSym %.0f".format(totGet), "${parties.count { it.bal > 0 }} parties", SuccessGreen, Modifier.weight(1f))
+                SummaryCard("You'll Give", "$curSym %.0f".format(totGive), "${parties.count { it.bal < 0 }} parties", WarningOrange, Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SummaryCard("Stock Value", "₹ %.0f".format(stockVal), "$lowStockCount low stock", if (lowStockCount > 0) SaleRed else BrandBlue, Modifier.weight(1f))
-                SummaryCard("Loans / Assets", "₹ %.0f".format(loanBal), "Assets: ₹ %.0f".format(assetsVal), TextMuted, Modifier.weight(1f))
+                SummaryCard("Stock Value", "$curSym %.0f".format(stockVal), "$lowStockCount low stock", if (lowStockCount > 0) SaleRed else BrandBlue, Modifier.weight(1f))
+                SummaryCard("Loans / Assets", "$curSym %.0f".format(loanBal), "Assets: $curSym %.0f".format(assetsVal), TextMuted, Modifier.weight(1f))
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    color = Color(0xFFFFFBEB),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Color(0xFFFCD34D)),
+                    modifier = Modifier.weight(1f).clickable { onOpenPartyPerformance() }
+                ) {
+                    Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.EmojiEvents, null, tint = Color(0xFFB45309), modifier = Modifier.size(20.dp))
+                        Column {
+                            Text("Party Perf.", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = TextDark, maxLines = 1)
+                            Text("Best buyers", fontSize = 10.sp, color = Color(0xFF92400E), maxLines = 1)
+                        }
+                    }
+                }
+                Surface(
+                    color = SuccessLight,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.35f)),
+                    modifier = Modifier.weight(1f).clickable { onOpenItemPerformance() }
+                ) {
+                    Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.TrendingUp, null, tint = SuccessGreen, modifier = Modifier.size(20.dp))
+                        Column {
+                            Text("Item Perf.", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = TextDark, maxLines = 1)
+                            Text("Best sellers", fontSize = 10.sp, color = SuccessGreen, maxLines = 1)
+                        }
+                    }
+                }
             }
 
             ReportCard("Quick Business Overview") {
-                ReportRow("Net Sales (Excl. GST)", "₹ %.2f".format(totalSale), SuccessGreen)
-                ReportRow("Net Purchases (Excl. GST)", "₹ %.2f".format(totalPurch), TextDark)
-                ReportRow("Expenses + Loan Int.", "₹ %.2f".format(totalExp), WarningOrange)
+                ReportRow("Net Sales (Excl. GST)", "$curSym %.2f".format(totalSale), SuccessGreen)
+                ReportRow("Net Purchases (Excl. GST)", "$curSym %.2f".format(totalPurch), TextDark)
+                ReportRow("Expenses + Loan Int.", "$curSym %.2f".format(totalExp), WarningOrange)
                 ReportRow("Pending Cheques", "$pendingCheques", BrandBlue)
                 ReportRow("Total Items", "${items.size}", TextDark)
             }
@@ -1592,7 +1644,7 @@ fun BankAccountsSheet(
                                 ) {
                                     PrintingBadgePill(isPrinting = isPrint, onClick = { togglePrintingBank(b.id) })
                                     IconButton(
-                                        modifier = Modifier.size(32.dp),
+                                        modifier = Modifier.size(40.dp),
                                         onClick = { NativeExportUtils.shareBankDetailsText(context, firm, b, liveBal) }
                                     ) {
                                         Icon(Icons.Default.Share, contentDescription = "Share Bank Details", tint = TextMuted, modifier = Modifier.size(20.dp))
@@ -2968,7 +3020,15 @@ fun SettingsHubScreen(
                 when (selectedEntry.key) {
                     "general" -> {
                         SettingsSectionHeader("Application")
-                        if (matches("App Language")) SettingsDropdownRow("App Language", gen.appLanguage, listOf("English", "Hinglish")) { updGen(gen.copy(appLanguage = it)) }
+                        if (matches("App Language")) {
+                            SettingsDropdownRow("App Language (Beta)", gen.appLanguage, listOf("English", "Hinglish")) { updGen(gen.copy(appLanguage = it)) }
+                            Text(
+                                "Note: Full screen-wide translation expand ho raha hai — abhi kuch labels mixed English/Hinglish me dikhenge.",
+                                fontSize = 11.sp,
+                                color = TextMuted,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+                            )
+                        }
                         if (matches("Business Currency")) SettingsDropdownRow("Business Currency", gen.businessCurrency, listOf("₹", "Rs.", "$", "€", "£", "AED")) { updGen(gen.copy(businessCurrency = it)) }
                         if (matches("Decimal Places")) SettingsStepperRow("Decimal Places", gen.decimalPlaces, 0, 4) { updGen(gen.copy(decimalPlaces = it)) }
                         if (matches("Date Format")) SettingsDropdownRow("Date Format", gen.dateFormat, listOf("dd/MM/yyyy", "dd-MM-yyyy", "dd-MMM-yy", "yyyy-MM-dd")) { updGen(gen.copy(dateFormat = it)) }
@@ -3137,15 +3197,15 @@ fun SettingsHubScreen(
                         var printerTab by remember { mutableStateOf(prn.defaultPrinter) }
                         // Regular | Thermal segmented toggle
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, Color(0xFF0284C7), RoundedCornerShape(8.dp))
+                            modifier = Modifier.fillMaxWidth().padding(14.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, primaryTone, RoundedCornerShape(10.dp))
                         ) {
                             listOf("Regular", "Thermal").forEach { tab ->
                                 val active = printerTab == tab
                                 Box(
-                                    modifier = Modifier.weight(1f).background(if (active) Color(0xFF0277BD) else Color.White).clickable { printerTab = tab }.padding(vertical = 10.dp),
+                                    modifier = Modifier.weight(1f).background(if (active) primaryTone else Color.White).clickable { printerTab = tab }.padding(vertical = 10.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(tab, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = if (active) Color.White else Color(0xFF0277BD))
+                                    Text(tab, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = if (active) Color.White else primaryTone)
                                 }
                             }
                         }
@@ -3156,7 +3216,7 @@ fun SettingsHubScreen(
                             }
 
                             SettingsSectionHeader("Themes")
-                            if (matches("Change Theme and Colors")) SettingsNavRow("Change Theme and Colors", "${prn.template} • ${prn.accentColorHex}") { showThemeColorDialog = true }
+                            if (matches("Change Theme and Colors Invoice Theme B&W")) SettingsNavRow("Invoice Theme (Print-Ready B&W)", "${prn.template} • Pure-Black Monochrome") { showThemeColorDialog = true }
                             if (matches("Alternate Invoice Language")) SettingsDropdownRow("Alternate Invoice Language", prn.alternateLanguage, listOf("None", "Hindi")) { updPrn(prn.copy(alternateLanguage = it)) }
                             if (matches("Print text size")) SettingsDropdownRow("Print text size", prn.printTextSize, listOf("Small", "Normal", "Large", "Extra Large")) { updPrn(prn.copy(printTextSize = it)) }
                             if (matches("Page size")) SettingsDropdownRow("Page size", prn.pageSize, listOf("A4", "A5", "Letter")) { updPrn(prn.copy(pageSize = it)) }
@@ -3426,15 +3486,15 @@ fun SettingsHubScreen(
     if (showThemeColorDialog) {
         AlertDialog(
             onDismissRequest = { showThemeColorDialog = false },
-            title = { Text("Invoice Theme & Color", fontWeight = FontWeight.Bold) },
+            title = { Text("Invoice Theme (Print-Ready B&W)", fontWeight = FontWeight.Bold) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
-                        "Boxed" to "Bordered GST Tax Invoice",
-                        "Traditional" to "Shree Ganeshay Namah Royal Maroon & Gold Invoice",
-                        "Tally" to "Tally Grid Tax Invoice",
-                        "Classic" to "Classic Blue Modern Invoice",
-                        "Compact" to "Compact Teal Invoice"
+                        "Boxed" to "Bordered GST Tax Invoice (B&W)",
+                        "Traditional" to "Shree Ganeshay Namah Royal Traditional (B&W)",
+                        "Tally" to "Tally Grid Tax Invoice (B&W)",
+                        "Classic" to "Classic Modern Invoice (B&W)",
+                        "Compact" to "Compact Invoice (B&W)"
                     ).forEach { (k, desc) ->
                         val sel = prn.template == k
                         Surface(
@@ -3475,16 +3535,19 @@ fun SettingsHubScreen(
                             Text("Show Om & Swastika Emblems", fontSize = 12.sp, color = TextDark)
                         }
                     }
-                    Text("Accent Color", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextMuted)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("#1565C0", "#0F2942", "#0F766E", "#1E293B", "#9F1239").forEach { hex ->
-                            val c = Color(android.graphics.Color.parseColor(hex))
-                            Box(
-                                modifier = Modifier.size(32.dp).clip(CircleShape).background(c)
-                                    .border(if (prn.accentColorHex == hex) 2.5.dp else 0.dp, Color.Black, CircleShape)
-                                    .clickable { updPrn(prn.copy(accentColorHex = hex)) }
-                            )
-                        }
+                    Surface(
+                        color = SurfaceTonal,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, BorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Sabhi invoice formats crisp pure-black B&W print styling use karte hain taaki laser/inkjet print sharp aaye. Theme option layout & borders badalta hai.",
+                            fontSize = 11.5.sp,
+                            color = TextMuted,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.padding(10.dp)
+                        )
                     }
                 }
             },
@@ -3602,7 +3665,7 @@ fun SettingsHubScreen(
                             ) {
                                 Text(sLbl, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = TextDark)
                                 if (taxGst.taxSlabs.size > 1) {
-                                    IconButton(modifier = Modifier.size(28.dp), onClick = {
+                                    IconButton(modifier = Modifier.size(40.dp), onClick = {
                                         updTax(taxGst.copy(taxSlabs = taxGst.taxSlabs.filterNot { it == slab }))
                                     }) { Icon(Icons.Default.Delete, contentDescription = "Remove", tint = SaleRed, modifier = Modifier.size(18.dp)) }
                                 }
@@ -4530,6 +4593,7 @@ fun CloseFinancialYearDialog(
     items: List<ItemEntity>,
     txns: List<TxnEntity>,
     banks: List<BankEntity>,
+    productions: List<ProductionEntity> = emptyList(),
     onConfirmCloseFy: (
         closingFyLabel: String,
         nextFyLabel: String,
@@ -4576,7 +4640,7 @@ fun CloseFinancialYearDialog(
     }
     val filePreview = NativeExportUtils.sanitizeFyFileName(firm.name, closingFy)
 
-    val pnlFy = remember(items, txns) { AccountingEngine.computePnLSummary("", "", items, txns, emptyList()) }
+    val pnlFy = remember(items, txns, productions) { AccountingEngine.computePnLSummary("", "", items, txns, productions) }
     val totalSales = pnlFy.netSalesTaxable
     val totalPurch = pnlFy.netPurchTaxable
     val totalExp = pnlFy.operatingExpenses + pnlFy.loanInterestExpense

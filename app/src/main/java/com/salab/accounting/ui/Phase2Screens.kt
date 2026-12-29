@@ -340,6 +340,10 @@ fun AddEditPartyDialog(
             Button(
                 onClick = {
                     if (name.isNotBlank()) {
+                        if (ptyCfg.gstinEnabled && gstin.isNotBlank() && !AccountingEngine.isValidGstin(gstin)) {
+                            Toast.makeText(context, "Valid 15-char GSTIN dalein ya field khali chhodein", Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
                         val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
                         val partyId = existing?.id ?: AccountingEngine.nextId()
                         AppPrefs.setPartyMeta(
@@ -450,7 +454,7 @@ private fun PartyPendingBillsCard(
         color = Color.White,
         shape = RoundedCornerShape(14.dp),
         shadowElevation = 1.dp,
-        border = BorderStroke(1.dp, Color(0xFFDBEAFE)),
+        border = BorderStroke(1.dp, BrandBlueLight),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1322,13 +1326,13 @@ fun PartyDetailsSheet(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (firm != null) {
                                         IconButton(
-                                            modifier = Modifier.size(34.dp),
+                                            modifier = Modifier.size(40.dp),
                                             onClick = { NativeExportUtils.generateThermalReceiptPdf(context, firm, t, printingBank, party) }
                                         ) {
                                             Icon(Icons.Default.Print, contentDescription = "Thermal Print", tint = TextMuted, modifier = Modifier.size(20.dp))
                                         }
                                         IconButton(
-                                            modifier = Modifier.size(34.dp),
+                                            modifier = Modifier.size(40.dp),
                                             onClick = { NativeExportUtils.shareOrPrintInvoice(context, firm, t, party, printingBank) }
                                         ) {
                                             Icon(Icons.Default.Share, contentDescription = "Share PDF", tint = TextMuted, modifier = Modifier.size(20.dp))
@@ -1336,7 +1340,7 @@ fun PartyDetailsSheet(
                                     }
                                     Box {
                                         IconButton(
-                                            modifier = Modifier.size(32.dp),
+                                            modifier = Modifier.size(40.dp),
                                             onClick = { rowMenuExpanded = true }
                                         ) {
                                             Icon(Icons.Default.MoreVert, contentDescription = "More", tint = TextMuted, modifier = Modifier.size(20.dp))
@@ -1487,9 +1491,8 @@ fun ItemDetailsSheet(
 
     val ledgerRows = remember(item.id, txns, productions) {
         val list = mutableListOf<ItemLedgerRow>()
-        val lineType = object : TypeToken<List<BillLine>>() {}.type
         txns.forEach { t ->
-            val lines: List<BillLine> = try { Gson().fromJson(t.itemsJson, lineType) ?: emptyList() } catch (_: Exception) { emptyList() }
+            val lines: List<BillLine> = AccountingEngine.safeParseBillLines(t.itemsJson)
             lines.filter { it.itemId == item.id }.forEach { l ->
                 val isOut = t.type in listOf("Sale", "Delivery Challan", "Purchase Return")
                 val vqMap = l.variantQtys
@@ -2068,12 +2071,35 @@ fun ItemEditorScreen(
             return null
         }
         val itemId = existing?.id ?: AccountingEngine.nextId()
-        val saleR = AccountingEngine.parseFiniteDoubleOrNull(saleRateText) ?: 0.0
-        val wholeR = AccountingEngine.parseFiniteDoubleOrNull(wholeRateText) ?: 0.0
-        val purchR = AccountingEngine.parseFiniteDoubleOrNull(purchRateText) ?: 0.0
-        val gstVal = AccountingEngine.parseFiniteDoubleOrNull(gstText) ?: 0.0
-        val convVal = AccountingEngine.parseFiniteDoubleOrNull(convText) ?: 0.0
-        val minStk = AccountingEngine.parseFiniteDoubleOrNull(minStockText) ?: 0.0
+        val parsedSaleR = if (saleRateText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(saleRateText)
+        val parsedWholeR = if (wholeRateText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(wholeRateText)
+        val parsedPurchR = if (purchRateText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(purchRateText)
+        val parsedGst = if (gstText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(gstText)
+        val parsedConv = if (convText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(convText)
+        val parsedMinStk = if (minStockText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(minStockText)
+        if (parsedSaleR == null || parsedSaleR < 0.0 || parsedWholeR == null || parsedWholeR < 0.0 || parsedPurchR == null || parsedPurchR < 0.0) {
+            Toast.makeText(context, "Sale / Wholesale / Purchase rate 0 ya usse zyada hona chahiye", Toast.LENGTH_LONG).show()
+            return null
+        }
+        if (parsedGst == null || !AccountingEngine.isValidGstPct(parsedGst)) {
+            Toast.makeText(context, "GST % 0 se 100 ke beech hona chahiye", Toast.LENGTH_LONG).show()
+            return null
+        }
+        if (parsedConv == null || parsedConv < 0.0 || parsedMinStk == null || parsedMinStk < 0.0) {
+            Toast.makeText(context, "Conversion / Min Stock negative nahi ho sakta", Toast.LENGTH_LONG).show()
+            return null
+        }
+        val dupVarNames = AccountingEngine.findDuplicateVariantNames(variantRows.map { it.name })
+        if (dupVarNames.isNotEmpty()) {
+            Toast.makeText(context, "Duplicate size/variant naam hatayein: ${dupVarNames.joinToString(", ")}", Toast.LENGTH_LONG).show()
+            return null
+        }
+        val saleR = parsedSaleR
+        val wholeR = parsedWholeR
+        val purchR = parsedPurchR
+        val gstVal = parsedGst
+        val convVal = parsedConv
+        val minStk = parsedMinStk
 
         val origVarsAuthoritative = existing?.let { parseVariants(it.variantsJson) } ?: emptyList()
         val renamedMap = linkedMapOf<String, String>()
@@ -2725,7 +2751,7 @@ fun ItemEditorScreen(
                                                     modifier = Modifier.weight(0.95f)
                                                 )
                                                 IconButton(
-                                                    modifier = Modifier.size(30.dp),
+                                                    modifier = Modifier.size(40.dp),
                                                     onClick = {
                                                         val sVal = AccountingEngine.parseFiniteDoubleOrNull(vr.stockText) ?: 0.0
                                                         if (abs(sVal) > 0.001) deletingVariantIdx = idx
@@ -2743,7 +2769,7 @@ fun ItemEditorScreen(
                                                 ) {
                                                     TextButton(
                                                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                                        modifier = Modifier.height(26.dp),
+                                                        modifier = Modifier.heightIn(min = 38.dp),
                                                         onClick = {
                                                             buildItemAndRenamedMap()?.let { (itm, rMap) ->
                                                                 onSave(itm, rMap)
@@ -2841,6 +2867,7 @@ fun AddEditItemDialog(
     onDismiss: () -> Unit,
     onSave: (ItemEntity) -> Unit
 ) {
+    val context = LocalContext.current
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var hsn by remember { mutableStateOf(existing?.hsn ?: "") }
     var unit by remember { mutableStateOf(existing?.unit ?: "Box") }
@@ -2901,14 +2928,35 @@ fun AddEditItemDialog(
             Button(
                 onClick = {
                     if (name.isNotBlank()) {
+                        val parsedGst = if (gstText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(gstText)
+                        val parsedSale = if (saleRateText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(saleRateText)
+                        val parsedWhole = if (wholeRateText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(wholeRateText)
+                        val parsedPurch = if (purchRateText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(purchRateText)
+                        val parsedConv = if (convText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(convText)
+                        val parsedMin = if (minStockText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(minStockText)
+                        if (parsedGst == null || !AccountingEngine.isValidGstPct(parsedGst)) {
+                            Toast.makeText(context, "GST % 0 se 100 ke beech hona chahiye", Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
+                        if (parsedSale == null || parsedSale < 0.0 || parsedWhole == null || parsedWhole < 0.0 || parsedPurch == null || parsedPurch < 0.0) {
+                            Toast.makeText(context, "Rates negative nahi ho sakte", Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
+                        if (parsedConv == null || parsedConv < 0.0 || parsedMin == null || parsedMin < 0.0) {
+                            Toast.makeText(context, "Conversion / Min Alert negative nahi ho sakta", Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
+                        val rawVarNames = variantsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                        val dupVarNames = AccountingEngine.findDuplicateVariantNames(rawVarNames)
+                        if (dupVarNames.isNotEmpty()) {
+                            Toast.makeText(context, "Duplicate size naam hatayein: ${dupVarNames.joinToString(", ")}", Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
                         val oldVars = existing?.let { parseVariants(it.variantsJson) } ?: emptyList()
-                        val newVars = variantsText.split(",")
-                            .map { it.trim() }
-                            .filter { it.isNotEmpty() }
-                            .map { sz ->
-                                val prev = oldVars.find { it.name.equals(sz, ignoreCase = true) }
-                                SizeVariant(name = sz, stock = prev?.stock ?: 0.0, rate = prev?.rate ?: (AccountingEngine.parseFiniteDoubleOrNull(saleRateText) ?: 0.0), wholeRate = prev?.wholeRate ?: 0.0, remark = prev?.remark)
-                            }
+                        val newVars = rawVarNames.map { sz ->
+                            val prev = oldVars.find { it.name.equals(sz, ignoreCase = true) }
+                            SizeVariant(name = sz, stock = prev?.stock ?: 0.0, rate = prev?.rate ?: parsedSale, wholeRate = prev?.wholeRate ?: 0.0, remark = prev?.remark)
+                        }
                         val totalStock = if (newVars.isNotEmpty()) newVars.sumOf { it.stock } else (AccountingEngine.parseFiniteDoubleOrNull(stockText) ?: 0.0)
                         onSave(
                             ItemEntity(
@@ -2918,18 +2966,20 @@ fun AddEditItemDialog(
                                 type = existing?.type ?: "Goods",
                                 code = existing?.code ?: "",
                                 hsn = hsn.trim(),
-                                gst = AccountingEngine.parseFiniteDoubleOrNull(gstText) ?: 0.0,
+                                gst = parsedGst,
                                 unit = unit.trim().ifBlank { "Pcs" },
                                 secUnit = secUnit.trim(),
-                                conv = AccountingEngine.parseFiniteDoubleOrNull(convText) ?: 0.0,
-                                saleRate = AccountingEngine.parseFiniteDoubleOrNull(saleRateText) ?: 0.0,
-                                wholeRate = AccountingEngine.parseFiniteDoubleOrNull(wholeRateText) ?: 0.0,
-                                purchRate = AccountingEngine.parseFiniteDoubleOrNull(purchRateText) ?: 0.0,
+                                conv = parsedConv,
+                                saleRate = parsedSale,
+                                wholeRate = parsedWhole,
+                                purchRate = parsedPurch,
                                 stock = totalStock,
-                                minStock = AccountingEngine.parseFiniteDoubleOrNull(minStockText) ?: 0.0,
+                                minStock = parsedMin,
                                 variantsJson = variantsToJson(newVars)
                             )
                         )
+                    } else {
+                        Toast.makeText(context, "Item Name required hai", Toast.LENGTH_SHORT).show()
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
@@ -3068,9 +3118,8 @@ fun ItemStockHistoryDialog(
 ) {
     val historyRows = remember(item.id, txns, productions) {
         val list = mutableListOf<Triple<String, String, String>>()
-        val lineType = object : TypeToken<List<BillLine>>() {}.type
         txns.forEach { t ->
-            val lines: List<BillLine> = try { Gson().fromJson(t.itemsJson, lineType) ?: emptyList() } catch (_: Exception) { emptyList() }
+            val lines: List<BillLine> = AccountingEngine.safeParseBillLines(t.itemsJson)
             lines.filter { it.itemId == item.id }.forEach { l ->
                 val sign = when (t.type) {
                     "Sale", "Delivery Challan", "Purchase Return" -> "-"
