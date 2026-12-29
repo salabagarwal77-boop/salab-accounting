@@ -4650,7 +4650,7 @@ object AccountingEngine {
                             acc.variantQtys[cv] = (acc.variantQtys[cv] ?: 0.0) + sign * (vQ * uFactor)
                         }
                     }
-                } else if (l.variantName.isNotBlank()) {
+                } else if (!l.variantName.isNullOrBlank()) {
                     val cv = l.variantName.trim()
                     acc.variantQtys[cv] = (acc.variantQtys[cv] ?: 0.0) + sign * qBase
                 }
