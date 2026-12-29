@@ -6,16 +6,31 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Core palette tokens (backwards-compatible names used across all UI screens)
-val BrandBlue = Color(0xFF1E40AF)        // Deep royal indigo-blue (calm, executive primary)
-val BrandBlueLight = Color(0xFFEFF4FF)   // Whisper indigo tint
-val BgLight = Color(0xFFF3F6FB)          // Soft cool off-white canvas
+// Default palette constants (used for the default "Trending" theme)
+private val DefaultPrimary = Color(0xFF1E40AF)      // Deep royal indigo-blue
+private val DefaultPrimaryLight = Color(0xFFEFF4FF) // Whisper indigo tint
+private val DefaultBgLight = Color(0xFFF3F6FB)      // Soft cool off-white canvas
+private val DefaultBorderSubtle = Color(0xFFE2E8F0)
+private val DefaultSurfaceTonal = Color(0xFFF8FAFC)
+
+// Reactive snapshot-backed theme tokens so all existing BrandBlue*/BgLight/SurfaceTonal/BorderSubtle
+// usages automatically update live when the user switches App Theme.
+private val activeBrandPrimary = mutableStateOf(DefaultPrimary)
+private val activeBrandPrimaryLight = mutableStateOf(DefaultPrimaryLight)
+private val activeBgLight = mutableStateOf(DefaultBgLight)
+private val activeBorderSubtle = mutableStateOf(DefaultBorderSubtle)
+private val activeSurfaceTonal = mutableStateOf(DefaultSurfaceTonal)
+
+val BrandBlue: Color get() = activeBrandPrimary.value
+val BrandBlueLight: Color get() = activeBrandPrimaryLight.value
+val BgLight: Color get() = activeBgLight.value
 val CardWhite = Color(0xFFFFFFFF)
 val TextDark = Color(0xFF0F172A)         // Crisp slate-900 ink
 val TextMuted = Color(0xFF64748B)        // Balanced slate-500 secondary text
@@ -24,8 +39,8 @@ val WarningOrange = Color(0xFFD97706)    // Warm amber-600
 val SaleRed = Color(0xFFDC2626)          // Refined crimson-600 (less harsh than neon red)
 
 // Extended design-system tokens for crisp hairline cards & tonal badges
-val BorderSubtle = Color(0xFFE2E8F0)
-val SurfaceTonal = Color(0xFFF8FAFC)
+val BorderSubtle: Color get() = activeBorderSubtle.value
+val SurfaceTonal: Color get() = activeSurfaceTonal.value
 val SuccessLight = Color(0xFFECFDF5)
 val WarningLight = Color(0xFFFFFBEB)
 val SaleRedLight = Color(0xFFFEF2F2)
@@ -191,27 +206,36 @@ private fun colorSchemeFor(themeName: String) = when (themeName) {
         onErrorContainer = Color(0xFF991B1B)
     )
     else -> lightColorScheme(
-        primary = BrandBlue,
+        primary = DefaultPrimary,
         onPrimary = Color.White,
-        primaryContainer = BrandBlueLight,
+        primaryContainer = DefaultPrimaryLight,
         onPrimaryContainer = Color(0xFF1E3A8A),
         secondary = Color(0xFF0284C7),
         onSecondary = Color.White,
         secondaryContainer = Color(0xFFE0F2FE),
         onSecondaryContainer = Color(0xFF0C4A6E),
-        background = BgLight,
+        background = DefaultBgLight,
         surface = CardWhite,
-        surfaceVariant = SurfaceTonal,
+        surfaceVariant = DefaultSurfaceTonal,
         onBackground = TextDark,
         onSurface = TextDark,
         onSurfaceVariant = TextMuted,
         outline = Color(0xFFCBD5E1),
-        outlineVariant = BorderSubtle,
+        outlineVariant = DefaultBorderSubtle,
         error = SaleRed,
         onError = Color.White,
         errorContainer = SaleRedLight,
         onErrorContainer = Color(0xFF991B1B)
     )
+}
+
+fun applySalabThemeTokens(themeName: String) {
+    val scheme = colorSchemeFor(themeName)
+    activeBrandPrimary.value = scheme.primary
+    activeBrandPrimaryLight.value = scheme.primaryContainer
+    activeBgLight.value = scheme.background
+    activeSurfaceTonal.value = scheme.surfaceVariant
+    activeBorderSubtle.value = scheme.outlineVariant
 }
 
 @Composable
