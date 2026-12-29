@@ -1344,4 +1344,168 @@ class AccountingEngineMathTest {
         assertTrue(com.salab.accounting.ui.parseBomMaterials("{bad json").isEmpty())
         assertTrue(com.salab.accounting.ui.parseBomExtras("not-an-array").isEmpty())
     }
+
+    @Test
+    fun formatQtyCompact4_handlesTinyDecimalsNegativeZeroAndNonFinite() {
+        assertEquals("0.0005", AccountingEngine.formatQtyCompact4(0.0005))
+        assertEquals("2.345", AccountingEngine.formatQtyCompact4(2.34500))
+        assertEquals("10", AccountingEngine.formatQtyCompact4(10.0))
+        assertEquals("0", AccountingEngine.formatQtyCompact4(-0.00001))
+        assertEquals("0", AccountingEngine.formatQtyCompact4(Double.NaN))
+        assertEquals("0", AccountingEngine.formatQtyCompact4(Double.POSITIVE_INFINITY))
+        assertEquals("0", AccountingEngine.formatQtyCompact4(Double.NEGATIVE_INFINITY))
+    }
+
+    @Test
+    fun formatPayModeDisplay_handlesCashOnlySplitAndBankIncludedForReports() {
+        val cashOnlySplit = TxnEntity(
+            id = 901L, firmId = 1L, type = "Sale", payMode = "Split", bankName = "",
+            note = AccountingEngine.encodeSplitPayTag(750.0, 0.0, "")
+        )
+        assertEquals("Split (Cash ₹750)", AccountingEngine.formatPayModeDisplay(cashOnlySplit, "₹"))
+
+        val mixedSplit = TxnEntity(
+            id = 902L, firmId = 1L, type = "Loan EMI", payMode = "Split", bankName = "HDFC",
+            note = AccountingEngine.encodeSplitPayTag(1000.0, 2500.5, "HDFC")
+        )
+        assertEquals("Split (Cash ₹1000 + Bank ₹2500.50 HDFC)", AccountingEngine.formatPayModeDisplay(mixedSplit, "₹"))
+        assertEquals("Split (Cash ₹1000 + Bank ₹2500.50)", AccountingEngine.formatPayModeDisplay(mixedSplit, "₹", includeBankName = false))
+
+        val bankTxn = TxnEntity(id = 903L, firmId = 1L, type = "Sale", payMode = "Bank / UPI", bankName = "ICICI")
+        assertEquals("Bank / UPI (ICICI)", AccountingEngine.formatPayModeDisplay(bankTxn, "₹"))
+    }
+
+    @Test
+    fun formatProdOverheadBreakup_ignoresBankOnCostOnlyAndHandlesUnassignedSplitBank() {
+        val costOnlyWithStaleBank = com.salab.accounting.data.ProductionEntity(
+            id = 910L, firmId = 1L, bomId = 1L, fgId = 5L, fgName = "Cleaner",
+            qtyProduced = 20.0, totalCost = 1000.0, unitCost = 50.0, date = "2026-12-29",
+            note = "[BANK:${AccountingEngine.b64Enc("HDFC")}]"
+        )
+        assertEquals("", AccountingEngine.formatProdOverheadBreakup(costOnlyWithStaleBank))
+
+        val extras = listOf(
+            com.salab.accounting.ui.BomExtraCost("Labour", 200.0, payMode = "Cash"),
+            com.salab.accounting.ui.BomExtraCost("Transport", 100.0, payMode = "Bank / UPI", bankName = "")
+        )
+        val note = AccountingEngine.encodeProdFullNote(
+            baseNote = "",
+            used = emptyList(),
+            extraOverhead = 300.0,
+            variantName = "",
+            payMode = "Split",
+            bankName = "",
+            matsUsedForBatch = emptyList(),
+            extrasForBatch = extras
+        )
+        val prod = costOnlyWithStaleBank.copy(id = 911L, note = note)
+        assertEquals("Split (Cash ₹200 + Bank ₹100)", AccountingEngine.formatProdOverheadBreakup(prod))
+        assertEquals("Split (Cash Rs.200 + Bank Rs.100)", AccountingEngine.formatProdOverheadBreakup(prod, currencySymbol = "Rs."))
+    }
+
+    @Test
+    fun countBankReferences_countsAdjustTransferOtherTxnsSplitChequesBomsAndProds() {
+        val txns = listOf(
+            TxnEntity(id = 1L, firmId = 1L, type = "Bank Adjust", payMode = "Bank / UPI", bankName = "HDFC", total = 500.0),
+            TxnEntity(
+                id = 2L, firmId = 1L, type = "Bank Transfer", payMode = "Cash", bankName = "HDFC",
+                partyName = "Cash → hdfc", total = 1000.0,
+                note = AccountingEngine.encodeBankTransferTag("Cash", "hdfc")
+            ),
+            TxnEntity(id = 3L, firmId = 1L, type = "Sale", payMode = "Bank / UPI", bankName = "HDFC", total = 2000.0, paidAmt = 2000.0),
+            TxnEntity(
+                id = 4L, firmId = 1L, type = "Payment-In", payMode = "Split", bankName = "HDFC",
+                total = 1500.0, paidAmt = 1500.0,
+                note = AccountingEngine.encodeSplitPayTag(500.0, 1000.0, "HDFC")
+            ),
+            // Cash-only Split referencing HDFC in bankName must NOT count as bank ref
+            TxnEntity(
+                id = 5L, firmId = 1L, type = "Payment-Out", payMode = "Split", bankName = "HDFC",
+                total = 400.0, paidAmt = 400.0,
+                note = AccountingEngine.encodeSplitPayTag(400.0, 0.0, "HDFC")
+            ),
+            TxnEntity(id = 6L, firmId = 1L, type = "Sale", payMode = "Bank / UPI", bankName = "ICICI", total = 900.0, paidAmt = 900.0)
+        )
+        val cheques = listOf(
+            com.salab.accounting.data.ChequeEntity(id = 10L, firmId = 1L, partyName = "A", bankName = "hdfc", chequeNo = "101", amount = 500.0),
+            com.salab.accounting.data.ChequeEntity(id = 11L, firmId = 1L, partyName = "B", bankName = "SBI", chequeNo = "102", amount = 600.0)
+        )
+        val boms = listOf(
+            BomEntity(
+                id = 20L, firmId = 1L, fgId = 5L, fgName = "Cleaner", outQty = 10.0,
+                extraListJson = """[{"name":"Labour","amount":100.0,"payMode":"Bank / UPI","bankName":"HDFC"}]"""
+            )
+        )
+        val prodExtras = listOf(
+            com.salab.accounting.ui.BomExtraCost("Transport", 200.0, payMode = "Bank / UPI", bankName = "HDFC")
+        )
+        val prodNote = AccountingEngine.encodeProdFullNote(
+            baseNote = "", used = emptyList(), extraOverhead = 200.0, variantName = "",
+            payMode = "Split", bankName = "", matsUsedForBatch = emptyList(), extrasForBatch = prodExtras
+        )
+        val prods = listOf(
+            com.salab.accounting.data.ProductionEntity(
+                id = 30L, firmId = 1L, bomId = 20L, fgId = 5L, fgName = "Cleaner",
+                qtyProduced = 10.0, totalCost = 500.0, unitCost = 50.0, date = "2026-12-29", note = prodNote
+            )
+        )
+        val rc = AccountingEngine.countBankReferences("HDFC", txns, cheques, boms, prods)
+        assertEquals(2, rc.directAdjustTransferCount)
+        assertEquals(2, rc.otherTxnCount)
+        assertEquals(1, rc.chequeCount)
+        assertEquals(1, rc.bomCount)
+        assertEquals(1, rc.productionCount)
+        assertEquals(5, rc.totalOtherRefs)
+        assertEquals(7, rc.totalAllRefs)
+
+        val emptyRc = AccountingEngine.countBankReferences("   ", txns, cheques, boms, prods)
+        assertEquals(0, emptyRc.totalAllRefs)
+    }
+
+    @Test
+    fun linkedEntityTxnFinders_matchLoanAssetPurchaseAndChequeIdsExactly() {
+        val txns = listOf(
+            TxnEntity(id = 1L, firmId = 1L, type = "Loan Receipt", date = "2026-01-01", total = 10000.0, note = "[LOAN_ID:55]"),
+            TxnEntity(id = 2L, firmId = 1L, type = "Loan EMI", date = "2026-06-01", total = 2000.0, note = "[LOAN_ID:55] [LOAN_PRIN:1800] [LOAN_INT:200]"),
+            TxnEntity(id = 3L, firmId = 1L, type = "Loan EMI", date = "2026-06-01", total = 1000.0, note = "[LOAN_ID:99]"),
+            TxnEntity(id = 4L, firmId = 1L, type = "Asset Purchase", date = "2026-05-01", total = 5000.0, note = "[ASSET_ID:77] [ASSET_OP:PURCH]"),
+            TxnEntity(id = 5L, firmId = 1L, type = "Asset Sale", date = "2026-07-01", total = 4000.0, note = "[ASSET_ID:77] [ASSET_OP:SALE]"),
+            TxnEntity(id = 6L, firmId = 1L, type = "Payment-In", date = "2026-08-01", total = 1500.0, note = "Cleared [CHQ_ID:88]")
+        )
+        assertEquals(listOf(1L, 2L), AccountingEngine.findLinkedLoanTxns(txns, 55L).map { it.id })
+        assertTrue(AccountingEngine.findLinkedLoanTxns(txns, 0L).isEmpty())
+        assertEquals(listOf(4L), AccountingEngine.findLinkedAssetPurchaseTxns(txns, 77L).map { it.id })
+        assertEquals(listOf(6L), AccountingEngine.findLinkedChequeTxns(txns, 88L).map { it.id })
+    }
+
+    @Test
+    fun tagParsers_ignoreNonFiniteNaNAndInfinityValuesSafely() {
+        assertEquals(null, AccountingEngine.parseOpeningAdjDelta("[OP_ADJ:NaN]"))
+        assertEquals(null, AccountingEngine.parseOpeningAdjDelta("[OP_ADJ:Infinity]"))
+        assertEquals(0.0, AccountingEngine.parseProdOverhead(
+            com.salab.accounting.data.ProductionEntity(
+                id = 1L, firmId = 1L, bomId = 1L, fgId = 1L, fgName = "X",
+                qtyProduced = 1.0, totalCost = 10.0, unitCost = 10.0, date = "2026-12-29", note = "[MFG_OH:NaN]"
+            )
+        ), 0.0001)
+        assertEquals(null, AccountingEngine.parseGodownXferLink("[GDN_XFER:1:QQ==:Qg==:Infinity]"))
+        assertEquals(null, AccountingEngine.parseStockAdjLink("[STK_ADJ:1::NaN]"))
+        assertEquals(null, AccountingEngine.parseSplitPayment("[SPLIT_PAY:NaN:100.00:SERGQw==]"))
+        assertTrue(AccountingEngine.parseBillAllocTag("[BILL_ALLOC:10=Infinity,11=NaN,12=25.50]").size == 1)
+        assertEquals(25.50, AccountingEngine.parseBillAllocTag("[BILL_ALLOC:10=Infinity,11=NaN,12=25.50]").single().amount, 0.001)
+    }
+
+    @Test
+    fun bankRefCounts_handlesCaseInsensitiveAndMultipleBankExtrasInSingleBom() {
+        val boms = listOf(
+            BomEntity(
+                id = 1L, firmId = 1L, fgId = 1L, fgName = "Item A", outQty = 1.0,
+                extraListJson = """[{"name":"Lab","amount":50,"payMode":"Bank / UPI","bankName":"icici"},{"name":"Pack","amount":20,"payMode":"Bank / UPI","bankName":"ICICI"}]"""
+            )
+        )
+        val rc = AccountingEngine.countBankReferences("ICICI", emptyList(), emptyList(), boms, emptyList())
+        assertEquals(1, rc.bomCount)
+        assertEquals(1, rc.totalAllRefs)
+        assertEquals(0, AccountingEngine.countBankReferences("AXIS", emptyList(), emptyList(), boms, emptyList()).totalAllRefs)
+    }
 }
