@@ -325,6 +325,23 @@ object AccountingEngine {
         return g.length == 15 && GSTIN_REGEX.matches(g) && g.take(2) in VALID_GST_STATE_CODES
     }
 
+    fun isValidGstPct(gst: Double): Boolean = gst.isFinite() && gst in 0.0..100.0
+
+    fun findDuplicateVariantNames(names: List<String>): List<String> {
+        val seen = linkedMapOf<String, String>()
+        val dups = linkedMapOf<String, String>()
+        names.forEach { raw ->
+            val clean = raw.trim()
+            if (clean.isNotEmpty()) {
+                val key = clean.lowercase(Locale.US)
+                val firstSeen = seen[key]
+                if (firstSeen == null) seen[key] = clean
+                else if (!dups.containsKey(key)) dups[key] = firstSeen
+            }
+        }
+        return dups.values.toList()
+    }
+
     /**
      * Sign-symmetric remainder rounding for intra-state GST split:
      * +1.01 -> (+0.51, +0.50); -1.01 -> (-0.51, -0.50) so Sale & Return cancel exactly.
@@ -1099,6 +1116,12 @@ object AccountingEngine {
 
     fun isLoanEmiTxn(t: TxnEntity): Boolean =
         t.type == "Loan EMI" || isLegacyLoanEmiExpense(t)
+
+    fun matchesLoanStatementTxn(t: TxnEntity, loan: LoanEntity): Boolean {
+        if (t.type != "Loan EMI" && t.type != "Loan Receipt" && !isLegacyLoanEmiExpense(t)) return false
+        val lid = parseLoanId(t.note)
+        return if (lid > 0L) lid == loan.id else (loan.title.isNotBlank() && t.partyName.contains(loan.title, ignoreCase = true))
+    }
 
     fun parseAssetLink(note: String): AssetTxnLink? {
         val aid = readTag(note, "ASSET_ID")?.toLongOrNull() ?: return null
@@ -3698,16 +3721,19 @@ object AccountingEngine {
         }
     }
 
-    suspend fun deleteChequeWithRollback(db: AppDatabase, cheque: ChequeEntity) {
+    suspend fun deleteChequeWithRollback(db: AppDatabase, cheque: ChequeEntity): List<TxnEntity> {
         val dao = db.dao()
+        val deletedTxns = mutableListOf<TxnEntity>()
         db.withTransaction {
             val linked = findLinkedChequeTxns(dao.getTxnsForFirm(cheque.firmId), cheque.id)
             linked.forEach { t ->
                 applyEffects(dao, t, reverse = true)
                 dao.deleteTxn(t)
+                deletedTxns.add(t)
             }
             dao.deleteCheque(cheque)
         }
+        return deletedTxns
     }
 
     // ---------- LOANS (RECEIPT + PRINCIPAL/INTEREST SPLIT EMI + ROLLBACK!) ----------
@@ -4206,5 +4232,528 @@ object AccountingEngine {
             }
         }
         return fixes
+    }
+
+    // ---------- PHASE 107: PARTY & ITEM PERFORMANCE ANALYTICS (PURE-JVM) ----------
+
+    data class PartyPerformanceRow(
+        val partyId: Long,
+        val partyName: String,
+        val groupName: String,
+        val billCount: Int,
+        val returnCount: Int,
+        val grossSaleTaxable: Double,
+        val returnTaxable: Double,
+        val netSaleTaxable: Double,
+        val netSaleTotal: Double,
+        val purchaseTaxable: Double,
+        val estProfit: Double,
+        val profitMarginPct: Double,
+        val returnRatePct: Double,
+        val periodCollected: Double,
+        val currentBalance: Double,
+        val avgBillValue: Double,
+        val lastTxnDate: String,
+        val daysSinceLastSale: Long,
+        val topItemName: String,
+        val saleSharePct: Double,
+        val maxOverdueDays: Long,
+        val hasMissingCost: Boolean,
+        val performanceScore: Int,
+        val badge: String
+    )
+
+    data class ItemPerformanceRow(
+        val itemId: Long,
+        val itemName: String,
+        val unit: String,
+        val hsn: String,
+        val soldQty: Double,
+        val freeQty: Double,
+        val grossSaleTaxable: Double,
+        val returnTaxable: Double,
+        val netSaleTaxable: Double,
+        val estCost: Double,
+        val estProfit: Double,
+        val marginPct: Double,
+        val avgSellingRate: Double,
+        val invoiceCount: Int,
+        val uniqueBuyerCount: Int,
+        val returnRatePct: Double,
+        val currentStock: Double,
+        val stockValue: Double,
+        val minStock: Double,
+        val lastSoldDate: String,
+        val daysSinceLastSale: Long,
+        val topVariantName: String,
+        val topBuyerName: String,
+        val saleSharePct: Double,
+        val hasMissingCost: Boolean,
+        val velocityPer30d: Double,
+        val estDaysStockLeft: Double?,
+        val performanceScore: Int,
+        val badge: String
+    )
+
+    private fun isDateInPerfRange(dt: String, fromDate: String, toDate: String): Boolean {
+        val clean = dt.trim().take(10)
+        if (fromDate.isNotBlank() && clean.isNotBlank() && clean < fromDate.trim().take(10)) return false
+        if (toDate.isNotBlank() && clean.isNotBlank() && clean > toDate.trim().take(10)) return false
+        return true
+    }
+
+    private fun stripTrailingVariantFromName(rawName: String): String {
+        val trimmed = rawName.trim()
+        val m = Regex("^(.+?)\\s*\\([^()]+\\)$").find(trimmed)
+        return m?.groupValues?.get(1)?.trim().orEmpty().ifBlank { trimmed }
+    }
+
+    private fun perfSpanDays(fromDate: String, toDate: String, allSaleDates: List<String>, asOnIso: String): Long {
+        val cleanTo = toDate.trim().take(10)
+        val cleanAsOn = asOnIso.trim().take(10)
+        val effEnd = when {
+            cleanTo.isNotBlank() && cleanAsOn.isNotBlank() && cleanTo > cleanAsOn -> cleanAsOn
+            cleanTo.isNotBlank() -> cleanTo
+            else -> cleanAsOn
+        }
+        val effStart = when {
+            fromDate.isNotBlank() -> fromDate.trim().take(10)
+            allSaleDates.isNotEmpty() -> allSaleDates.minOrNull().orEmpty().take(10)
+            else -> effEnd
+        }
+        return (daysBetweenIso(effStart, effEnd) + 1L).coerceAtLeast(1L)
+    }
+
+    fun computePartyPerformance(
+        parties: List<PartyEntity>,
+        items: List<ItemEntity>,
+        txns: List<TxnEntity>,
+        fromDate: String = "",
+        toDate: String = "",
+        asOnIso: String = ""
+    ): List<PartyPerformanceRow> {
+        val itemsById = items.associateBy { it.id }
+        val itemsByName = items.associateBy { it.name.trim().lowercase(Locale.US) }
+        val partyById = parties.associateBy { it.id }
+        val partyByName = parties.associateBy { it.name.trim().lowercase(Locale.US) }
+
+        val effectiveAsOn = asOnIso.trim().take(10).ifBlank {
+            toDate.trim().take(10).ifBlank {
+                txns.mapNotNull { it.date.trim().take(10).takeIf { d -> d.length == 10 } }.maxOrNull().orEmpty()
+            }
+        }
+
+        class Acc(
+            var partyId: Long,
+            var partyName: String,
+            var groupName: String,
+            var currentBalance: Double,
+            var billCount: Int = 0,
+            var returnCount: Int = 0,
+            var grossSaleTaxable: Double = 0.0,
+            var returnTaxable: Double = 0.0,
+            var grossSaleTotal: Double = 0.0,
+            var returnTotal: Double = 0.0,
+            var purchaseTaxable: Double = 0.0,
+            var estProfit: Double = 0.0,
+            var periodCollected: Double = 0.0,
+            var lastSaleDate: String = "",
+            var lastAnyDate: String = "",
+            var hasMissingCost: Boolean = false,
+            val itemSales: MutableMap<String, Double> = linkedMapOf()
+        )
+
+        val accMap = linkedMapOf<String, Acc>()
+        parties.forEach { p ->
+            val key = "ID:${p.id}"
+            accMap[key] = Acc(
+                partyId = p.id,
+                partyName = p.name,
+                groupName = p.groupName.ifBlank { "General" },
+                currentBalance = p.bal
+            )
+        }
+
+        fun resolveAcc(t: TxnEntity): Acc? {
+            if (t.partyId != 0L && partyById.containsKey(t.partyId)) {
+                return accMap["ID:${t.partyId}"]
+            }
+            val nm = t.partyName.trim()
+            if (nm.isEmpty()) return null
+            val matched = partyByName[nm.lowercase(Locale.US)]
+            if (matched != null) return accMap["ID:${matched.id}"]
+            val legacyKey = "NM:${nm.lowercase(Locale.US)}"
+            return accMap.getOrPut(legacyKey) {
+                Acc(partyId = 0L, partyName = nm, groupName = "General", currentBalance = 0.0)
+            }
+        }
+
+        val relevantTypes = setOf("Sale", "Sale Return", "Purchase", "Purchase Return", "Payment-In")
+        txns.forEach { t ->
+            if (t.type !in relevantTypes) return@forEach
+            if (!isDateInPerfRange(t.date, fromDate, toDate)) return@forEach
+            val acc = resolveAcc(t) ?: return@forEach
+            val dt = t.date.trim().take(10)
+            if (dt.isNotBlank() && dt > acc.lastAnyDate) acc.lastAnyDate = dt
+
+            when (t.type) {
+                "Sale", "Sale Return" -> {
+                    val isRet = t.type == "Sale Return"
+                    val sign = if (isRet) -1.0 else 1.0
+                    val bd = effectiveBillTaxBreakdown(t)
+                    if (!isRet) {
+                        acc.billCount += 1
+                        acc.grossSaleTaxable += bd.netTaxable
+                        acc.grossSaleTotal += t.total
+                        acc.periodCollected += t.paidAmt.coerceAtLeast(0.0)
+                        if (dt.isNotBlank() && dt > acc.lastSaleDate) acc.lastSaleDate = dt
+                    } else {
+                        acc.returnCount += 1
+                        acc.returnTaxable += bd.netTaxable
+                        acc.returnTotal += t.total
+                        acc.periodCollected -= t.paidAmt.coerceAtLeast(0.0)
+                    }
+                    val lines = safeParseBillLines(t.itemsJson)
+                    lines.forEach { l ->
+                        val itm = itemsById[l.itemId]
+                            ?: itemsByName[l.name.trim().lowercase(Locale.US)]
+                            ?: itemsByName[stripTrailingVariantFromName(l.name).lowercase(Locale.US)]
+                        val qBase = if (l.baseQty > 0.0) l.baseQty else l.qty
+                        val uFactor = if (l.qty > 0.0) qBase / l.qty else 1.0
+                        val unitCost = itm?.purchRate ?: 0.0
+                        if (!isRet && unitCost <= 0.0) acc.hasMissingCost = true
+                        val lineNetSale = sign * (l.taxable * bd.discFactor)
+                        val lineCost = sign * unitCost * (qBase + l.freeQty.coerceAtLeast(0.0) * uFactor)
+                        acc.estProfit += (lineNetSale - lineCost)
+                        val baseItemNm = itm?.name?.takeIf { it.isNotBlank() } ?: stripTrailingVariantFromName(l.name)
+                        if (baseItemNm.isNotBlank()) {
+                            acc.itemSales[baseItemNm] = (acc.itemSales[baseItemNm] ?: 0.0) + lineNetSale
+                        }
+                    }
+                }
+                "Purchase" -> {
+                    acc.purchaseTaxable += effectiveBillTaxBreakdown(t).netTaxable
+                }
+                "Purchase Return" -> {
+                    acc.purchaseTaxable -= effectiveBillTaxBreakdown(t).netTaxable
+                }
+                "Payment-In" -> {
+                    val pDisc = parseTxnMeta(t.note, "").paymentDiscount.coerceAtLeast(0.0)
+                    acc.periodCollected += (t.total + pDisc).coerceAtLeast(0.0)
+                }
+            }
+        }
+
+        val totalPosNetSale = accMap.values.sumOf { (it.grossSaleTaxable - it.returnTaxable).coerceAtLeast(0.0) }
+        val maxNetSale = accMap.values.maxOfOrNull { (it.grossSaleTaxable - it.returnTaxable).coerceAtLeast(0.0) } ?: 0.0
+        val maxProfit = accMap.values.maxOfOrNull { it.estProfit.coerceAtLeast(0.0) } ?: 0.0
+        val maxBills = accMap.values.maxOfOrNull { it.billCount } ?: 0
+        val useProfitWeight = maxProfit > 0.01
+
+        val rows = accMap.values.map { a ->
+            val netSale = round2(a.grossSaleTaxable - a.returnTaxable)
+            val netTotal = round2(a.grossSaleTotal - a.returnTotal)
+            val netPurch = round2(a.purchaseTaxable)
+            val estProf = round2(a.estProfit)
+            val marginPct = if (netSale > 0.01) round2(estProf / netSale * 100.0) else 0.0
+            val retRate = if (a.grossSaleTaxable > 0.01) round2(a.returnTaxable / a.grossSaleTaxable * 100.0) else 0.0
+            val avgBill = if (a.billCount > 0) round2(netSale / a.billCount) else 0.0
+            val sharePct = if (totalPosNetSale > 0.01 && netSale > 0.0) round2(netSale / totalPosNetSale * 100.0) else 0.0
+            val lastRefDate = a.lastSaleDate.ifBlank { a.lastAnyDate }
+            val daysSinceSale = if (a.lastSaleDate.isNotBlank() && effectiveAsOn.length == 10) {
+                daysBetweenIso(a.lastSaleDate, effectiveAsOn)
+            } else -1L
+            val overdueDays = if (a.partyId > 0L && a.currentBalance > 0.005 && effectiveAsOn.length == 10) {
+                computePendingBills(a.partyId, isReceivable = true, txns = txns, asOnIso = effectiveAsOn)
+                    .maxOfOrNull { it.ageDays } ?: 0L
+            } else 0L
+            val topItem = a.itemSales.entries.filter { it.value > 0.005 }.maxByOrNull { it.value }?.key.orEmpty()
+
+            val isBuyerActive = a.billCount > 0 || a.returnCount > 0 || netSale > 0.005
+            val score: Int = if (!isBuyerActive) {
+                0
+            } else {
+                val revNorm = if (maxNetSale > 0.01) (netSale.coerceAtLeast(0.0) / maxNetSale).coerceIn(0.0, 1.0) else 0.0
+                val profNorm = if (useProfitWeight) (estProf.coerceAtLeast(0.0) / maxProfit).coerceIn(0.0, 1.0) else 0.0
+                val freqNorm = if (maxBills > 0) (a.billCount.toDouble() / maxBills.toDouble()).coerceIn(0.0, 1.0) else 0.0
+                val retPenalty = (retRate * 0.4).coerceIn(0.0, 8.0)
+                val overduePenalty = when {
+                    overdueDays > 90L -> 7.0
+                    overdueDays > 60L -> 4.0
+                    overdueDays > 30L -> 2.0
+                    else -> 0.0
+                }
+                val healthPts = (15.0 - retPenalty - overduePenalty).coerceIn(0.0, 15.0)
+                val weighted = if (useProfitWeight) {
+                    revNorm * 40.0 + profNorm * 25.0 + freqNorm * 20.0 + healthPts
+                } else {
+                    revNorm * 58.0 + freqNorm * 27.0 + healthPts
+                }
+                kotlin.math.round(weighted).toInt().coerceIn(0, 100)
+            }
+
+            val badge = when {
+                !isBuyerActive && netPurch > 0.01 -> "Supplier"
+                !isBuyerActive -> "Inactive"
+                retRate >= 15.0 -> "High Return"
+                overdueDays > 60L -> "Slow Pay"
+                score >= 75 -> "Top VIP"
+                marginPct >= 20.0 && useProfitWeight && netSale > 0.0 -> "High Margin"
+                a.billCount >= 2 || score >= 45 -> "Regular"
+                else -> "Occasional"
+            }
+
+            PartyPerformanceRow(
+                partyId = a.partyId,
+                partyName = a.partyName,
+                groupName = a.groupName,
+                billCount = a.billCount,
+                returnCount = a.returnCount,
+                grossSaleTaxable = round2(a.grossSaleTaxable),
+                returnTaxable = round2(a.returnTaxable),
+                netSaleTaxable = netSale,
+                netSaleTotal = netTotal,
+                purchaseTaxable = netPurch,
+                estProfit = estProf,
+                profitMarginPct = marginPct,
+                returnRatePct = retRate,
+                periodCollected = round2(a.periodCollected.coerceAtLeast(0.0)),
+                currentBalance = round2(a.currentBalance),
+                avgBillValue = avgBill,
+                lastTxnDate = lastRefDate,
+                daysSinceLastSale = daysSinceSale,
+                topItemName = topItem,
+                saleSharePct = sharePct,
+                maxOverdueDays = overdueDays,
+                hasMissingCost = a.hasMissingCost,
+                performanceScore = score,
+                badge = badge
+            )
+        }
+
+        return rows.sortedWith(
+            compareByDescending<PartyPerformanceRow> { it.performanceScore }
+                .thenByDescending { it.netSaleTaxable }
+                .thenByDescending { it.purchaseTaxable }
+                .thenBy { it.partyName.lowercase(Locale.US) }
+        )
+    }
+
+    fun computeItemPerformance(
+        items: List<ItemEntity>,
+        txns: List<TxnEntity>,
+        fromDate: String = "",
+        toDate: String = "",
+        asOnIso: String = "",
+        includeZeroSale: Boolean = true
+    ): List<ItemPerformanceRow> {
+        val itemsById = items.associateBy { it.id }
+        val itemsByName = items.associateBy { it.name.trim().lowercase(Locale.US) }
+
+        val effectiveAsOn = asOnIso.trim().take(10).ifBlank {
+            toDate.trim().take(10).ifBlank {
+                txns.mapNotNull { it.date.trim().take(10).takeIf { d -> d.length == 10 } }.maxOrNull().orEmpty()
+            }
+        }
+
+        class Acc(
+            var itemId: Long,
+            var itemName: String,
+            var unit: String,
+            var hsn: String,
+            var purchRate: Double,
+            var currentStock: Double,
+            var stockValue: Double,
+            var minStock: Double,
+            var soldBaseQty: Double = 0.0,
+            var freeBaseQty: Double = 0.0,
+            var grossSaleTaxable: Double = 0.0,
+            var returnTaxable: Double = 0.0,
+            var estCost: Double = 0.0,
+            var lastSoldDate: String = "",
+            val saleTxnIds: MutableSet<Long> = linkedSetOf(),
+            val buyerSales: MutableMap<String, Double> = linkedMapOf(),
+            val variantQtys: MutableMap<String, Double> = linkedMapOf()
+        )
+
+        val accMap = linkedMapOf<String, Acc>()
+        items.forEach { itm ->
+            val key = "ID:${itm.id}"
+            accMap[key] = Acc(
+                itemId = itm.id,
+                itemName = itm.name,
+                unit = itm.unit.ifBlank { "Unit" },
+                hsn = itm.hsn,
+                purchRate = itm.purchRate,
+                currentStock = itm.stock,
+                stockValue = round2(itm.stock.coerceAtLeast(0.0) * itemCostRate(itm)),
+                minStock = itm.minStock
+            )
+        }
+
+        val activeSaleDates = mutableListOf<String>()
+        txns.forEach { t ->
+            if (t.type != "Sale" && t.type != "Sale Return") return@forEach
+            if (!isDateInPerfRange(t.date, fromDate, toDate)) return@forEach
+            val isRet = t.type == "Sale Return"
+            val sign = if (isRet) -1.0 else 1.0
+            val bd = effectiveBillTaxBreakdown(t)
+            val dt = t.date.trim().take(10)
+            if (!isRet && dt.length == 10) activeSaleDates.add(dt)
+            val buyerNm = t.partyName.trim().ifBlank { "Cash Customer" }
+
+            safeParseBillLines(t.itemsJson).forEach { l ->
+                val matched = itemsById[l.itemId]
+                    ?: itemsByName[l.name.trim().lowercase(Locale.US)]
+                    ?: itemsByName[stripTrailingVariantFromName(l.name).lowercase(Locale.US)]
+                val acc = if (matched != null) {
+                    accMap["ID:${matched.id}"] ?: return@forEach
+                } else {
+                    val baseNm = stripTrailingVariantFromName(l.name).ifBlank { "Item" }
+                    val legKey = "NM:${baseNm.lowercase(Locale.US)}"
+                    accMap.getOrPut(legKey) {
+                        Acc(
+                            itemId = 0L,
+                            itemName = baseNm,
+                            unit = l.unit.ifBlank { "Unit" },
+                            hsn = l.hsn,
+                            purchRate = 0.0,
+                            currentStock = 0.0,
+                            stockValue = 0.0,
+                            minStock = 0.0
+                        )
+                    }
+                }
+                val qBase = if (l.baseQty > 0.0) l.baseQty else l.qty
+                val uFactor = if (l.qty > 0.0) qBase / l.qty else 1.0
+                val freeBase = l.freeQty.coerceAtLeast(0.0) * uFactor
+                val lineNetSale = sign * (l.taxable * bd.discFactor)
+                val lineCost = sign * acc.purchRate * (qBase + freeBase)
+
+                acc.soldBaseQty += sign * qBase
+                acc.freeBaseQty += sign * freeBase
+                if (!isRet) {
+                    acc.grossSaleTaxable += l.taxable * bd.discFactor
+                    acc.saleTxnIds.add(t.id)
+                    if (dt.isNotBlank() && dt > acc.lastSoldDate) acc.lastSoldDate = dt
+                } else {
+                    acc.returnTaxable += l.taxable * bd.discFactor
+                }
+                acc.estCost += lineCost
+                acc.buyerSales[buyerNm] = (acc.buyerSales[buyerNm] ?: 0.0) + lineNetSale
+
+                val vMap = l.variantQtys
+                if (!vMap.isNullOrEmpty()) {
+                    vMap.forEach { (vName, vQ) ->
+                        val cv = vName.trim()
+                        if (cv.isNotEmpty()) {
+                            acc.variantQtys[cv] = (acc.variantQtys[cv] ?: 0.0) + sign * (vQ * uFactor)
+                        }
+                    }
+                } else if (l.variantName.isNotBlank()) {
+                    val cv = l.variantName.trim()
+                    acc.variantQtys[cv] = (acc.variantQtys[cv] ?: 0.0) + sign * qBase
+                }
+            }
+        }
+
+        val spanDays = perfSpanDays(fromDate, toDate, activeSaleDates, effectiveAsOn)
+        val totalPosSale = accMap.values.sumOf { (it.grossSaleTaxable - it.returnTaxable).coerceAtLeast(0.0) }
+        val maxSale = accMap.values.maxOfOrNull { (it.grossSaleTaxable - it.returnTaxable).coerceAtLeast(0.0) } ?: 0.0
+        val maxProfit = accMap.values.maxOfOrNull { ((it.grossSaleTaxable - it.returnTaxable) - it.estCost).coerceAtLeast(0.0) } ?: 0.0
+        val maxQty = accMap.values.maxOfOrNull { it.soldBaseQty.coerceAtLeast(0.0) } ?: 0.0
+        val maxBuyers = accMap.values.maxOfOrNull { it.buyerSales.count { e -> e.value > 0.005 } } ?: 0
+        val useProfitWeight = maxProfit > 0.01
+
+        val rows = accMap.values.mapNotNull { a ->
+            val netSale = round2(a.grossSaleTaxable - a.returnTaxable)
+            val estCost = round2(a.estCost)
+            val estProf = round2(netSale - estCost)
+            val isSold = a.saleTxnIds.isNotEmpty() || kotlin.math.abs(a.soldBaseQty) > 0.0001 || kotlin.math.abs(netSale) > 0.005
+            if (!includeZeroSale && !isSold) return@mapNotNull null
+
+            val marginPct = if (netSale > 0.01) round2(estProf / netSale * 100.0) else 0.0
+            val avgRate = if (a.soldBaseQty > 0.0001) round2(netSale / a.soldBaseQty) else 0.0
+            val retRate = if (a.grossSaleTaxable > 0.01) round2(a.returnTaxable / a.grossSaleTaxable * 100.0) else 0.0
+            val buyersCount = a.buyerSales.count { it.value > 0.005 }
+            val topBuyer = a.buyerSales.entries.filter { it.value > 0.005 }.maxByOrNull { it.value }?.key.orEmpty()
+            val topVar = a.variantQtys.entries.filter { it.value > 0.0001 }.maxByOrNull { it.value }?.key.orEmpty()
+            val sharePct = if (totalPosSale > 0.01 && netSale > 0.0) round2(netSale / totalPosSale * 100.0) else 0.0
+            val daysSinceSale = if (a.lastSoldDate.isNotBlank() && effectiveAsOn.length == 10) {
+                daysBetweenIso(a.lastSoldDate, effectiveAsOn)
+            } else -1L
+            val dailyVel = if (a.soldBaseQty > 0.0) a.soldBaseQty / spanDays.toDouble() else 0.0
+            val vel30 = round2(dailyVel * 30.0)
+            val daysLeft = if (a.currentStock > 0.0 && dailyVel > 0.0001) round2(a.currentStock / dailyVel) else null
+            val missingCost = a.purchRate <= 0.0
+
+            val score: Int = if (!isSold) {
+                0
+            } else {
+                val revNorm = if (maxSale > 0.01) (netSale.coerceAtLeast(0.0) / maxSale).coerceIn(0.0, 1.0) else 0.0
+                val profNorm = if (useProfitWeight) (estProf.coerceAtLeast(0.0) / maxProfit).coerceIn(0.0, 1.0) else 0.0
+                val qtyNorm = if (maxQty > 0.0001) (a.soldBaseQty.coerceAtLeast(0.0) / maxQty).coerceIn(0.0, 1.0) else 0.0
+                val buyerNorm = if (maxBuyers > 0) (buyersCount.toDouble() / maxBuyers.toDouble()).coerceIn(0.0, 1.0) else 0.0
+                val demandNorm = qtyNorm * 0.6 + buyerNorm * 0.4
+                val healthPts = (15.0 - retRate * 0.6).coerceIn(0.0, 15.0)
+                val weighted = if (useProfitWeight) {
+                    revNorm * 35.0 + profNorm * 30.0 + demandNorm * 20.0 + healthPts
+                } else {
+                    revNorm * 52.0 + demandNorm * 33.0 + healthPts
+                }
+                kotlin.math.round(weighted).toInt().coerceIn(0, 100)
+            }
+
+            val isLowStock = a.currentStock <= 0.0 || (a.minStock > 0.0 && a.currentStock <= a.minStock)
+            val badge = when {
+                !isSold && a.currentStock > 0.0 -> "Dead Stock"
+                !isSold -> "No Sales"
+                retRate >= 15.0 -> "High Return"
+                score >= 75 -> "Best Seller"
+                isLowStock -> "Low Stock"
+                marginPct >= 25.0 && useProfitWeight && netSale > 0.0 -> "High Margin"
+                vel30 >= 5.0 || score >= 45 -> "Fast Moving"
+                else -> "Slow Moving"
+            }
+
+            ItemPerformanceRow(
+                itemId = a.itemId,
+                itemName = a.itemName,
+                unit = a.unit,
+                hsn = a.hsn,
+                soldQty = round2(a.soldBaseQty),
+                freeQty = round2(a.freeBaseQty),
+                grossSaleTaxable = round2(a.grossSaleTaxable),
+                returnTaxable = round2(a.returnTaxable),
+                netSaleTaxable = netSale,
+                estCost = estCost,
+                estProfit = estProf,
+                marginPct = marginPct,
+                avgSellingRate = avgRate,
+                invoiceCount = a.saleTxnIds.size,
+                uniqueBuyerCount = buyersCount,
+                returnRatePct = retRate,
+                currentStock = round2(a.currentStock),
+                stockValue = a.stockValue,
+                minStock = round2(a.minStock),
+                lastSoldDate = a.lastSoldDate,
+                daysSinceLastSale = daysSinceSale,
+                topVariantName = topVar,
+                topBuyerName = topBuyer,
+                saleSharePct = sharePct,
+                hasMissingCost = missingCost,
+                velocityPer30d = vel30,
+                estDaysStockLeft = daysLeft,
+                performanceScore = score,
+                badge = badge
+            )
+        }
+
+        return rows.sortedWith(
+            compareByDescending<ItemPerformanceRow> { it.performanceScore }
+                .thenByDescending { it.netSaleTaxable }
+                .thenByDescending { it.soldQty }
+                .thenBy { it.itemName.lowercase(Locale.US) }
+        )
     }
 }
