@@ -258,7 +258,6 @@ fun SalabSideDrawerContent(
                     DrawerSubRow(Icons.Default.People, "All Parties", onRowClick = { onClose(); onAction("parties_all") }, onPlusClick = { onClose(); onAction("add_party") })
                     DrawerSubRow(Icons.Default.ArrowDownward, "Receivables (You'll Get)", onRowClick = { onClose(); onAction("parties_get") })
                     DrawerSubRow(Icons.Default.ArrowUpward, "Payables (You'll Give)", onRowClick = { onClose(); onAction("parties_give") })
-                    DrawerSubRow(Icons.Default.EmojiEvents, "Party Performance", subTitle = "Best buyers, profit & score", onRowClick = { onClose(); onAction("party_performance") })
                 }
             }
 
@@ -269,12 +268,13 @@ fun SalabSideDrawerContent(
                     DrawerSubRow(Icons.Default.Inventory2, "All Items", onRowClick = { onClose(); onAction("items_all") }, onPlusClick = { onClose(); onAction("add_item") })
                     DrawerSubRow(Icons.Default.PriceChange, "Rate Card Editor", onRowClick = { onClose(); onAction("rate_card") })
                     DrawerSubRow(Icons.Default.Warning, "Low Stock Alerts", onRowClick = { onClose(); onAction("low_stock_report") })
-                    DrawerSubRow(Icons.Default.TrendingUp, "Item Performance", subTitle = "Best sellers, margin & dead stock", onRowClick = { onClose(); onAction("item_performance") })
                 }
             }
 
-            DrawerMainRow(Icons.Default.Dashboard, "Business Dashboard") { onClose(); onAction("dashboard") }
-            DrawerMainRow(Icons.Default.Assessment, "Reports") { onClose(); onAction("reports") }
+            DrawerMainRow(Icons.Default.Dashboard, AppStrings.drawerDashboard) { onClose(); onAction("dashboard") }
+            DrawerMainRow(Icons.Default.EmojiEvents, AppStrings.drawerPartyPerf, subTitle = AppStrings.drawerPartyPerfSub) { onClose(); onAction("party_performance") }
+            DrawerMainRow(Icons.Default.TrendingUp, AppStrings.drawerItemPerf, subTitle = AppStrings.drawerItemPerfSub) { onClose(); onAction("item_performance") }
+            DrawerMainRow(Icons.Default.Assessment, AppStrings.drawerReports) { onClose(); onAction("reports") }
 
             // Sale Accordion
             DrawerMainRow(Icons.Default.Receipt, "Sale", expandable = true, expanded = expSale) { expSale = !expSale }
@@ -303,9 +303,9 @@ fun SalabSideDrawerContent(
                 }
             }
 
-            DrawerMainRow(Icons.Default.ReceiptLong, "Expense", onPlusClick = { onClose(); onAction("expense") }) { onClose(); onAction("txns_expense") }
-            if (genSettings.enableOtherIncome) DrawerMainRow(Icons.Default.TrendingUp, "Other Income", onPlusClick = { onClose(); onAction("other_income") }) { onClose(); onAction("txns_other_income") }
-            if (itemSettingsDrawer.manufacturingEnabled) DrawerMainRow(Icons.Default.PrecisionManufacturing, "Manufacturing & BOM") { onClose(); onAction("bom") }
+            DrawerMainRow(Icons.Default.ReceiptLong, AppStrings.drawerExpense, onPlusClick = { onClose(); onAction("expense") }) { onClose(); onAction("txns_expense") }
+            if (genSettings.enableOtherIncome) DrawerMainRow(Icons.Default.TrendingUp, AppStrings.drawerOtherIncome, onPlusClick = { onClose(); onAction("other_income") }) { onClose(); onAction("txns_other_income") }
+            if (itemSettingsDrawer.manufacturingEnabled) DrawerMainRow(Icons.Default.PrecisionManufacturing, AppStrings.drawerMfgBom) { onClose(); onAction("bom") }
 
             // Cash, Bank & Assets Accordion
             DrawerMainRow(Icons.Default.AccountBalance, "Cash, Bank & Assets", expandable = true, expanded = expCashBank) { expCashBank = !expCashBank }
@@ -332,7 +332,7 @@ fun SalabSideDrawerContent(
 
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = BorderSubtle, thickness = 0.8.dp)
 
-            DrawerMainRow(Icons.Default.Settings, "Settings", subTitle = "Firm logo, signature & App Lock") {
+            DrawerMainRow(Icons.Default.Settings, AppStrings.drawerSettings, subTitle = AppStrings.pinLockSub) {
                 onClose(); onAction("settings_hub")
             }
 
@@ -379,9 +379,9 @@ fun SalabSideDrawerContent(
                 val appVersionLabel = remember(context) {
                     try {
                         context.packageManager.getPackageInfo(context.packageName, 0)
-                            .versionName?.takeIf { it.isNotBlank() } ?: "1.0.0-phase108"
+                            .versionName?.takeIf { it.isNotBlank() } ?: "1.0.0-phase110"
                     } catch (_: Exception) {
-                        "1.0.0-phase108"
+                        "1.0.0-phase110"
                     }
                 }
                 Text("Version : $appVersionLabel", fontSize = 12.sp, color = TextMuted)
@@ -2471,7 +2471,7 @@ fun CashAdjustDialog(
                     label = { Text("Date (YYYY-MM-DD)") },
                     singleLine = true,
                     trailingIcon = {
-                        IconButton(onClick = { showAndroidDatePicker(context, date) { picked -> date = picked } }) {
+                        IconButton(modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp), onClick = { showAndroidDatePicker(context, date) { picked -> date = picked } }) {
                             Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp), tint = TextMuted)
                         }
                     },
@@ -2588,7 +2588,7 @@ fun BankAdjustDialog(
                     label = { Text("Date (YYYY-MM-DD)") },
                     singleLine = true,
                     trailingIcon = {
-                        IconButton(onClick = { showAndroidDatePicker(context, date) { picked -> date = picked } }) {
+                        IconButton(modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp), onClick = { showAndroidDatePicker(context, date) { picked -> date = picked } }) {
                             Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp), tint = TextMuted)
                         }
                     },
@@ -2745,7 +2745,7 @@ fun BankTransferDialog(
                     label = { Text("Date (YYYY-MM-DD)") },
                     singleLine = true,
                     trailingIcon = {
-                        IconButton(onClick = { showAndroidDatePicker(context, date) { picked -> date = picked } }) {
+                        IconButton(modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp), onClick = { showAndroidDatePicker(context, date) { picked -> date = picked } }) {
                             Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp), tint = TextMuted)
                         }
                     },
@@ -3023,13 +3023,10 @@ fun SettingsHubScreen(
                     "general" -> {
                         SettingsSectionHeader("Application")
                         if (matches("App Language")) {
-                            SettingsDropdownRow("App Language (Beta)", gen.appLanguage, listOf("English", "Hinglish")) { updGen(gen.copy(appLanguage = it)) }
-                            Text(
-                                "Note: Full screen-wide translation expand ho raha hai — abhi kuch labels mixed English/Hinglish me dikhenge.",
-                                fontSize = 11.sp,
-                                color = TextMuted,
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
-                            )
+                            SettingsDropdownRow(AppStrings.tr("App Language", "App Bhasha"), gen.appLanguage, listOf("English", "Hinglish")) {
+                                AppStrings.setLanguage(it)
+                                updGen(gen.copy(appLanguage = it))
+                            }
                         }
                         if (matches("Business Currency")) SettingsDropdownRow("Business Currency", gen.businessCurrency, listOf("₹", "Rs.", "$", "€", "£", "AED")) { updGen(gen.copy(businessCurrency = it)) }
                         if (matches("Decimal Places")) SettingsStepperRow("Decimal Places", gen.decimalPlaces, 0, 4) { updGen(gen.copy(decimalPlaces = it)) }

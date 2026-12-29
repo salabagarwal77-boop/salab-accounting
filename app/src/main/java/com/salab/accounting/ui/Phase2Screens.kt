@@ -290,7 +290,7 @@ fun AddEditPartyDialog(
                         onValueChange = { extraDate = it },
                         label = { Text("${ptyCfg.dateFieldLabel} (YYYY-MM-DD)") },
                         singleLine = true,
-                        trailingIcon = { IconButton(onClick = { showAndroidDatePicker(context, extraDate) { extraDate = it } }) { Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp)) } },
+                        trailingIcon = { IconButton(modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp), onClick = { showAndroidDatePicker(context, extraDate) { extraDate = it } }) { Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp)) } },
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(modifier = Modifier.fillMaxWidth().clickable { showExtraDateOnInv = !showExtraDateOnInv }, verticalAlignment = Alignment.CenterVertically) {

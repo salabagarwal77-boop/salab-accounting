@@ -1576,7 +1576,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                 ) {
                                     Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(5.dp))
-                                    Text("Take Payment", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    Text(AppStrings.takePayment, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
                                 Surface(
                                     modifier = Modifier
@@ -1607,7 +1607,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                 ) {
                                     Icon(Icons.Default.Receipt, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(5.dp))
-                                    Text("Add Sale", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    Text(AppStrings.addSale, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -1633,16 +1633,16 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                             modifier = Modifier.fillMaxWidth().padding(3.dp),
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            TabPill("Parties", selectedTab == "parties", Modifier.weight(1f)) { selectedTab = "parties" }
-                                            TabPill("Transactions", selectedTab == "txns", Modifier.weight(1f)) { selectedTab = "txns" }
+                                            TabPill(AppStrings.tabParties, selectedTab == "parties", Modifier.weight(1f)) { selectedTab = "parties" }
+                                            TabPill(AppStrings.tabTransactions, selectedTab == "txns", Modifier.weight(1f)) { selectedTab = "txns" }
                                             if (itemCfgMain.enableItem) {
-                                                TabPill("Items", selectedTab == "items", Modifier.weight(1f)) { selectedTab = "items" }
+                                                TabPill(AppStrings.tabItems, selectedTab == "items", Modifier.weight(1f)) { selectedTab = "items" }
                                             }
                                         }
                                     }
                                 }
                                 val searchPlaceholder = when (selectedTab) {
-                                    "parties" -> "Search party, phone, group..."
+                                    "parties" -> AppStrings.searchPartyHint
                                     "items" -> if (itemCfgMain.itemCategoryEnabled) "Search item, HSN, code, category..." else "Search item, HSN, code..."
                                     else -> "Search party, bill no..."
                                 }
@@ -1652,7 +1652,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                     placeholder = { Text(searchPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.5.sp, color = TextMuted) },
                                     leadingIcon = {
                                         if (isSearching) {
-                                            IconButton(onClick = { clearSearchAndKeyboard() }) {
+                                            IconButton(onClick = { clearSearchAndKeyboard() }, modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)) {
                                                 Icon(Icons.Default.ArrowBack, contentDescription = "Close Search", tint = TextDark)
                                             }
                                         } else {
@@ -1661,7 +1661,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                     },
                                     trailingIcon = {
                                         if (searchQuery.isNotEmpty()) {
-                                            IconButton(onClick = { searchQuery = "" }) {
+                                            IconButton(onClick = { searchQuery = "" }, modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)) {
                                                 Icon(Icons.Default.Close, contentDescription = "Clear Search", tint = TextMuted, modifier = Modifier.size(19.dp))
                                             }
                                         }
@@ -1717,14 +1717,14 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         SummaryCard(
-                                            title = "You'll Get",
+                                            title = AppStrings.youllGet,
                                             value = "$curSymMain %.0f".format(totGet),
                                             sub = "You'll Give: $curSymMain %.0f".format(totGive),
                                             subColor = WarningOrange,
                                             modifier = Modifier.weight(1f).clickable { selectedTab = "parties" }
                                         )
                                         SummaryCard(
-                                            title = "Sale (This Month)",
+                                            title = AppStrings.saleThisMonth,
                                             value = "$curSymMain %.0f".format(monthSale),
                                             sub = "Total: $curSymMain %.0f".format(allSale),
                                             subColor = TextMuted,
@@ -1796,22 +1796,19 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text("Today's Sale", fontSize = 10.sp, color = TextMuted, fontWeight = FontWeight.Medium, maxLines = 1)
+                                                Text(AppStrings.todaysSale, fontSize = 10.sp, color = TextMuted, fontWeight = FontWeight.Medium, maxLines = 1)
                                                 Spacer(Modifier.height(1.dp))
                                                 Text("$curSymMain %.0f".format(todaySale), fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = SuccessGreen, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                             Box(modifier = Modifier.padding(horizontal = 8.dp).width(1.dp).height(26.dp).background(BorderSubtle))
                                             Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Text("Pending Parties", fontSize = 10.sp, color = TextMuted, fontWeight = FontWeight.Medium, maxLines = 1)
+                                                Text(AppStrings.pendingParties, fontSize = 10.sp, color = TextMuted, fontWeight = FontWeight.Medium, maxLines = 1)
                                                 Spacer(Modifier.height(1.dp))
                                                 Text("$pendingRecvCount Due", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = WarningOrange, maxLines = 1)
                                             }
                                             Box(modifier = Modifier.padding(horizontal = 8.dp).width(1.dp).height(26.dp).background(BorderSubtle))
-                                            Column(
-                                                modifier = Modifier.weight(1f).clickable { if (activeFirm != null) showItemPerformance = true },
-                                                horizontalAlignment = Alignment.End
-                                            ) {
-                                                Text("Top Item ↗", fontSize = 10.sp, color = TextMuted, fontWeight = FontWeight.Medium, maxLines = 1)
+                                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                                Text(AppStrings.topItem, fontSize = 10.sp, color = TextMuted, fontWeight = FontWeight.Medium, maxLines = 1)
                                                 Spacer(Modifier.height(1.dp))
                                                 Text(topItemName, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = primaryTone, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
@@ -1834,11 +1831,6 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                                 FilterChip(selected = partyFilter == "all", onClick = { partyFilter = "all" }, label = { Text("All", fontSize = 11.sp) })
                                                 FilterChip(selected = partyFilter == "recv", onClick = { partyFilter = "recv" }, label = { Text("Get", fontSize = 11.sp) })
                                                 FilterChip(selected = partyFilter == "pay", onClick = { partyFilter = "pay" }, label = { Text("Give", fontSize = 11.sp) })
-                                                AssistChip(
-                                                    onClick = { if (activeFirm != null) showPartyPerformance = true },
-                                                    leadingIcon = { Icon(Icons.Default.EmojiEvents, null, tint = Color(0xFFB45309), modifier = Modifier.size(14.dp)) },
-                                                    label = { Text("Perf", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                                )
                                             }
                                             TextButton(
                                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
@@ -2034,11 +2026,6 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                                                                 label = { Text(f, fontSize = 11.sp) }
                                                             )
                                                         }
-                                                        AssistChip(
-                                                            onClick = { if (activeFirm != null) showItemPerformance = true },
-                                                            leadingIcon = { Icon(Icons.Default.TrendingUp, null, tint = SuccessGreen, modifier = Modifier.size(14.dp)) },
-                                                            label = { Text("Perf", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                                        )
                                                     }
                                                     Surface(
                                                         color = BrandBlueLight,
@@ -3694,8 +3681,6 @@ private fun QuickAddBottomSheet(
                     add(QuickAction("bank", "Bank Accounts", Icons.Default.AccountBalance, BrandBlue))
                     add(QuickAction("cash_adjust", "Cash Adjust", Icons.Default.Payments, SuccessGreen))
                     add(QuickAction("godown", "Cheques / Godown", Icons.Default.Warehouse, BrandBlue))
-                    add(QuickAction("party_performance", "Party Perf.", Icons.Default.EmojiEvents, WarningOrange))
-                    add(QuickAction("item_performance", "Item Perf.", Icons.Default.TrendingUp, SuccessGreen))
                     add(QuickAction("reports", "Reports / PDF", Icons.Default.Assessment, BrandBlue))
                 },
                 onAction = onAction

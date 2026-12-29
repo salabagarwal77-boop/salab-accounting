@@ -2189,7 +2189,7 @@ fun AddItemToBillScreen(
                         placeholder = { Text("YYYY-MM-DD") },
                         singleLine = true,
                         trailingIcon = {
-                            IconButton(onClick = { showAndroidDatePicker(context, mfgDate) { picked -> mfgDate = picked } }) {
+                            IconButton(modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp), onClick = { showAndroidDatePicker(context, mfgDate) { picked -> mfgDate = picked } }) {
                                 Icon(Icons.Default.CalendarToday, contentDescription = "Pick Mfg Date", tint = TextMuted, modifier = Modifier.size(18.dp))
                             }
                         },
@@ -3875,7 +3875,7 @@ fun InvoiceEntrySheet(
                             singleLine = true,
                             trailingIcon = {
                                 if (!isViewMode) {
-                                    IconButton(onClick = { showAndroidDatePicker(context, dueDate.ifBlank { today }) { picked -> dueDate = picked } }) {
+                                    IconButton(modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp), onClick = { showAndroidDatePicker(context, dueDate.ifBlank { today }) { picked -> dueDate = picked } }) {
                                         Icon(Icons.Default.CalendarToday, null, tint = TextMuted, modifier = Modifier.size(18.dp))
                                     }
                                 }

@@ -676,7 +676,7 @@ fun DeskCrudManagerSheet(
                         Text("Koi Bank Account nahi hai — pehle Drawer → Bank Accounts me Bank add karein.", fontSize = 11.sp, color = SaleRed, fontWeight = FontWeight.SemiBold)
                     }
                     OutlinedTextField(value = clearDate, onValueChange = { clearDate = it }, label = { Text("Clear Date") }, singleLine = true, trailingIcon = {
-                        IconButton(onClick = { showAndroidDatePicker(context, clearDate) { clearDate = it } }) { Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp)) }
+                        IconButton(modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp), onClick = { showAndroidDatePicker(context, clearDate) { clearDate = it } }) { Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp)) }
                     })
                 }
             },
@@ -749,7 +749,7 @@ fun DeskCrudManagerSheet(
                         }
                     }
                     OutlinedTextField(value = emiDate, onValueChange = { emiDate = it }, label = { Text("Date") }, singleLine = true, trailingIcon = {
-                        IconButton(onClick = { showAndroidDatePicker(context, emiDate) { emiDate = it } }) { Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp)) }
+                        IconButton(modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp), onClick = { showAndroidDatePicker(context, emiDate) { emiDate = it } }) { Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp)) }
                     })
                     OutlinedTextField(value = emiNote, onValueChange = { emiNote = it }, label = { Text("Note (Opt)") }, singleLine = true)
                 }

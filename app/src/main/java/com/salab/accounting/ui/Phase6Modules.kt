@@ -578,7 +578,7 @@ fun TransactionDetailEditSheet(
                         label = { Text("Date (YYYY-MM-DD)") },
                         singleLine = true,
                         trailingIcon = {
-                            IconButton(onClick = { showAndroidDatePicker(context, date) { picked -> date = picked } }) {
+                            IconButton(modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp), onClick = { showAndroidDatePicker(context, date) { picked -> date = picked } }) {
                                 Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp), tint = TextMuted)
                             }
                         },
