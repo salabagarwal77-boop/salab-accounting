@@ -14,6 +14,7 @@ import com.salab.accounting.data.AppDatabase
 import com.salab.accounting.ui.AppPrefs
 import com.salab.accounting.ui.MainScreen
 import com.salab.accounting.ui.theme.SalabAccountingTheme
+import com.salab.accounting.ui.theme.applySalabThemeTokens
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,12 +36,17 @@ class MainActivity : ComponentActivity() {
         AppPrefs.getTaxGstSettings(this)
         AppPrefs.getItemSettings(this)
         AppPrefs.getPartySettings(this)
+        val initialTheme = AppPrefs.getGeneralSettings(this).appTheme
+        applySalabThemeTokens(initialTheme)
         setContent {
-            var activeTheme by remember { mutableStateOf(AppPrefs.getGeneralSettings(this).appTheme) }
+            var activeTheme by remember { mutableStateOf(initialTheme) }
             SalabAccountingTheme(themeName = activeTheme) {
                 MainScreen(
                     db = db,
-                    onThemeChanged = { newTheme -> activeTheme = newTheme }
+                    onThemeChanged = { newTheme ->
+                        applySalabThemeTokens(newTheme)
+                        activeTheme = newTheme
+                    }
                 )
             }
         }
