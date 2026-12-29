@@ -1508,4 +1508,139 @@ class AccountingEngineMathTest {
         assertEquals(1, rc.totalAllRefs)
         assertEquals(0, AccountingEngine.countBankReferences("AXIS", emptyList(), emptyList(), boms, emptyList()).totalAllRefs)
     }
+
+    @Test
+    fun phase105_loanStatementMatcher_respectsLoanIdAndExcludesDisbursementFromEmiCount() {
+        val homeLoan = LoanEntity(id = 10L, firmId = 1L, title = "Term Loan", lender = "SBI", principal = 500000.0, balance = 490000.0, rate = 9.0, date = "2026-04-01")
+        val otherLoan = LoanEntity(id = 20L, firmId = 1L, title = "Term Loan 2", lender = "HDFC", principal = 200000.0, balance = 200000.0, rate = 10.0, date = "2026-05-01")
+        val disbursed = TxnEntity(id = 1L, firmId = 1L, type = "Loan Receipt", date = "2026-04-01", partyName = "Term Loan", total = 500000.0, paidAmt = 500000.0, note = "[LOAN_ID:10]")
+        val emi = TxnEntity(id = 2L, firmId = 1L, type = "Loan EMI", date = "2026-05-01", partyName = "Term Loan", total = 10000.0, paidAmt = 10000.0, note = "[LOAN_ID:10] [LOAN_PRIN:7000] [LOAN_INT:3000]")
+        val otherLoanEmi = TxnEntity(id = 3L, firmId = 1L, type = "Loan EMI", date = "2026-06-01", partyName = "Term Loan 2 (Topup)", total = 5000.0, paidAmt = 5000.0, note = "[LOAN_ID:20] [LOAN_PRIN:4000] [LOAN_INT:1000]")
+        val legacyEmi = TxnEntity(id = 4L, firmId = 1L, type = "Expense", date = "2026-06-10", partyName = "Loan EMI: Term Loan", total = 2500.0, paidAmt = 2500.0, note = "Legacy")
+
+        val matched = listOf(disbursed, emi, otherLoanEmi, legacyEmi).filter { AccountingEngine.matchesLoanStatementTxn(it, homeLoan) }
+        assertEquals(listOf(1L, 2L, 4L), matched.map { it.id })
+        val emiOnly = matched.filter { AccountingEngine.isLoanEmiTxn(it) }
+        assertEquals(12500.0, emiOnly.sumOf { it.total }, 0.001)
+        assertFalse(AccountingEngine.matchesLoanStatementTxn(emi, otherLoan))
+    }
+
+    @Test
+    fun phase105_gstPctAndDuplicateVariantHelpers() {
+        assertTrue(AccountingEngine.isValidGstPct(0.0))
+        assertTrue(AccountingEngine.isValidGstPct(18.0))
+        assertTrue(AccountingEngine.isValidGstPct(100.0))
+        assertFalse(AccountingEngine.isValidGstPct(-5.0))
+        assertFalse(AccountingEngine.isValidGstPct(100.01))
+        assertFalse(AccountingEngine.isValidGstPct(Double.NaN))
+        assertFalse(AccountingEngine.isValidGstPct(Double.POSITIVE_INFINITY))
+
+        assertEquals(emptyList<String>(), AccountingEngine.findDuplicateVariantNames(listOf("60", "65", "70", " ")))
+        assertEquals(listOf("L"), AccountingEngine.findDuplicateVariantNames(listOf("L", "M", " l ")))
+        assertEquals(listOf("XL"), AccountingEngine.findDuplicateVariantNames(listOf("XL", "xl", "Xl")))
+        assertEquals(listOf("70", "XL"), AccountingEngine.findDuplicateVariantNames(listOf("70", "70", "XL", "xl", "70")))
+    }
+
+    @Test
+    fun phase107_partyPerformance_ranksBestBuyerNetsReturnsAndTracksTopItem() {
+        val p1 = PartyEntity(id = 1L, firmId = 1L, name = "Rama Hosiery", groupName = "Wholesale", bal = 1000.0)
+        val p2 = PartyEntity(id = 2L, firmId = 1L, name = "Shyam Traders", groupName = "Retail", bal = 0.0)
+        val p3 = PartyEntity(id = 3L, firmId = 1L, name = "Mill Supplier", groupName = "Supplier", bal = -5000.0)
+        val p4 = PartyEntity(id = 4L, firmId = 1L, name = "Old Buyer", groupName = "General", bal = 0.0)
+
+        val itmA = ItemEntity(id = 10L, firmId = 1L, name = "Bloomer Print", unit = "Box", purchRate = 200.0, saleRate = 300.0, stock = 50.0)
+        val itmB = ItemEntity(id = 20L, firmId = 1L, name = "Vest Pack", unit = "Box", purchRate = 100.0, saleRate = 150.0, stock = 30.0)
+
+        val sale1Json = """[{"itemId":10,"name":"Bloomer Print","unit":"Box","qty":10,"rate":300,"gst":5,"taxable":3000,"tax":150,"total":3150}]"""
+        val sale2Json = """[{"itemId":10,"name":"Bloomer Print","unit":"Box","qty":5,"rate":300,"gst":5,"taxable":1500,"tax":75,"total":1575}]"""
+        val ret2Json = """[{"itemId":10,"name":"Bloomer Print","unit":"Box","qty":3,"rate":300,"gst":5,"taxable":900,"tax":45,"total":945}]"""
+        val saleSmallJson = """[{"itemId":20,"name":"Vest Pack","unit":"Box","qty":4,"rate":150,"gst":5,"taxable":600,"tax":30,"total":630}]"""
+        val purchJson = """[{"itemId":10,"name":"Bloomer Print","unit":"Box","qty":20,"rate":200,"gst":5,"taxable":4000,"tax":200,"total":4200}]"""
+
+        val txns = listOf(
+            TxnEntity(id = 101L, firmId = 1L, type = "Sale", date = "2026-12-01", partyId = 1L, partyName = "Rama Hosiery", total = 3150.0, paidAmt = 1000.0, balDue = 2150.0, itemsJson = sale1Json),
+            TxnEntity(id = 102L, firmId = 1L, type = "Sale", date = "2026-12-10", partyId = 1L, partyName = "Rama Hosiery", total = 1575.0, paidAmt = 500.0, balDue = 1075.0, itemsJson = sale2Json),
+            TxnEntity(id = 103L, firmId = 1L, type = "Payment-In", date = "2026-12-15", partyId = 1L, partyName = "Rama Hosiery", total = 1000.0, paidAmt = 1000.0, note = "[PDISC:100]"),
+            TxnEntity(id = 104L, firmId = 1L, type = "Sale", date = "2026-12-05", partyId = 2L, partyName = "Shyam Traders", total = 630.0, paidAmt = 630.0, balDue = 0.0, itemsJson = saleSmallJson),
+            TxnEntity(id = 105L, firmId = 1L, type = "Sale Return", date = "2026-12-12", partyId = 2L, partyName = "Shyam Traders", total = 945.0, paidAmt = 0.0, itemsJson = ret2Json),
+            TxnEntity(id = 106L, firmId = 1L, type = "Purchase", date = "2026-12-02", partyId = 3L, partyName = "Mill Supplier", total = 4200.0, paidAmt = 0.0, balDue = 4200.0, itemsJson = purchJson)
+        )
+
+        val rows = AccountingEngine.computePartyPerformance(
+            parties = listOf(p1, p2, p3, p4),
+            items = listOf(itmA, itmB),
+            txns = txns,
+            fromDate = "2026-12-01",
+            toDate = "2026-12-31",
+            asOnIso = "2026-12-29"
+        )
+        assertEquals("Rama Hosiery", rows.first().partyName)
+        val rama = rows.first { it.partyId == 1L }
+        assertEquals(2, rama.billCount)
+        assertEquals(4500.0, rama.netSaleTaxable, 0.01)
+        assertEquals(1500.0, rama.estProfit, 0.01)
+        assertEquals(2600.0, rama.periodCollected, 0.01)
+        assertEquals("Bloomer Print", rama.topItemName)
+        assertTrue(rama.performanceScore >= 85)
+
+        val shyam = rows.first { it.partyId == 2L }
+        assertEquals(1, shyam.returnCount)
+        assertEquals("High Return", shyam.badge)
+
+        val supp = rows.first { it.partyId == 3L }
+        assertEquals("Supplier", supp.badge)
+        assertEquals(4000.0, supp.purchaseTaxable, 0.01)
+
+        val oldB = rows.first { it.partyId == 4L }
+        assertEquals("Inactive", oldB.badge)
+        assertEquals(0, oldB.performanceScore)
+    }
+
+    @Test
+    fun phase107_itemPerformance_tracksBestSellerFreeQtyVariantsAndDeadStock() {
+        val itm1 = ItemEntity(id = 10L, firmId = 1L, name = "Bloomer Prince", unit = "Box", purchRate = 200.0, saleRate = 300.0, stock = 40.0, minStock = 5.0)
+        val itm2 = ItemEntity(id = 20L, firmId = 1L, name = "Slow Item", unit = "Pcs", purchRate = 50.0, saleRate = 80.0, stock = 100.0, minStock = 5.0)
+        val itm3 = ItemEntity(id = 30L, firmId = 1L, name = "Zero Cost Item", unit = "Pcs", purchRate = 0.0, saleRate = 100.0, stock = 10.0)
+
+        val line1 = """[{"itemId":10,"name":"Bloomer Prince","unit":"Box","qty":10,"baseQty":10,"freeQty":1,"rate":300,"gst":5,"taxable":3000,"tax":150,"total":3150,"variantQtys":{"60":3,"70":7}}]"""
+        val line2 = """[{"itemId":10,"name":"Bloomer Prince (70)","unit":"Box","qty":2,"baseQty":2,"rate":300,"gst":5,"taxable":600,"tax":30,"total":630,"variantName":"70"}]"""
+        val line3 = """[{"itemId":30,"name":"Zero Cost Item","unit":"Pcs","qty":5,"rate":100,"gst":0,"taxable":500,"tax":0,"total":500}]"""
+
+        val txns = listOf(
+            TxnEntity(id = 1L, firmId = 1L, type = "Sale", date = "2026-12-01", partyId = 1L, partyName = "Party A", total = 3150.0, itemsJson = line1),
+            TxnEntity(id = 2L, firmId = 1L, type = "Sale", date = "2026-12-10", partyId = 2L, partyName = "Party B", total = 630.0, itemsJson = line2),
+            TxnEntity(id = 3L, firmId = 1L, type = "Sale", date = "2026-12-15", partyId = 1L, partyName = "Party A", total = 500.0, itemsJson = line3)
+        )
+
+        val rows = AccountingEngine.computeItemPerformance(
+            items = listOf(itm1, itm2, itm3),
+            txns = txns,
+            fromDate = "2026-12-01",
+            toDate = "2026-12-31",
+            asOnIso = "2026-12-29",
+            includeZeroSale = true
+        )
+        assertEquals("Bloomer Prince", rows.first().itemName)
+        val bp = rows.first { it.itemId == 10L }
+        assertEquals(12.0, bp.soldQty, 0.01)
+        assertEquals(1.0, bp.freeQty, 0.01)
+        assertEquals(3600.0, bp.netSaleTaxable, 0.01)
+        assertEquals(2600.0, bp.estCost, 0.01)
+        assertEquals(1000.0, bp.estProfit, 0.01)
+        assertEquals(2, bp.uniqueBuyerCount)
+        assertEquals("70", bp.topVariantName)
+        assertEquals("Party A", bp.topBuyerName)
+        val daysLeftVal = bp.estDaysStockLeft
+        assertTrue(daysLeftVal != null && daysLeftVal > 0.0)
+
+        val dead = rows.first { it.itemId == 20L }
+        assertEquals("Dead Stock", dead.badge)
+        assertEquals(0, dead.performanceScore)
+
+        val zc = rows.first { it.itemId == 30L }
+        assertTrue(zc.hasMissingCost)
+
+        val soldOnly = AccountingEngine.computeItemPerformance(listOf(itm1, itm2, itm3), txns, "2026-12-01", "2026-12-31", "2026-12-29", includeZeroSale = false)
+        assertEquals(2, soldOnly.size)
+    }
 }
