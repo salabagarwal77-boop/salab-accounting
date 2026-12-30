@@ -2125,9 +2125,9 @@ object NativeExportUtils {
         val effBankSign = includeBankAndSign && ps.includeBankAndSign
         val pageW = 595f
         val pageH = 842f
-        val leftX = 22f
-        val rightX = 573f
-        val contentW = rightX - leftX // 551f
+        val leftX = 28f
+        val rightX = 567f
+        val contentW = rightX - leftX // 539f
 
         val meta = parseTxnMeta(txn.note, if (txn.isInterState) "" else firm.state)
         val trans = parseTransportDetails(txn.transport)
@@ -2142,53 +2142,53 @@ object NativeExportUtils {
             }
         }
 
-        // High-contrast monochrome print palette (razor-sharp on B&W laser/inkjet & screen)
-        val borderDark = Color.BLACK
-        val borderLight = Color.parseColor("#222222")
-        val shadeBg = Color.parseColor("#EAEAEA")
-        val borderP = Paint().apply { color = borderDark; strokeWidth = 1.15f; style = Paint.Style.STROKE }
-        val gridThinP = Paint().apply { color = borderLight; strokeWidth = 0.65f; style = Paint.Style.STROKE }
+        // Pure white background with crisp thin monochrome borders (sharp on B&W laser/inkjet & screen)
+        val borderDark = Color.parseColor("#6B7280")
+        val borderLight = Color.parseColor("#9CA3AF")
+        val shadeBg = Color.WHITE
+        val borderP = Paint().apply { color = borderDark; strokeWidth = 0.8f; style = Paint.Style.STROKE }
+        val gridThinP = Paint().apply { color = borderLight; strokeWidth = 0.5f; style = Paint.Style.STROKE }
         val shadeFillP = Paint().apply { color = shadeBg }
 
         val autoFitFs = when {
             !fitSinglePage -> 1.0f
-            lines.size <= 4 -> 1.05f
-            lines.size <= 8 -> 1.0f
-            lines.size <= 14 -> 0.90f
-            lines.size <= 22 -> 0.80f
-            lines.size <= 30 -> 0.72f
-            else -> 0.68f
+            lines.size <= 5 -> 1.0f
+            lines.size <= 8 -> 0.96f
+            lines.size <= 14 -> 0.88f
+            lines.size <= 22 -> 0.78f
+            lines.size <= 30 -> 0.70f
+            else -> 0.66f
         }
-        val fs = (txtScale * autoFitFs).coerceIn(0.66f, 1.12f)
+        val fs = (txtScale * autoFitFs).coerceIn(0.66f, 1.08f)
         val inkCharcoal = Color.parseColor("#1A1A1A")
-        val inkSub = Color.parseColor("#2B2B2B")
-        val titleCenterP = Paint().apply { color = Color.BLACK; textSize = 14.5f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER; isAntiAlias = true }
-        val copyRightP = Paint().apply { color = Color.BLACK; textSize = 8.4f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
-        val firmNameP = Paint().apply { color = Color.BLACK; textSize = companyNameSizeFor(16.0f, ps.companyNameTextSize) * autoFitFs.coerceIn(0.76f, 1.06f); typeface = pdfBoldTf; isAntiAlias = true }
-        val partyNameP = Paint().apply { color = Color.BLACK; textSize = 12.2f * fs; typeface = pdfBoldTf; isAntiAlias = true }
-        val metaLblP = Paint().apply { color = inkSub; textSize = 7.7f * fs; typeface = pdfBoldTf; isAntiAlias = true }
-        val metaValP = Paint().apply { color = Color.BLACK; textSize = 8.6f * fs; typeface = pdfBoldTf; isAntiAlias = true }
-        val bodyP = Paint().apply { color = inkCharcoal; textSize = 8.7f * fs; isAntiAlias = true }
-        val bodyBoldP = Paint().apply { color = Color.BLACK; textSize = 9.1f * fs; typeface = pdfBoldTf; isAntiAlias = true }
-        val grandTotValP = Paint().apply { color = Color.BLACK; textSize = 10.6f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
-        val descP = Paint().apply { color = inkCharcoal; textSize = 8.1f * fs; isAntiAlias = true }
-        val tblHdrP = Paint().apply { color = Color.BLACK; textSize = 8.6f * fs; typeface = pdfBoldTf; isAntiAlias = true }
-        val tblHdrC = Paint().apply { color = Color.BLACK; textSize = 8.6f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER; isAntiAlias = true }
-        val tblHdrR = Paint().apply { color = Color.BLACK; textSize = 8.6f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
-        val cellC = Paint().apply { color = Color.BLACK; textSize = 8.7f * fs; isAntiAlias = true; textAlign = Paint.Align.CENTER }
-        val cellR = Paint().apply { color = Color.BLACK; textSize = 8.7f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
-        val cellBoldR = Paint().apply { color = Color.BLACK; textSize = 9.2f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+        val inkSub = Color.parseColor("#374151")
+        val titleCenterP = Paint().apply { color = Color.BLACK; textSize = 14.0f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER; isAntiAlias = true }
+        val copyRightP = Paint().apply { color = inkSub; textSize = 8.2f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+        val firmNameP = Paint().apply { color = Color.BLACK; textSize = companyNameSizeFor(15.2f, ps.companyNameTextSize) * autoFitFs.coerceIn(0.76f, 1.04f); typeface = pdfBoldTf; isAntiAlias = true }
+        val partyNameP = Paint().apply { color = Color.BLACK; textSize = 11.4f * fs; typeface = pdfBoldTf; isAntiAlias = true }
+        val metaLblP = Paint().apply { color = inkSub; textSize = 7.6f * fs; isAntiAlias = true }
+        val metaValP = Paint().apply { color = Color.BLACK; textSize = 8.4f * fs; isAntiAlias = true }
+        val bodyP = Paint().apply { color = inkCharcoal; textSize = 8.5f * fs; isAntiAlias = true }
+        val bodyBoldP = Paint().apply { color = Color.BLACK; textSize = 8.9f * fs; typeface = pdfBoldTf; isAntiAlias = true }
+        val grandTotValP = Paint().apply { color = Color.BLACK; textSize = 10.2f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+        val descP = Paint().apply { color = inkCharcoal; textSize = 8.0f * fs; isAntiAlias = true }
+        val tblHdrP = Paint().apply { color = Color.BLACK; textSize = 8.4f * fs; typeface = pdfBoldTf; isAntiAlias = true }
+        val tblHdrC = Paint().apply { color = Color.BLACK; textSize = 8.4f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.CENTER; isAntiAlias = true }
+        val tblHdrR = Paint().apply { color = Color.BLACK; textSize = 8.4f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+        val cellC = Paint().apply { color = Color.BLACK; textSize = 8.5f * fs; isAntiAlias = true; textAlign = Paint.Align.CENTER }
+        val cellR = Paint().apply { color = Color.BLACK; textSize = 8.5f * fs; isAntiAlias = true; textAlign = Paint.Align.RIGHT }
+        val cellBoldR = Paint().apply { color = Color.BLACK; textSize = 8.9f * fs; typeface = pdfBoldTf; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
         val footP = Paint().apply { color = inkSub; textSize = 7.8f * fs; isAntiAlias = true }
 
-        // Column X bounds across contentW = 551f
-        val xNo = leftX                        // 22, w=25
-        val xItem = xNo + 25f                  // 47, w=209
-        val xHsn = xItem + 209f                // 256, w=50
-        val xQty = xHsn + 50f                  // 306, w=45
-        val xUnit = xQty + 45f                 // 351, w=38
-        val xGst = xUnit + 38f                 // 389, w=40
-        val xRate = xGst + 40f                 // 429, w=66
-        val xAmt = xRate + 66f                 // 495, w=78 -> ends at 573
+        // Column X bounds across contentW = 539f (Quantity = 56f so header never wraps)
+        val xNo = leftX                        // 28, w=24
+        val xItem = xNo + 24f                  // 52, w=189
+        val xHsn = xItem + 189f                // 241, w=48
+        val xQty = xHsn + 48f                  // 289, w=56
+        val xUnit = xQty + 56f                 // 345, w=38
+        val xGst = xUnit + 38f                 // 383, w=42
+        val xRate = xGst + 42f                 // 425, w=66
+        val xAmt = xRate + 66f                 // 491, w=76 -> ends at 567
         val tblCols = listOf(xNo, xItem, xHsn, xQty, xUnit, xGst, xRate, xAmt, rightX)
 
         val midSplitX = leftX + contentW * 0.505f // ~300f for top meta grid / amounts / bank box
