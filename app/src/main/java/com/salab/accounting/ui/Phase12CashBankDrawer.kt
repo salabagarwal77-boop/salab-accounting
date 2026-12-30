@@ -345,7 +345,7 @@ fun SalabSideDrawerContent(
                 expanded = expBackup
             ) { expBackup = !expBackup }
             AnimatedVisibility(visible = expBackup) {
-                Column(modifier = Modifier.fillMaxWidth().background(Color(0xFFF3F6FA))) {
+                Column(modifier = Modifier.fillMaxWidth().background(BgLight)) {
                     SimpleBackupSubRow("Auto Backup") { onClose(); onAction("auto_backup") }
                     SimpleBackupSubRow("Backup to phone") { onClose(); onAction("backup_phone") }
                     SimpleBackupSubRow("Backup to e-mail") { onClose(); onAction("backup_email") }
@@ -1184,7 +1184,7 @@ fun CashInHandSheet(
                             Text(
                                 "Cleared: ₹ %.2f  •  Pending: ₹ %.2f".format(Locale.US, clearedCashBalance, cashBalance - clearedCashBalance),
                                 fontSize = 11.sp,
-                                color = Color(0xFF475569),
+                                color = TextMuted,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -3098,7 +3098,7 @@ fun SettingsHubScreen(
                                 }
                                 Switch(checked = txn.enableCountColumn, onCheckedChange = { updTxn(txn.copy(enableCountColumn = it)) })
                             }
-                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            HorizontalDivider(color = BorderSubtle)
                         }
                         if (matches("Barcode scanning for items")) SettingsSwitchRow("Barcode scanning for items", txn.barcodeScanning) { updTxn(txn.copy(barcodeScanning = it)) }
 
@@ -3388,13 +3388,13 @@ fun SettingsHubScreen(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(itmCfg.descriptionLabel.ifBlank { "Description" }, fontSize = 15.sp, color = Color(0xFF111827), modifier = Modifier.weight(1f))
+                                Text(itmCfg.descriptionLabel.ifBlank { "Description" }, fontSize = 15.sp, color = TextDark, modifier = Modifier.weight(1f))
                                 IconButton(onClick = { showDescLabelDialog = true }) {
                                     Icon(Icons.Default.Edit, contentDescription = "Rename Description", tint = TextMuted, modifier = Modifier.size(19.dp))
                                 }
                                 Switch(checked = itmCfg.descriptionEnabled, onCheckedChange = { updItm(itmCfg.copy(descriptionEnabled = it)) })
                             }
-                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            HorizontalDivider(color = BorderSubtle)
                         }
 
                         SettingsSectionHeader("GST")
@@ -3821,7 +3821,7 @@ fun SettingsHubScreen(
                         }
                     }
 
-                    HorizontalDivider(color = Color(0xFFF1F5F9))
+                    HorizontalDivider(color = BorderSubtle)
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { f2En = !f2En }) {
                         Checkbox(checked = f2En, onCheckedChange = { f2En = it })
                         Text("Additional Field 2", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -3835,7 +3835,7 @@ fun SettingsHubScreen(
                         }
                     }
 
-                    HorizontalDivider(color = Color(0xFFF1F5F9))
+                    HorizontalDivider(color = BorderSubtle)
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { f3En = !f3En }) {
                         Checkbox(checked = f3En, onCheckedChange = { f3En = it })
                         Text("Additional Field 3", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -3849,7 +3849,7 @@ fun SettingsHubScreen(
                         }
                     }
 
-                    HorizontalDivider(color = Color(0xFFF1F5F9))
+                    HorizontalDivider(color = BorderSubtle)
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { dtEn = !dtEn }) {
                         Checkbox(checked = dtEn, onCheckedChange = { dtEn = it })
                         Text("Date Field", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -3932,10 +3932,10 @@ private fun SettingsSwitchRow(label: String, checked: Boolean, onCheckedChange: 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, fontSize = 15.sp, color = Color(0xFF111827), modifier = Modifier.weight(1f).padding(end = 10.dp))
+        Text(label, fontSize = 15.sp, color = TextDark, modifier = Modifier.weight(1f).padding(end = 10.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
-    HorizontalDivider(color = Color(0xFFF1F5F9))
+    HorizontalDivider(color = BorderSubtle)
 }
 
 @Composable
@@ -3945,12 +3945,12 @@ private fun SettingsNavRow(label: String, value: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(label, fontSize = 15.sp, color = Color(0xFF111827))
+            Text(label, fontSize = 15.sp, color = TextDark)
             if (value.isNotBlank()) Text(value, fontSize = 11.5.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFF64748B), modifier = Modifier.size(20.dp))
     }
-    HorizontalDivider(color = Color(0xFFF1F5F9))
+    HorizontalDivider(color = BorderSubtle)
 }
 
 @Composable
@@ -3961,10 +3961,10 @@ private fun SettingsDropdownRow(label: String, current: String, options: List<St
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, fontSize = 15.sp, color = Color(0xFF111827), modifier = Modifier.weight(1f).padding(end = 8.dp))
+        Text(label, fontSize = 15.sp, color = TextDark, modifier = Modifier.weight(1f).padding(end = 8.dp))
         Box {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(current, fontSize = 14.sp, color = Color(0xFF475569), fontWeight = FontWeight.Medium)
+                Text(current, fontSize = 14.sp, color = TextMuted, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.width(4.dp))
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFF64748B), modifier = Modifier.size(20.dp))
             }
@@ -3975,7 +3975,7 @@ private fun SettingsDropdownRow(label: String, current: String, options: List<St
             }
         }
     }
-    HorizontalDivider(color = Color(0xFFF1F5F9))
+    HorizontalDivider(color = BorderSubtle)
 }
 
 @Composable
@@ -4003,7 +4003,7 @@ private fun SettingsStepperRow(label: String, value: Int, minVal: Int, maxVal: I
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, fontSize = 15.sp, color = Color(0xFF111827), modifier = Modifier.weight(1f))
+        Text(label, fontSize = 15.sp, color = TextDark, modifier = Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Surface(
                 color = SurfaceTonal,
@@ -4028,7 +4028,7 @@ private fun SettingsStepperRow(label: String, value: Int, minVal: Int, maxVal: I
             }
         }
     }
-    HorizontalDivider(color = Color(0xFFF1F5F9))
+    HorizontalDivider(color = BorderSubtle)
 }
 
 @Composable
