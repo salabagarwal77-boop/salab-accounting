@@ -379,9 +379,9 @@ fun SalabSideDrawerContent(
                 val appVersionLabel = remember(context) {
                     try {
                         context.packageManager.getPackageInfo(context.packageName, 0)
-                            .versionName?.takeIf { it.isNotBlank() } ?: "1.0.0-phase112"
+                            .versionName?.takeIf { it.isNotBlank() } ?: "1.0.0-phase113"
                     } catch (_: Exception) {
-                        "1.0.0-phase112"
+                        "1.0.0-phase113"
                     }
                 }
                 Text("Version : $appVersionLabel", fontSize = 12.sp, color = TextMuted)
