@@ -333,7 +333,7 @@ fun FeatureHubScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                "Koi feature "$searchQuery" se match nahi hua.",
+                                "Koi feature \"$searchQuery\" se match nahi hua.",
                                 color = TextMuted,
                                 fontSize = 13.5.sp
                             )
@@ -551,9 +551,7 @@ fun FeatureHubScreen(
             },
             text = {
                 Text(
-                    "${target.shortDesc}
-
-Isse aapke current feature switches update honge (Room DB ka koi bill, party ya item data delete nahi hoga). Baad me koi bhi switch alag se ON/OFF kar sakte hain.",
+                    "${target.shortDesc}\n\nIsse aapke current feature switches update honge (Room DB ka koi bill, party ya item data delete nahi hoga). Baad me koi bhi switch alag se ON/OFF kar sakte hain.",
                     fontSize = 13.sp,
                     color = TextMuted,
                     lineHeight = 18.sp
