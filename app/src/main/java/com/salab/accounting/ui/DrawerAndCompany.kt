@@ -40,6 +40,10 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
+import com.salab.accounting.features.pos.PosPrefs
+import com.salab.accounting.features.tracking.TrackingPrefs
+import com.salab.accounting.features.fieldops.FieldOpsPrefs
+import com.salab.accounting.features.projects.ProjectAndRentalPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,7 +60,11 @@ fun SalabSideDrawerContent(
     lastBackupLabel: String,
     onClose: () -> Unit,
     onChangeCompany: () -> Unit,
-    onAction: (String) -> Unit
+    onAction: (String) -> Unit,
+    isStaffMode: Boolean = false,
+    staffLockSettings: Boolean = false,
+    staffHideBanks: Boolean = false,
+    hasOwnerPin: Boolean = false
 ) {
     val context = LocalContext.current
     val genSettings = AppPrefs.getGeneralSettings(context)
@@ -69,6 +77,11 @@ fun SalabSideDrawerContent(
     var expCatalog by remember { mutableStateOf(false) }
     var expBackup by remember { mutableStateOf(false) }
     var expUtilities by remember { mutableStateOf(false) }
+    var expUtilHealth by remember { mutableStateOf(true) }
+    var expUtilPeriod by remember { mutableStateOf(false) }
+    var expUtilExports by remember { mutableStateOf(false) }
+    val lastBackupTs = remember(lastBackupLabel) { AppPrefs.getLastBackupTs(context) }
+    val isBackupRecent = lastBackupTs > 0L && (System.currentTimeMillis() - lastBackupTs) <= 7L * 24L * 60L * 60L * 1000L
 
     var firmLogo by remember(activeFirm?.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(activeFirm?.id) {
@@ -179,6 +192,10 @@ fun SalabSideDrawerContent(
 
             Spacer(Modifier.height(4.dp))
 
+            DrawerGroupLabel("CORE BUSINESS")
+            DrawerMainRow(Icons.Default.Search, AppStrings.drawerGlobalSearch, subTitle = "Bill, Amount, GSTIN, Phone") {
+                onClose(); onAction("global_search")
+            }
             // Parties Accordion
             DrawerMainRow(Icons.Default.People, "Parties", expandable = true, expanded = expParties) { expParties = !expParties }
             AnimatedVisibility(visible = expParties) {
@@ -186,6 +203,7 @@ fun SalabSideDrawerContent(
                     DrawerSubRow(Icons.Default.People, "All Parties", onRowClick = { onClose(); onAction("parties_all") }, onPlusClick = { onClose(); onAction("add_party") })
                     DrawerSubRow(Icons.Default.ArrowDownward, "Receivables (You'll Get)", onRowClick = { onClose(); onAction("parties_get") })
                     DrawerSubRow(Icons.Default.ArrowUpward, "Payables (You'll Give)", onRowClick = { onClose(); onAction("parties_give") })
+                    if (FieldOpsPrefs.isRouteBeatEnabled(context)) DrawerSubRow(Icons.Default.LocalShipping, "Routes & Beat Sync", onRowClick = { onClose(); onAction("route_beat") })
                 }
             }
 
@@ -196,6 +214,10 @@ fun SalabSideDrawerContent(
                     DrawerSubRow(Icons.Default.Inventory2, "All Items", onRowClick = { onClose(); onAction("items_all") }, onPlusClick = { onClose(); onAction("add_item") })
                     DrawerSubRow(Icons.Default.PriceChange, "Rate Card Editor", onRowClick = { onClose(); onAction("rate_card") })
                     DrawerSubRow(Icons.Default.Warning, "Low Stock Alerts", onRowClick = { onClose(); onAction("low_stock_report") })
+                    DrawerSubRow(Icons.Default.ShoppingCart, "Auto Reorder List", onRowClick = { onClose(); onAction("auto_reorder") })
+                    DrawerSubRow(Icons.Default.QrCode2, "Barcode Sticker PDF", onRowClick = { onClose(); onAction("barcode_labels") })
+                    if (TrackingPrefs.isBatchExpiryEnabled(context)) DrawerSubRow(Icons.Default.Event, "Batch & Expiry Alerts", onRowClick = { onClose(); onAction("batch_expiry") })
+                    if (TrackingPrefs.isSerialImeiEnabled(context)) DrawerSubRow(Icons.Default.QrCodeScanner, "Serial / IMEI Warranty", onRowClick = { onClose(); onAction("serial_imei") })
                 }
             }
 
@@ -209,12 +231,14 @@ fun SalabSideDrawerContent(
             AnimatedVisibility(visible = expSale) {
                 Column(modifier = Modifier.fillMaxWidth().background(BgLight)) {
                     DrawerSubRow(Icons.Default.Receipt, "Sale Invoice", onRowClick = { onClose(); onAction("txns_sale") }, onPlusClick = { onClose(); onAction("sale") })
+                    if (PosPrefs.isEnabled(context)) DrawerSubRow(Icons.Default.PointOfSale, "Quick POS Counter", onRowClick = { onClose(); onAction("quick_pos") })
                     DrawerSubRow(Icons.Default.ArrowDownward, "Payment-In", onRowClick = { onClose(); onAction("txns_pay_in") }, onPlusClick = { onClose(); onAction("pay_in") })
                     DrawerSubRow(Icons.Default.AssignmentReturn, "Sale Return", subTitle = "Credit Note", onRowClick = { onClose(); onAction("txns_sale_ret") }, onPlusClick = { onClose(); onAction("sale_ret") })
                     if (genSettings.enableEstimate) DrawerSubRow(Icons.Default.Description, "Estimate/Quotation", onRowClick = { onClose(); onAction("txns_quote") }, onPlusClick = { onClose(); onAction("quotation") })
                     if (genSettings.enableProformaInvoice) DrawerSubRow(Icons.Default.RequestQuote, "Proforma Invoice", onRowClick = { onClose(); onAction("txns_proforma") }, onPlusClick = { onClose(); onAction("proforma") })
                     if (genSettings.enableSalePurchaseOrder) DrawerSubRow(Icons.Default.Event, "Sale Order", onRowClick = { onClose(); onAction("txns_sale_order") }, onPlusClick = { onClose(); onAction("sale_order") })
                     if (genSettings.enableDeliveryChallan) DrawerSubRow(Icons.Default.SwapHoriz, "Delivery Challan", onRowClick = { onClose(); onAction("txns_challan") }, onPlusClick = { onClose(); onAction("challan") })
+                    DrawerSubRow(Icons.Default.Repeat, "Recurring Bills", onRowClick = { onClose(); onAction("recurring_bills") })
                     if (genSettings.enableFixedAssets) DrawerSubRow(Icons.Default.Business, "Sale FA", onRowClick = { onClose(); onAction("assets") }, onPlusClick = { onClose(); onAction("add_asset") })
                 }
             }
@@ -234,9 +258,12 @@ fun SalabSideDrawerContent(
             DrawerMainRow(Icons.Default.ReceiptLong, AppStrings.drawerExpense, onPlusClick = { onClose(); onAction("expense") }) { onClose(); onAction("txns_expense") }
             if (genSettings.enableOtherIncome) DrawerMainRow(Icons.Default.TrendingUp, AppStrings.drawerOtherIncome, onPlusClick = { onClose(); onAction("other_income") }) { onClose(); onAction("txns_other_income") }
             if (itemSettingsDrawer.manufacturingEnabled) DrawerMainRow(Icons.Default.PrecisionManufacturing, AppStrings.drawerMfgBom) { onClose(); onAction("bom") }
+            if (itemSettingsDrawer.manufacturingEnabled && TrackingPrefs.isMfgYieldEnabled(context)) DrawerMainRow(Icons.Default.Assessment, "Wastage & By-Products", subTitle = "Yield % & scrap credit") { onClose(); onAction("mfg_yield") }
+            if (itemSettingsDrawer.enableItem && FieldOpsPrefs.isJobWorkEnabled(context)) DrawerMainRow(Icons.Default.Build, "Job-Work / Karigar", subTitle = "Challan, mazdoori & ITC-04") { onClose(); onAction("job_work") }
 
-            // Cash, Bank & Assets Accordion
-            DrawerMainRow(Icons.Default.AccountBalance, "Cash, Bank & Assets", expandable = true, expanded = expCashBank) { expCashBank = !expCashBank }
+            DrawerGroupLabel("MONEY & CATALOG")
+            // Cash, Bank & Assets Accordion (hidden when Staff Mode restricts balances)
+            if (!(isStaffMode && staffHideBanks)) DrawerMainRow(Icons.Default.AccountBalance, "Cash, Bank & Assets", expandable = true, expanded = expCashBank) { expCashBank = !expCashBank }
             AnimatedVisibility(visible = expCashBank) {
                 Column(modifier = Modifier.fillMaxWidth().background(BgLight)) {
                     DrawerSubRow(Icons.Default.AccountBalance, "Bank Accounts", onRowClick = { onClose(); onAction("banks") }, onPlusClick = { onClose(); onAction("add_bank") })
@@ -245,6 +272,8 @@ fun SalabSideDrawerContent(
                     DrawerSubRow(Icons.Default.Percent, "Loan Accounts", onRowClick = { onClose(); onAction("loans") }, onPlusClick = { onClose(); onAction("add_loan") })
                     if (genSettings.enableFixedAssets) DrawerSubRow(Icons.Default.Business, "Fixed Assets (FA)", onRowClick = { onClose(); onAction("assets") }, onPlusClick = { onClose(); onAction("add_asset") })
                     if (genSettings.godownManagement) DrawerSubRow(Icons.Default.Warehouse, "Godowns & Stores", onRowClick = { onClose(); onAction("godowns") }, onPlusClick = { onClose(); onAction("add_godown") })
+                    if (ProjectAndRentalPrefs.isProjectPnlEnabled(context)) DrawerSubRow(Icons.Default.Assessment, "Project / Site / Vehicle P&L", onRowClick = { onClose(); onAction("project_pnl") })
+                    if (ProjectAndRentalPrefs.isRentalLedgerEnabled(context)) DrawerSubRow(Icons.Default.SwapHoriz, "Rental / Returnables", onRowClick = { onClose(); onAction("rental_ledger") })
                 }
             }
 
@@ -259,12 +288,42 @@ fun SalabSideDrawerContent(
             }
 
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = BorderSubtle, thickness = 0.8.dp)
+            DrawerGroupLabel("SYSTEM & TOOLS")
 
-            DrawerMainRow(Icons.Default.Settings, AppStrings.drawerSettings, subTitle = AppStrings.pinLockSub) {
-                onClose(); onAction("settings_hub")
+            if (isStaffMode) {
+                DrawerMainRow(
+                    icon = Icons.Default.Badge,
+                    title = "Switch to Owner Mode",
+                    subTitle = "Owner PIN enter karein"
+                ) {
+                    onClose(); onAction("switch_owner")
+                }
+            } else if (hasOwnerPin) {
+                DrawerMainRow(
+                    icon = Icons.Default.Lock,
+                    title = "Lock App Now",
+                    subTitle = "PIN / Biometric screen"
+                ) {
+                    onClose(); onAction("lock_app")
+                }
             }
 
-            // Backup/Restore Accordion (matches screenshot 1000179708.jpg!)
+            if (!(isStaffMode && staffLockSettings)) {
+                DrawerMainRow(
+                    icon = Icons.Default.GridView,
+                    title = "Features & Modules",
+                    subTitle = "Presets • ON/OFF switches"
+                ) {
+                    onClose(); onAction("features_hub")
+                }
+
+                DrawerMainRow(Icons.Default.Settings, AppStrings.drawerSettings, subTitle = AppStrings.pinLockSub) {
+                    onClose(); onAction("settings_hub")
+                }
+            }
+
+            if (!(isStaffMode && staffLockSettings)) {
+            // Backup/Restore Accordion + status pill
             DrawerMainRow(
                 icon = Icons.Default.Backup,
                 title = "Backup/Restore",
@@ -272,8 +331,37 @@ fun SalabSideDrawerContent(
                 expandable = true,
                 expanded = expBackup
             ) { expBackup = !expBackup }
+            Row(
+                modifier = Modifier.padding(start = 52.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = if (isBackupRecent) SuccessLight else WarningLight,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (isBackupRecent) SuccessGreen else WarningOrange)
+                        )
+                        Text(
+                            if (isBackupRecent) "Backup safe" else "Backup recommended",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isBackupRecent) SuccessGreen else WarningOrange
+                        )
+                    }
+                }
+            }
             AnimatedVisibility(visible = expBackup) {
                 Column(modifier = Modifier.fillMaxWidth().background(BgLight)) {
+                    SimpleBackupSubRow("Encrypted & Cloud Folder Sync") { onClose(); onAction("drive_backup") }
                     SimpleBackupSubRow("Auto Backup") { onClose(); onAction("auto_backup") }
                     SimpleBackupSubRow("Backup to phone") { onClose(); onAction("backup_phone") }
                     SimpleBackupSubRow("Backup to e-mail") { onClose(); onAction("backup_email") }
@@ -281,41 +369,96 @@ fun SalabSideDrawerContent(
                 }
             }
 
-            // Utilities Accordion
+            // Utilities Accordion (3 calm groups)
             DrawerMainRow(Icons.Default.Build, "Utilities", expandable = true, expanded = expUtilities) { expUtilities = !expUtilities }
             AnimatedVisibility(visible = expUtilities) {
                 Column(modifier = Modifier.fillMaxWidth().background(BgLight)) {
-                    DrawerSubRow(Icons.Default.Verified, "Verify My Data", onRowClick = { onClose(); onAction("verify_data") })
-                    DrawerSubRow(Icons.Default.EditNote, "Opening Adj Voucher", onRowClick = { onClose(); onAction("opening_adj") })
-                    DrawerSubRow(Icons.Default.LockClock, "Date / FY Lock", onRowClick = { onClose(); onAction("date_lock") })
-                    DrawerSubRow(Icons.Default.DeleteSweep, "Recycle Bin / Restore", onRowClick = { onClose(); onAction("recycle_bin") })
-                        DrawerSubRow(Icons.Default.History, "Audit Trail (Edit/Delete Log)", onRowClick = { onClose(); onAction("audit_trail") })
-                    DrawerSubRow(Icons.Default.Calculate, "Open Calculator", onRowClick = { onClose(); onAction("calculator") })
-                    DrawerSubRow(Icons.Default.Percent, "Bulk Update Tax Slab", onRowClick = { onClose(); onAction("bulk_tax") })
-                    DrawerSubRow(Icons.Default.Share, "Export Transactions CSV", onRowClick = { onClose(); onAction("export_txns_csv") })
-                    DrawerSubRow(Icons.Default.Share, "Export Items CSV", onRowClick = { onClose(); onAction("export_items_csv") })
-                    DrawerSubRow(Icons.Default.Assessment, "Export GSTR-1 CSV", onRowClick = { onClose(); onAction("export_gstr1") })
-                    DrawerSubRow(Icons.Default.TableChart, "Export GSTR-1 Excel (4 Sheets)", onRowClick = { onClose(); onAction("export_gstr1_xlsx") })
-                    DrawerSubRow(Icons.Default.Assessment, "Export GSTR-2 CSV", onRowClick = { onClose(); onAction("export_gstr2") })
-                    DrawerSubRow(Icons.Default.TableChart, "Export GSTR-2 Excel (3 Sheets)", onRowClick = { onClose(); onAction("export_gstr2_xlsx") })
-                    DrawerSubRow(Icons.Default.CalendarToday, "Close Financial Year", onRowClick = { onClose(); onAction("close_fy") })
+                    DrawerUtilityGroupHeader("Data Health", expUtilHealth) { expUtilHealth = !expUtilHealth }
+                    AnimatedVisibility(visible = expUtilHealth) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            DrawerSubRow(Icons.Default.Verified, "Verify My Data", onRowClick = { onClose(); onAction("verify_data") })
+                            DrawerSubRow(Icons.Default.History, "Audit Trail (Edit/Delete Log)", onRowClick = { onClose(); onAction("audit_trail") })
+                            DrawerSubRow(Icons.Default.DeleteSweep, "Recycle Bin / Restore", onRowClick = { onClose(); onAction("recycle_bin") })
+                        }
+                    }
+                    DrawerUtilityGroupHeader("Period & Bulk Tools", expUtilPeriod) { expUtilPeriod = !expUtilPeriod }
+                    AnimatedVisibility(visible = expUtilPeriod) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            DrawerSubRow(Icons.Default.LockClock, "Date / FY Lock", onRowClick = { onClose(); onAction("date_lock") })
+                            DrawerSubRow(Icons.Default.CalendarToday, "Close Financial Year", onRowClick = { onClose(); onAction("close_fy") })
+                            DrawerSubRow(Icons.Default.EditNote, "Opening Adj Voucher", onRowClick = { onClose(); onAction("opening_adj") })
+                            DrawerSubRow(Icons.Default.UploadFile, AppStrings.drawerBulkImport, onRowClick = { onClose(); onAction("bulk_import") })
+                            DrawerSubRow(Icons.Default.Percent, "Bulk Update Tax Slab", onRowClick = { onClose(); onAction("bulk_tax") })
+                            DrawerSubRow(Icons.Default.Calculate, "Open Calculator", onRowClick = { onClose(); onAction("calculator") })
+                        }
+                    }
+                    DrawerUtilityGroupHeader("Exports & CA Pack", expUtilExports) { expUtilExports = !expUtilExports }
+                    AnimatedVisibility(visible = expUtilExports) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            DrawerSubRow(Icons.Default.Share, "Export Transactions CSV", onRowClick = { onClose(); onAction("export_txns_csv") })
+                            DrawerSubRow(Icons.Default.Share, "Export Items CSV", onRowClick = { onClose(); onAction("export_items_csv") })
+                            DrawerSubRow(Icons.Default.Assessment, "Export GSTR-1 CSV", onRowClick = { onClose(); onAction("export_gstr1") })
+                            DrawerSubRow(Icons.Default.TableChart, "Export GSTR-1 Excel (4 Sheets)", onRowClick = { onClose(); onAction("export_gstr1_xlsx") })
+                            DrawerSubRow(Icons.Default.Assessment, "Export GSTR-2 CSV", onRowClick = { onClose(); onAction("export_gstr2") })
+                            DrawerSubRow(Icons.Default.TableChart, "Export GSTR-2 Excel (3 Sheets)", onRowClick = { onClose(); onAction("export_gstr2_xlsx") })
+                            DrawerSubRow(Icons.Default.Code, "GST Portal JSON & TDS/RCM", onRowClick = { onClose(); onAction("gst_compliance") })
+                        }
+                    }
                 }
             }
 
+            }
             Spacer(Modifier.height(14.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 val appVersionLabel = remember(context) {
                     try {
                         context.packageManager.getPackageInfo(context.packageName, 0)
-                            .versionName?.takeIf { it.isNotBlank() } ?: "1.0.0-phase121"
+                            .versionName?.takeIf { it.isNotBlank() } ?: "1.0.0-phase134"
                     } catch (_: Exception) {
-                        "1.0.0-phase121"
+                        "1.0.0-phase134"
                     }
                 }
                 Text("Version : $appVersionLabel", fontSize = 12.sp, color = TextMuted)
                 Text("Offline SQLite • Multi-Firm Edition", fontSize = 11.sp, color = TextMuted.copy(alpha = 0.75f))
             }
         }
+    }
+}
+
+@Composable
+private fun DrawerGroupLabel(text: String) {
+    Text(
+        text = text,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.6.sp,
+        color = TextMuted.copy(alpha = 0.8f),
+        modifier = Modifier.padding(start = 18.dp, end = 16.dp, top = 10.dp, bottom = 3.dp)
+    )
+}
+
+@Composable
+private fun DrawerUtilityGroupHeader(title: String, expanded: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 24.dp, end = 16.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            title,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = TextMuted,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+            contentDescription = null,
+            tint = TextMuted,
+            modifier = Modifier.size(16.dp)
+        )
     }
 }
 

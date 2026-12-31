@@ -40,6 +40,12 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
+import com.salab.accounting.features.drivebackup.DriveBackupHelper
+import com.salab.accounting.features.security.AccessRole
+import com.salab.accounting.features.security.BackupCrypto
+import com.salab.accounting.features.security.BiometricHelper
+import com.salab.accounting.features.security.BiometricPrefs
+import com.salab.accounting.features.security.StaffModePrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -63,7 +69,42 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     }
 
     if (!st.isUnlocked && st.savedPin.isNotBlank()) {
-        PinLockScreen(expectedPin = st.savedPin, onUnlocked = { st.isUnlocked = true })
+        val bioReady = remember(st.savedPin) {
+            BiometricPrefs.isEnabled(context) && BiometricHelper.isDeviceBiometricAvailable(context)
+        }
+        val staffReady = remember(st.featureRefreshTick) {
+            StaffModePrefs.isFeatureEnabled(context) && StaffModePrefs.hasStaffPin(context)
+        }
+        val triggerBio = {
+            BiometricHelper.authenticate(
+                context = context,
+                title = "Unlock Salab Accounting",
+                subtitle = "Owner fingerprint ya face scan karein",
+                onSuccess = {
+                    st.activeRole = AccessRole.OWNER
+                    st.isUnlocked = true
+                },
+                onFallbackPin = {},
+                onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
+            )
+        }
+        LaunchedEffect(bioReady) {
+            if (bioReady) triggerBio()
+        }
+        PinLockScreen(
+            expectedPin = st.savedPin,
+            onUnlocked = {
+                st.activeRole = AccessRole.OWNER
+                st.isUnlocked = true
+            },
+            allowStaffPin = staffReady,
+            showBiometricButton = bioReady,
+            onBiometricClick = if (bioReady) ({ triggerBio() }) else null,
+            onUnlockedRole = { role ->
+                st.activeRole = role
+                st.isUnlocked = true
+            }
+        )
         return
     }
 
@@ -87,17 +128,25 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         st.activeFirmId?.let { AppPrefs.setActiveFirmId(context, it) }
     }
 
-    // Silent Auto Backup trigger on app launch when interval elapsed
+    // Silent Auto Backup + Cloud/SAF folder sync trigger on app launch when interval elapsed
     LaunchedEffect(firms.size) {
         if (firms.isNotEmpty() && AppPrefs.isAutoBackupIntervalDue(context)) {
             withContext(Dispatchers.IO) {
                 NativeExportUtils.exportMultiFirmBackup(context, dao, firms, destination = "auto", autoSilent = true)
             }
         }
+        if (firms.isNotEmpty()) {
+            val synced = withContext(Dispatchers.IO) {
+                DriveBackupHelper.syncBackupIfDue(context) {
+                    NativeExportUtils.buildMultiFirmBackupJson(context, dao, firms)
+                }
+            }
+            if (synced) st.autoBackupRefreshTick += 1
+        }
     }
 
     val activeFirm = firms.find { it.id == st.activeFirmId } ?: firms.firstOrNull()
-    val itemCfgMain = AppPrefs.getItemSettings(context)
+    val itemCfgMain = remember(st.showFeatureHub, st.showSettingsHub, st.featureRefreshTick) { AppPrefs.getItemSettings(context) }
     val parties by (st.activeFirmId?.let { dao.observeParties(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
         .collectAsState(initial = emptyList())
     val items by (st.activeFirmId?.let { dao.observeItems(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
@@ -117,6 +166,24 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
     val assets by (st.activeFirmId?.let { dao.observeAssets(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
         .collectAsState(initial = emptyList())
     val godowns by (st.activeFirmId?.let { dao.observeGodowns(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsState(initial = emptyList())
+    val itemBatches by (st.activeFirmId?.let { dao.observeItemBatches(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsState(initial = emptyList())
+    val itemSerials by (st.activeFirmId?.let { dao.observeItemSerials(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsState(initial = emptyList())
+    val mfgYieldLogs by (st.activeFirmId?.let { dao.observeMfgYieldLogs(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsState(initial = emptyList())
+    val jobWorkChallans by (st.activeFirmId?.let { dao.observeJobWorkChallans(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsState(initial = emptyList())
+    val routeAssignments by (st.activeFirmId?.let { dao.observeRouteAssignments(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsState(initial = emptyList())
+    val beatOrders by (st.activeFirmId?.let { dao.observeBeatOrders(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsState(initial = emptyList())
+    val projectSites by (st.activeFirmId?.let { dao.observeProjectSites(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsState(initial = emptyList())
+    val projectEntries by (st.activeFirmId?.let { dao.observeProjectEntries(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsState(initial = emptyList())
+    val rentalLedgers by (st.activeFirmId?.let { dao.observeRentalLedgers(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
         .collectAsState(initial = emptyList())
     val openingPurchRates = remember(items) {
         AppPrefs.getOpeningPurchRatesMap(context, items)
@@ -157,8 +224,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         st.isSearchFocused = false
         focusManager.clearFocus()
     }
-    LaunchedEffect(st.selectedTab, st.showSettingsHub) {
-        if (!st.showSettingsHub && st.selectedTab == "items" && !AppPrefs.getItemSettings(context).enableItem) {
+    LaunchedEffect(st.selectedTab, st.showSettingsHub, st.showFeatureHub) {
+        if (!st.showSettingsHub && !st.showFeatureHub && st.selectedTab == "items" && !AppPrefs.getItemSettings(context).enableItem) {
             st.selectedTab = "parties"
         }
     }
@@ -172,6 +239,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         st.showItemEditor ||
         st.viewingItem != null ||
         st.viewingParty != null ||
+        st.showFeatureHub ||
         st.showSettingsHub ||
         st.showReports ||
         st.showRateCardEditor ||
@@ -194,6 +262,25 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         st.showQuickAddSheet ||
         st.showTxnFilterSheet ||
         st.showAutoBackupDialog ||
+        st.showGlobalSearch ||
+        st.showBatchExpirySheet ||
+        st.showSerialWarrantySheet ||
+        st.showJobWorkSheet ||
+        st.showProjectPnlSheet ||
+        st.showRentalLedgerSheet ||
+        st.showRouteBeatSheet ||
+        st.showMfgYieldSheet ||
+        st.showGstComplianceSheet ||
+        st.showBulkImport ||
+        st.showAutoReorderSheet ||
+        st.showBarcodeLabelDialog ||
+        st.showQuickPos ||
+        st.showBtPrinterDialog ||
+        st.showRecurringBillsSheet ||
+        st.showDriveBackupDialog ||
+        st.showStaffPinDialog ||
+        st.showOwnerUnlockDialog ||
+        st.pendingEncryptedRestoreJson != null ||
         st.showPartyDialog ||
         st.showItemDialog ||
         st.showFirmSettings ||
@@ -221,6 +308,25 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             st.showCloseFY -> st.showCloseFY = false
             st.showDateLock -> st.showDateLock = false
             st.showOpeningAdj -> st.showOpeningAdj = false
+            st.pendingEncryptedRestoreJson != null -> st.pendingEncryptedRestoreJson = null
+            st.showOwnerUnlockDialog -> st.showOwnerUnlockDialog = false
+            st.showStaffPinDialog -> st.showStaffPinDialog = false
+            st.showGlobalSearch -> st.showGlobalSearch = false
+            st.showRentalLedgerSheet -> st.showRentalLedgerSheet = false
+            st.showProjectPnlSheet -> st.showProjectPnlSheet = false
+            st.showRouteBeatSheet -> st.showRouteBeatSheet = false
+            st.showJobWorkSheet -> st.showJobWorkSheet = false
+            st.showMfgYieldSheet -> st.showMfgYieldSheet = false
+            st.showSerialWarrantySheet -> st.showSerialWarrantySheet = false
+            st.showBatchExpirySheet -> st.showBatchExpirySheet = false
+            st.showGstComplianceSheet -> st.showGstComplianceSheet = false
+            st.showBulkImport -> st.showBulkImport = false
+            st.showBarcodeLabelDialog -> st.showBarcodeLabelDialog = false
+            st.showAutoReorderSheet -> st.showAutoReorderSheet = false
+            st.showBtPrinterDialog -> st.showBtPrinterDialog = false
+            st.showQuickPos -> st.showQuickPos = false
+            st.showRecurringBillsSheet -> st.showRecurringBillsSheet = false
+            st.showDriveBackupDialog -> st.showDriveBackupDialog = false
             st.showAutoBackupDialog -> st.showAutoBackupDialog = false
             st.showCompanySwitcher -> st.showCompanySwitcher = false
             st.showPartyDialog -> { st.showPartyDialog = false; st.editingParty = null }
@@ -233,6 +339,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             st.invoiceSheetType != null -> {
                 st.invoiceSheetType = null
                 st.editingInvoiceTxn = null
+                st.prefillInvoiceTxn = null
+                st.activeRecurringTemplate = null
                 st.startInvoiceInViewMode = false
                 st.initialPartyForVoucher = null
             }
@@ -248,7 +356,8 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             st.showItemEditor -> { st.showItemEditor = false; st.editingItem = null }
             st.viewingItem != null -> st.viewingItem = null
             st.viewingParty != null -> st.viewingParty = null
-            st.showSettingsHub -> st.showSettingsHub = false
+            st.showFeatureHub -> st.showFeatureHub = false
+            st.showSettingsHub -> { st.showSettingsHub = false; st.settingsInitialSection = null }
             st.showReports -> { st.showReports = false; st.reportsInitialId = null }
             st.showRateCardEditor -> st.showRateCardEditor = false
             st.showBankAccounts -> st.showBankAccounts = false
@@ -267,16 +376,19 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         if (uri != null) {
             scope.launch {
                 try {
-                    val pair = withContext(Dispatchers.IO) {
-                        val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
-                        val prev = JsonBackupImporter.previewBackup(json)
-                        json to prev
+                    val rawText = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
                     }
-                    if (pair.second.firms.isEmpty()) {
-                        Toast.makeText(context, "Backup file me koi firm nahi mili", Toast.LENGTH_LONG).show()
+                    if (BackupCrypto.isEncryptedBackup(rawText)) {
+                        st.pendingEncryptedRestoreJson = rawText
                     } else {
-                        st.pendingRestoreJson = pair.first
-                        st.pendingRestorePreview = pair.second
+                        val prev = withContext(Dispatchers.IO) { JsonBackupImporter.previewBackup(rawText) }
+                        if (prev.firms.isEmpty()) {
+                            Toast.makeText(context, "Backup file me koi firm nahi mili", Toast.LENGTH_LONG).show()
+                        } else {
+                            st.pendingRestoreJson = rawText
+                            st.pendingRestorePreview = prev
+                        }
                     }
                 } catch (e: Exception) {
                     Toast.makeText(context, "Backup read error: ${e.message}", Toast.LENGTH_LONG).show()
@@ -301,7 +413,16 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         loans = loans,
         assets = assets,
         godowns = godowns,
-        liveRmRates = liveRmRates
+        liveRmRates = liveRmRates,
+        itemBatches = itemBatches,
+        itemSerials = itemSerials,
+        mfgYieldLogs = mfgYieldLogs,
+        jobWorkChallans = jobWorkChallans,
+        routeAssignments = routeAssignments,
+        beatOrders = beatOrders,
+        projectSites = projectSites,
+        projectEntries = projectEntries,
+        rentalLedgers = rentalLedgers
     )
 
     MainScreenOverlays(
@@ -328,6 +449,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         st = st,
         data = mainData,
         scope = scope,
-        onThemeChanged = onThemeChanged
+        onThemeChanged = onThemeChanged,
+        onLaunchRestorePicker = { backupPicker.launch("*/*") }
     )
 }

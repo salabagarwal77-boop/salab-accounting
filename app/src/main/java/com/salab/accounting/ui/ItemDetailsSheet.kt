@@ -97,7 +97,9 @@ fun ItemDetailsSheet(
     onManufacture: (variantName: String) -> Unit,
     onOpenTxn: (TxnEntity) -> Unit,
     onEditProduction: (ProductionEntity) -> Unit,
-    onDeleteItem: () -> Unit
+    onDeleteItem: () -> Unit,
+    hidePurchaseCost: Boolean = false,
+    lockDelete: Boolean = false
 ) {
     val context = LocalContext.current
     val variants = remember(item.variantsJson) { parseVariants(item.variantsJson) }
@@ -268,7 +270,7 @@ fun ItemDetailsSheet(
                                         onClick = { showMenu = false; onOpenSizeMatrix() }
                                     )
                                 }
-                                DropdownMenuItem(
+                                if (!lockDelete) DropdownMenuItem(
                                     text = { Text("Delete Item", color = SaleRed) },
                                     leadingIcon = { Icon(Icons.Default.Delete, null, tint = SaleRed) },
                                     onClick = { showMenu = false; confirmDelete = true }
@@ -362,7 +364,7 @@ fun ItemDetailsSheet(
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("Purchase Price", fontSize = 10.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
-                                        Text("₹ ${fmtItemNum(item.purchRate)}", fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, color = TextDark)
+                                        Text(if (hidePurchaseCost) "•••" else "₹ ${fmtItemNum(item.purchRate)}", fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, color = TextDark)
                                     }
                                     Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                                         Text("In Stock", fontSize = 10.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
@@ -378,11 +380,11 @@ fun ItemDetailsSheet(
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("Stock Value", fontSize = 10.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
-                                        Text("₹ %.2f".format(stockValue), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                        Text(if (hidePurchaseCost) "•••" else "₹ %.2f".format(stockValue), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("MFG. Cost", fontSize = 10.5.sp, color = TextMuted, fontWeight = FontWeight.Medium)
-                                        Text("₹ %.2f".format(mfgCostUnit), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                        Text(if (hidePurchaseCost) "•••" else "₹ %.2f".format(mfgCostUnit), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
                                     }
                                     if (item.wholeRate > 0.0) {
                                         Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {

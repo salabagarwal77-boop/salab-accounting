@@ -14,7 +14,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backspace
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
+import com.salab.accounting.features.security.AccessRole
+import com.salab.accounting.features.security.StaffModePrefs
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -1117,7 +1120,11 @@ object AppPrefs {
 @Composable
 fun PinLockScreen(
     expectedPin: String,
-    onUnlocked: () -> Unit
+    onUnlocked: () -> Unit,
+    allowStaffPin: Boolean = false,
+    showBiometricButton: Boolean = false,
+    onBiometricClick: (() -> Unit)? = null,
+    onUnlockedRole: ((AccessRole) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var entered by remember { mutableStateOf("") }
@@ -1139,9 +1146,14 @@ fun PinLockScreen(
             entered = next
             errorMsg = ""
             if (next.length == 4) {
+                // Check Staff PIN first (if enabled) so entering Staff PIN does not count as a failed Owner attempt
+                if (allowStaffPin && StaffModePrefs.hasStaffPin(context) && StaffModePrefs.verifyStaffPin(context, next)) {
+                    if (onUnlockedRole != null) onUnlockedRole(AccessRole.STAFF) else onUnlocked()
+                    return
+                }
                 val res = AppPrefs.verifyPinWithLockout(context, next, expectedPin)
                 if (res.ok) {
-                    onUnlocked()
+                    if (onUnlockedRole != null) onUnlockedRole(AccessRole.OWNER) else onUnlocked()
                 } else {
                     entered = ""
                     lockoutSec = res.remainingLockoutSeconds
@@ -1216,7 +1228,17 @@ fun PinLockScreen(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(Modifier.size(68.dp))
+                    if (showBiometricButton && onBiometricClick != null) {
+                        IconButton(
+                            onClick = onBiometricClick,
+                            enabled = lockoutSec == 0L,
+                            modifier = Modifier.size(68.dp)
+                        ) {
+                            Icon(Icons.Default.Fingerprint, contentDescription = "Fingerprint Unlock", tint = BrandBlue, modifier = Modifier.size(34.dp))
+                        }
+                    } else {
+                        Spacer(Modifier.size(68.dp))
+                    }
                     Button(
                         onClick = { pushDigit("0") },
                         enabled = lockoutSec == 0L,

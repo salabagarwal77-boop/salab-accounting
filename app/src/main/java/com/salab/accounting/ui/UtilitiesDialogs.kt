@@ -67,7 +67,8 @@ fun BusinessDashboardSheet(
     onOpenReports: () -> Unit,
     onOpenBom: () -> Unit,
     onOpenPartyPerformance: () -> Unit = {},
-    onOpenItemPerformance: () -> Unit = {}
+    onOpenItemPerformance: () -> Unit = {},
+    onOpenReorder: (() -> Unit)? = null
 ) {
     val dashCtx = LocalContext.current
     val curSym = remember { AppPrefs.currencySymbol(dashCtx) }
@@ -148,7 +149,7 @@ fun BusinessDashboardSheet(
                 SummaryCard("You'll Give", "$curSym %.0f".format(totGive), "${parties.count { it.bal < 0 }} parties", WarningOrange, Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SummaryCard("Stock Value", "$curSym %.0f".format(stockVal), "$lowStockCount low stock", if (lowStockCount > 0) SaleRed else BrandBlue, Modifier.weight(1f))
+                SummaryCard("Stock Value", "$curSym %.0f".format(stockVal), if (lowStockCount > 0 && onOpenReorder != null) "$lowStockCount low • Tap PO" else "$lowStockCount low stock", if (lowStockCount > 0) SaleRed else BrandBlue, Modifier.weight(1f).clickable(enabled = onOpenReorder != null) { onOpenReorder?.invoke() })
                 SummaryCard("Loans / Assets", "$curSym %.0f".format(loanBal), "Assets: $curSym %.0f".format(assetsVal), TextMuted, Modifier.weight(1f))
             }
 

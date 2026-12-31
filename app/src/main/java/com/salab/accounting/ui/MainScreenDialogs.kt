@@ -40,6 +40,17 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
+import com.salab.accounting.features.flags.FeatureHubScreen
+import com.salab.accounting.features.drivebackup.BackupDecryptPasswordDialog
+import com.salab.accounting.features.drivebackup.DriveBackupDialog
+import com.salab.accounting.features.security.AccessRole
+import com.salab.accounting.features.security.BackupCrypto
+import com.salab.accounting.features.security.BiometricHelper
+import com.salab.accounting.features.security.BiometricPrefs
+import com.salab.accounting.features.security.StaffPinSettingsDialog
+import com.salab.accounting.features.security.StaffSwitchToOwnerDialog
+import com.salab.accounting.features.thermalprint.BluetoothPrinterPickerDialog
+import com.salab.accounting.features.barcode.BarcodeLabelDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,7 +67,8 @@ internal fun MainScreenDialogs(
     st: MainScreenState,
     data: MainScreenData,
     scope: CoroutineScope,
-    onThemeChanged: (String) -> Unit
+    onThemeChanged: (String) -> Unit,
+    onLaunchRestorePicker: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val firms = data.firms
@@ -75,6 +87,10 @@ internal fun MainScreenDialogs(
     if (st.showQuickAddSheet && activeFirm != null) {
         QuickAddBottomSheet(
             onDismiss = { st.showQuickAddSheet = false },
+            onEditFeatures = {
+                st.showQuickAddSheet = false
+                st.showFeatureHub = true
+            },
             onAction = { action ->
                 st.showQuickAddSheet = false
                 when (action) {
@@ -100,6 +116,18 @@ internal fun MainScreenDialogs(
                     "party_performance" -> st.showPartyPerformance = true
                     "item_performance" -> st.showItemPerformance = true
                     "godown" -> st.showDeskCrud = true
+                    "auto_reorder" -> st.showAutoReorderSheet = true
+                    "barcode_labels" -> if (items.isNotEmpty()) st.showBarcodeLabelDialog = true else Toast.makeText(context, "Pehle items add karein", Toast.LENGTH_SHORT).show()
+                    "quick_pos" -> st.showQuickPos = true
+                    "recurring_bills" -> st.showRecurringBillsSheet = true
+                    "batch_expiry" -> st.showBatchExpirySheet = true
+                    "serial_imei" -> st.showSerialWarrantySheet = true
+                    "job_work" -> st.showJobWorkSheet = true
+                    "project_pnl" -> st.showProjectPnlSheet = true
+                    "rental_ledger" -> st.showRentalLedgerSheet = true
+                    "route_beat" -> st.showRouteBeatSheet = true
+                    "mfg_yield" -> st.showMfgYieldSheet = true
+                    "bulk_import" -> st.showBulkImport = true
                     "reports" -> { st.reportsInitialId = null; st.showReports = true }
                 }
             }
@@ -247,12 +275,47 @@ internal fun MainScreenDialogs(
         )
     }
 
+    if (st.showFeatureHub) {
+        FeatureHubScreen(
+            onBack = { st.showFeatureHub = false },
+            onOpenSettingsSection = { sectionKey ->
+                st.showFeatureHub = false
+                st.settingsInitialSection = sectionKey
+                st.showSettingsHub = true
+            }
+        )
+    }
+
     if (st.showSettingsHub) {
         SettingsHubScreen(
             firms = firms,
             activeFirmId = st.activeFirmId,
             pinEnabled = st.savedPin.isNotBlank(),
-            onBack = { st.showSettingsHub = false },
+            initialSection = st.settingsInitialSection,
+            onOpenFeatureHub = {
+                st.showSettingsHub = false
+                st.settingsInitialSection = null
+                st.showFeatureHub = true
+            },
+            onOpenDriveBackup = {
+                st.showDriveBackupDialog = true
+            },
+            onOpenStaffPin = {
+                st.showStaffPinDialog = true
+            },
+            onOpenBtPrinter = {
+                st.showBtPrinterDialog = true
+            },
+            onOpenGstCompliance = {
+                if (activeFirm != null) {
+                    st.showSettingsHub = false
+                    st.settingsInitialSection = null
+                    st.showGstComplianceSheet = true
+                } else {
+                    Toast.makeText(context, "Pehle ek firm add karein", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onBack = { st.showSettingsHub = false; st.settingsInitialSection = null },
             onFirmSettings = {
                 if (activeFirm != null) { st.editingFirmTarget = activeFirm; st.showFirmSettings = true }
                 else { st.showSettingsHub = false; st.showAddFirmDialog = true }
@@ -788,6 +851,103 @@ internal fun MainScreenDialogs(
             dismissButton = {
                 TextButton(onClick = { st.fyClosedResult = null }) { Text("Done") }
             }
+        )
+    }
+
+    if (st.showBarcodeLabelDialog && activeFirm != null) {
+        BarcodeLabelDialog(
+            firm = activeFirm,
+            items = items,
+            onDismiss = { st.showBarcodeLabelDialog = false }
+        )
+    }
+
+    if (st.showBtPrinterDialog) {
+        BluetoothPrinterPickerDialog(
+            firmName = activeFirm?.name ?: "Salab Accounting",
+            onDismiss = { st.showBtPrinterDialog = false }
+        )
+    }
+
+    if (st.showDriveBackupDialog) {
+        DriveBackupDialog(
+            hasFirms = firms.isNotEmpty(),
+            buildBackupJson = { NativeExportUtils.buildMultiFirmBackupJson(context, dao, firms) },
+            onSyncCompleted = { st.autoBackupRefreshTick += 1 },
+            onLaunchRestorePicker = onLaunchRestorePicker,
+            onDismiss = { st.showDriveBackupDialog = false }
+        )
+    }
+
+    st.pendingEncryptedRestoreJson?.let { encJson ->
+        BackupDecryptPasswordDialog(
+            onDecryptAttempt = { password ->
+                try {
+                    val pair = withContext(Dispatchers.IO) {
+                        val plain = BackupCrypto.decryptJson(encJson, password)
+                        val prev = JsonBackupImporter.previewBackup(plain)
+                        plain to prev
+                    }
+                    if (pair.second.firms.isEmpty()) {
+                        "Backup file me koi firm nahi mili."
+                    } else {
+                        st.pendingEncryptedRestoreJson = null
+                        st.pendingRestoreJson = pair.first
+                        st.pendingRestorePreview = pair.second
+                        null
+                    }
+                } catch (e: Exception) {
+                    e.message ?: "Galat password"
+                }
+            },
+            onDismiss = { st.pendingEncryptedRestoreJson = null }
+        )
+    }
+
+    if (st.showStaffPinDialog) {
+        StaffPinSettingsDialog(
+            ownerPinHash = st.savedPin,
+            onOpenOwnerPinSetup = {
+                st.showStaffPinDialog = false
+                st.showPinDialog = true
+            },
+            onDismiss = { st.showStaffPinDialog = false },
+            onSaved = {
+                st.showStaffPinDialog = false
+                st.featureRefreshTick += 1
+            }
+        )
+    }
+
+    if (st.showOwnerUnlockDialog) {
+        val bioReadyOv = remember(st.savedPin) {
+            BiometricPrefs.isEnabled(context) && BiometricHelper.isDeviceBiometricAvailable(context)
+        }
+        StaffSwitchToOwnerDialog(
+            verifyOwnerPin = { candidate ->
+                val res = AppPrefs.verifyPinWithLockout(context, candidate, st.savedPin)
+                res.ok to res.remainingLockoutSeconds
+            },
+            showBiometric = bioReadyOv,
+            onBiometricClick = {
+                BiometricHelper.authenticate(
+                    context = context,
+                    title = "Owner Mode Unlock",
+                    subtitle = "Owner fingerprint/face scan karein",
+                    onSuccess = {
+                        st.activeRole = AccessRole.OWNER
+                        st.showOwnerUnlockDialog = false
+                    },
+                    onFallbackPin = {},
+                    onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
+                )
+            },
+            onUnlockedOwner = {
+                st.activeRole = AccessRole.OWNER
+                st.showOwnerUnlockDialog = false
+                Toast.makeText(context, "Owner Mode unlocked!", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { st.showOwnerUnlockDialog = false }
         )
     }
 

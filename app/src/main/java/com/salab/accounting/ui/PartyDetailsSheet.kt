@@ -37,6 +37,9 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
+import com.salab.accounting.features.whatsapp.ReminderTemplates
+import com.salab.accounting.features.whatsapp.WhatsAppMessageSheet
+import com.salab.accounting.features.whatsapp.WhatsAppPrefs
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.abs
@@ -396,6 +399,7 @@ fun PartyDetailsSheet(
     var showTopMenu by remember { mutableStateOf(false) }
     var showFilterMenu by remember { mutableStateOf(false) }
     var showPartyQuickSheet by remember { mutableStateOf(false) }
+    var showWaReminderSheet by remember { mutableStateOf(false) }
     var txnSearch by remember { mutableStateOf("") }
     var txnFilter by remember { mutableStateOf("All") }
 
@@ -450,6 +454,10 @@ fun PartyDetailsSheet(
     }
 
     fun sendReminder() {
+        if (WhatsAppPrefs.isEnabled(context)) {
+            showWaReminderSheet = true
+            return
+        }
         val firmName = firm?.name ?: "our firm"
         val label = if (party.bal >= 0) "pending balance" else "payable balance"
         val billsHint = if (pendingBills.isNotEmpty()) {
@@ -1074,6 +1082,28 @@ fun PartyDetailsSheet(
                 ) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showWaReminderSheet) {
+        val oldestAge = pendingBills.maxOfOrNull { it.ageDays } ?: 0L
+        WhatsAppMessageSheet(
+            title = "Payment Reminder",
+            partyPhone = party.phone,
+            buildMessageForLang = { lang ->
+                ReminderTemplates.buildDueReminderMessage(
+                    lang = lang,
+                    firmName = firm?.name ?: "our firm",
+                    partyName = party.name,
+                    balanceAmt = abs(party.bal),
+                    isReceivable = party.bal >= 0.0,
+                    pendingBillCount = pendingBills.size,
+                    oldestAgeDays = oldestAge,
+                    firmUpi = firm?.upi.orEmpty(),
+                    curSym = genCfg.businessCurrency.ifBlank { "₹" }
+                )
+            },
+            onDismiss = { showWaReminderSheet = false }
         )
     }
 

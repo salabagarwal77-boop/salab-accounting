@@ -44,6 +44,10 @@ import com.salab.accounting.data.NativeExportUtils
 import com.salab.accounting.data.PartyEntity
 import com.salab.accounting.data.TxnEntity
 import com.salab.accounting.ui.theme.*
+import com.salab.accounting.features.billingpack.CompoundUnitHelper
+import com.salab.accounting.features.billingpack.LastRateMemory
+import com.salab.accounting.features.billingpack.SaleHistoryCandidate
+import com.salab.accounting.features.barcode.BarcodeScannerSheet
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.round
@@ -82,6 +86,7 @@ fun AddItemToBillScreen(
         )
     }
     var itemDropdownExpanded by remember { mutableStateOf(false) }
+    var showBarcodeScanner by remember { mutableStateOf(false) }
 
     var qtyText by remember(existingLine, formKey) {
         mutableStateOf(existingLine?.let { fmtVariantQty(it.qty) } ?: "1")
@@ -201,6 +206,17 @@ fun AddItemToBillScreen(
 
     val lastPartyRate = remember(matchedItem?.id, selectedParty?.id) {
         matchedItem?.let { findLastPartyRate(it.id) }
+    }
+    val lastPartyRateDetail = remember(matchedItem?.id, selectedParty?.id, txns.size, type) {
+        val mid = matchedItem?.id ?: return@remember null
+        val pid = selectedParty?.id ?: return@remember null
+        val candidates = txns.flatMap { t ->
+            if (t.partyId != pid || t.type != type) emptyList()
+            else AccountingEngine.safeParseBillLines(t.itemsJson).map { bl ->
+                SaleHistoryCandidate(t.id, t.partyId, t.type, t.date, t.no, bl.itemId, bl.rate, bl.qty, bl.unit)
+            }
+        }
+        LastRateMemory.findLatestForPartyItem(candidates, pid, mid, type)
     }
     val last5SalePrices = remember(matchedItem?.id, txns.size, txnSettings.showLast5SalePrices) {
         val mid = matchedItem?.id ?: return@remember emptyList<Pair<String, Double>>()
@@ -531,7 +547,13 @@ fun AddItemToBillScreen(
                             placeholder = { Text("e.g. Hosiery Items / Select Item") },
                             singleLine = true,
                             trailingIcon = {
-                                if (itemNameText.isNotBlank()) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (txnSettings.barcodeScanning) {
+                                        IconButton(onClick = { showBarcodeScanner = true }) {
+                                            Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan Barcode", tint = BrandBlue, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                    if (itemNameText.isNotBlank()) {
                                     IconButton(onClick = {
                                         itemNameText = ""
                                         matchedItem = null
@@ -545,8 +567,9 @@ fun AddItemToBillScreen(
                                     }) {
                                         Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(18.dp))
                                     }
-                                } else {
-                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = itemDropdownExpanded)
+                                    } else {
+                                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = itemDropdownExpanded)
+                                    }
                                 }
                             },
                             colors = OutlinedTextFieldDefaults.colors(
@@ -643,11 +666,15 @@ fun AddItemToBillScreen(
                                             val m = matchedItem
                                             val curR = AccountingEngine.parseFiniteDoubleOrNull(rateText) ?: 0.0
                                             if (m != null && m.secUnit.isNotBlank() && m.conv > 0 && curR > 0) {
-                                                if (unit.equals(m.unit, ignoreCase = true) && u.equals(m.secUnit, ignoreCase = true)) {
-                                                    rateText = "%.2f".format(Locale.US, curR / m.conv)
-                                                } else if (unit.equals(m.secUnit, ignoreCase = true) && u.equals(m.unit, ignoreCase = true)) {
-                                                    rateText = "%.2f".format(Locale.US, curR * m.conv)
-                                                }
+                                                val convRate = CompoundUnitHelper.convertRateBetweenUnits(
+                                                    currentRate = curR,
+                                                    fromUnit = unit,
+                                                    toUnit = u,
+                                                    primaryUnit = m.unit,
+                                                    secondaryUnit = m.secUnit,
+                                                    convFactor = m.conv
+                                                )
+                                                rateText = fmtRateUpTo4(convRate)
                                             }
                                             unit = u
                                             unitExpanded = false
@@ -789,7 +816,41 @@ fun AddItemToBillScreen(
                             }
                         }
                     }
-                    if (lastPartyRate != null) {
+                    if (!hasVariantQtyMode) {
+                        val qtyHint = matchedItem?.let { m ->
+                            CompoundUnitHelper.formatLooseQtyHint(qVal, unit, m.unit, m.secUnit, m.conv)
+                        }.orEmpty()
+                        if (qtyHint.isNotBlank()) {
+                            Text("Unit conversion: $qtyHint", fontSize = 10.5.sp, color = BrandBlue, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Qty:", fontSize = 10.5.sp, color = TextMuted, fontWeight = FontWeight.Bold)
+                            CompoundUnitHelper.quickQtyPresets(unit).forEach { qPreset ->
+                                AssistChip(
+                                    onClick = { qtyText = CompoundUnitHelper.fmtCompact(qPreset) },
+                                    label = { Text(CompoundUnitHelper.fmtCompact(qPreset), fontSize = 10.5.sp) }
+                                )
+                            }
+                        }
+                    }
+                    if (lastPartyRateDetail != null) {
+                        val dtShort = lastPartyRateDetail.date.takeLast(5)
+                        AssistChip(
+                            onClick = { rateText = fmtRateUpTo4(lastPartyRateDetail.rate); totalAdjustMsg = "" },
+                            label = {
+                                Text(
+                                    "Last ${selectedParty?.name?.take(12)}: ₹${fmtCleanNum(lastPartyRateDetail.rate)} (${CompoundUnitHelper.fmtCompact(lastPartyRateDetail.qty)} ${lastPartyRateDetail.unit}, $dtShort)",
+                                    fontSize = 10.5.sp,
+                                    color = SuccessGreen,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        )
+                    } else if (lastPartyRate != null) {
                         Text("Last rate for ${selectedParty?.name}: ₹%.2f".format(lastPartyRate), fontSize = 11.sp, color = SuccessGreen, fontWeight = FontWeight.SemiBold)
                     }
                     if (last5SalePrices.isNotEmpty()) {
@@ -1105,5 +1166,41 @@ fun AddItemToBillScreen(
             Spacer(Modifier.height(16.dp))
         }
     }
-}
 
+    if (showBarcodeScanner) {
+        BarcodeScannerSheet(
+            title = "Scan Item Barcode",
+            onCodeScanned = { codeScanned ->
+                showBarcodeScanner = false
+                val hit = items.find { it.code.equals(codeScanned, ignoreCase = true) }
+                if (hit != null) {
+                    matchedItem = hit
+                    itemNameText = hit.name
+                    unit = hit.unit.ifBlank { "Pcs" }
+                    rateText = fmtCleanNum(defaultRateFor(hit))
+                    gstText = if (gstActive) fmtCleanNum(hit.gst) else "0"
+                    hsnText = if (taxCfg.hsnSacEnabled && gstActive) hit.hsn else ""
+                    val iMeta = AppPrefs.getItemMeta(context, hit.id)
+                    withTax = if (type.startsWith("Purchase")) iMeta.purchTaxIncl else iMeta.saleTaxIncl
+                    if (iMeta.discOnSalePct > 0.0 && type.startsWith("Sale")) discPctText = fmtCleanNum(iMeta.discOnSalePct)
+                    variantQtyMap.clear()
+                    variantQtyTextMap.clear()
+                    customSizeNames.clear()
+                    val hasV = parseVariants(hit.variantsJson).isNotEmpty()
+                    qtyText = if (hasV) "0" else "1"
+                    totalAmountText = ""
+                    totalAdjustMsg = ""
+                    freeVariantName = ""
+                    description = updateDescriptionWithVariantQtys(description, emptyMap())
+                    itemDropdownExpanded = false
+                    Toast.makeText(context, "Matched: ${hit.name}", Toast.LENGTH_SHORT).show()
+                } else {
+                    itemNameText = codeScanned
+                    itemDropdownExpanded = true
+                    Toast.makeText(context, "Code $codeScanned kisi item se match nahi hua", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showBarcodeScanner = false }
+        )
+    }
+}

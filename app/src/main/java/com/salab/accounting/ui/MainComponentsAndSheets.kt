@@ -40,6 +40,12 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
+import com.salab.accounting.features.billingpack.BillingPackPrefs
+import com.salab.accounting.features.pos.PosPrefs
+import com.salab.accounting.features.importcsv.CsvImportPrefs
+import com.salab.accounting.features.tracking.TrackingPrefs
+import com.salab.accounting.features.fieldops.FieldOpsPrefs
+import com.salab.accounting.features.projects.ProjectAndRentalPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,10 +59,10 @@ fun SummaryCard(title: String, value: String, sub: String, subColor: Color, modi
         modifier = modifier,
         color = CardWhite,
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, BorderSubtle),
-        shadowElevation = 0.5.dp
+        border = BorderStroke(0.8.dp, BorderSubtle),
+        shadowElevation = 0.dp
     ) {
-        Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -109,10 +115,10 @@ fun TabPill(label: String, active: Boolean, modifier: Modifier = Modifier, onCli
         modifier = modifier.clip(RoundedCornerShape(11.dp)).clickable(onClick = onClick),
         color = if (active) Color.White else Color.Transparent,
         shape = RoundedCornerShape(11.dp),
-        border = if (active) BorderStroke(1.dp, primaryTone.copy(alpha = 0.18f)) else null,
-        shadowElevation = if (active) 1.5.dp else 0.dp
+        border = if (active) BorderStroke(0.8.dp, primaryTone.copy(alpha = 0.2f)) else null,
+        shadowElevation = if (active) 1.dp else 0.dp
     ) {
-        Box(modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.heightIn(min = 38.dp).padding(vertical = 8.dp, horizontal = 6.dp), contentAlignment = Alignment.Center) {
             Text(
                 label,
                 fontSize = 12.5.sp,
@@ -140,11 +146,11 @@ fun ListCard(title: String, sub: String, amount: String, tag: String, amtColor: 
     Surface(
         color = CardWhite,
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, BorderSubtle),
+        border = BorderStroke(0.8.dp, BorderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp).fillMaxWidth(),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -294,7 +300,8 @@ private data class QuickAction(val key: String, val label: String, val icon: Ima
 @Composable
 internal fun QuickAddBottomSheet(
     onDismiss: () -> Unit,
-    onAction: (String) -> Unit
+    onAction: (String) -> Unit,
+    onEditFeatures: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -316,22 +323,37 @@ internal fun QuickAddBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Quick Add — Daily Actions", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = TextDark)
-                IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted)
+                Text("Quick Add", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = TextDark)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onEditFeatures != null) {
+                        TextButton(
+                            onClick = onEditFeatures,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Edit", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted)
+                    }
                 }
             }
 
             val qCtx = LocalContext.current
             val gsQuick = AppPrefs.getGeneralSettings(qCtx)
+            val itmQuick = AppPrefs.getItemSettings(qCtx)
             val salesActions = buildList {
                 add(QuickAction("sale", "Add Sale", Icons.Default.Receipt, SaleRed))
+                if (PosPrefs.isEnabled(qCtx)) add(QuickAction("quick_pos", "Quick POS", Icons.Default.PointOfSale, SuccessGreen))
                 add(QuickAction("pay_in", "Payment-In", Icons.Default.ArrowDownward, SuccessGreen))
                 add(QuickAction("sale_ret", "Sale Return", Icons.Default.AssignmentReturn, WarningOrange))
                 if (gsQuick.enableEstimate || gsQuick.enableDeliveryChallan) add(QuickAction("challan", "Quotation / Challan", Icons.Default.Description, BrandBlue))
                 if (gsQuick.enableProformaInvoice) add(QuickAction("proforma", "Proforma Invoice", Icons.Default.RequestQuote, BrandBlue))
                 if (gsQuick.enableOtherIncome) add(QuickAction("other_income", "Other Income", Icons.Default.TrendingUp, SuccessGreen))
-                add(QuickAction("rate_card", "Rate Card Editor", Icons.Default.PriceChange, BrandBlue))
+                if (BillingPackPrefs.isRecurringEnabled(qCtx)) add(QuickAction("recurring_bills", "Recurring Bills", Icons.Default.Repeat, BrandBlue))
+                if (itmQuick.enableItem) add(QuickAction("rate_card", "Rate Card Editor", Icons.Default.PriceChange, BrandBlue))
             }
             QuickActionSection(title = "SALES & INCOME", actions = salesActions, onAction = onAction)
 
@@ -346,16 +368,25 @@ internal fun QuickAddBottomSheet(
                 onAction = onAction
             )
 
-            val itmQuick = AppPrefs.getItemSettings(qCtx)
             QuickActionSection(
                 title = "MASTERS, STOCK & DESK",
                 actions = buildList {
                     add(QuickAction("add_party", "Add Party", Icons.Default.PersonAdd, BrandBlue))
                     if (itmQuick.enableItem) add(QuickAction("add_item", "Add Item", Icons.Default.Add, SuccessGreen))
+                    if (itmQuick.enableItem) add(QuickAction("auto_reorder", "Auto Reorder", Icons.Default.ShoppingCart, WarningOrange))
+                    if (itmQuick.enableItem) add(QuickAction("barcode_labels", "Barcode PDF", Icons.Default.QrCode2, BrandBlue))
+                    if (itmQuick.enableItem && TrackingPrefs.isBatchExpiryEnabled(qCtx)) add(QuickAction("batch_expiry", "Batch/Expiry", Icons.Default.Event, WarningOrange))
+                    if (itmQuick.enableItem && TrackingPrefs.isSerialImeiEnabled(qCtx)) add(QuickAction("serial_imei", "Serial/IMEI", Icons.Default.QrCodeScanner, BrandBlue))
                     if (itmQuick.manufacturingEnabled) add(QuickAction("bom", "Mfg / BOM", Icons.Default.PrecisionManufacturing, BrandBlue))
+                    if (itmQuick.manufacturingEnabled && TrackingPrefs.isMfgYieldEnabled(qCtx)) add(QuickAction("mfg_yield", "Wastage/Yield", Icons.Default.Assessment, WarningOrange))
+                    if (itmQuick.enableItem && FieldOpsPrefs.isJobWorkEnabled(qCtx)) add(QuickAction("job_work", "Job-Work", Icons.Default.Build, BrandBlue))
+                    if (FieldOpsPrefs.isRouteBeatEnabled(qCtx)) add(QuickAction("route_beat", "Routes/Beat", Icons.Default.LocalShipping, SuccessGreen))
+                    if (ProjectAndRentalPrefs.isProjectPnlEnabled(qCtx)) add(QuickAction("project_pnl", "Project P&L", Icons.Default.Assessment, BrandBlue))
+                    if (ProjectAndRentalPrefs.isRentalLedgerEnabled(qCtx)) add(QuickAction("rental_ledger", "Rental", Icons.Default.SwapHoriz, WarningOrange))
                     add(QuickAction("bank", "Bank Accounts", Icons.Default.AccountBalance, BrandBlue))
                     add(QuickAction("cash_adjust", "Cash Adjust", Icons.Default.Payments, SuccessGreen))
-                    add(QuickAction("godown", "Cheques / Godown", Icons.Default.Warehouse, BrandBlue))
+                    add(QuickAction("godown", if (gsQuick.godownManagement) "Cheques / Godown" else "Cheques", Icons.Default.Warehouse, BrandBlue))
+                    if (CsvImportPrefs.isEnabled(qCtx)) add(QuickAction("bulk_import", "Bulk CSV", Icons.Default.UploadFile, BrandBlue))
                     add(QuickAction("reports", "Reports / PDF", Icons.Default.Assessment, BrandBlue))
                 },
                 onAction = onAction
@@ -381,8 +412,8 @@ private fun QuickActionSection(
                     Surface(
                         color = SurfaceTonal,
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, BorderSubtle),
-                        modifier = Modifier.weight(1f).clickable { onAction(act.key) }
+                        border = BorderStroke(0.8.dp, BorderSubtle),
+                        modifier = Modifier.weight(1f).heightIn(min = 76.dp).clickable { onAction(act.key) }
                     ) {
                         Column(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),

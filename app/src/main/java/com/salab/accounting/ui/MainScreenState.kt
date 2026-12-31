@@ -9,6 +9,15 @@ import com.salab.accounting.data.BomEntity
 import com.salab.accounting.data.ChequeEntity
 import com.salab.accounting.data.FirmEntity
 import com.salab.accounting.data.GodownEntity
+import com.salab.accounting.data.ItemBatchEntity
+import com.salab.accounting.data.ItemSerialEntity
+import com.salab.accounting.data.MfgYieldLogEntity
+import com.salab.accounting.data.JobWorkChallanEntity
+import com.salab.accounting.data.RouteAssignmentEntity
+import com.salab.accounting.data.BeatOrderEntity
+import com.salab.accounting.data.ProjectSiteEntity
+import com.salab.accounting.data.ProjectEntryEntity
+import com.salab.accounting.data.RentalLedgerEntity
 import com.salab.accounting.data.ItemEntity
 import com.salab.accounting.data.JsonBackupImporter
 import com.salab.accounting.data.LoanEntity
@@ -16,6 +25,8 @@ import com.salab.accounting.data.PartyEntity
 import com.salab.accounting.data.ProductionEntity
 import com.salab.accounting.data.TxnEntity
 import com.salab.accounting.data.AccountingEngine
+import com.salab.accounting.features.security.AccessRole
+import com.salab.accounting.features.billingpack.RecurringBillTemplate
 
 internal class MainScreenState(
     initialSavedPin: String,
@@ -97,6 +108,31 @@ internal class MainScreenState(
     var returnToMoneySheet by mutableStateOf<String?>(null)
     var autoBackupRefreshTick by mutableStateOf(0)
     var fyClosedResult by mutableStateOf<Pair<FirmEntity, JsonBackupImporter.CloseFyResult>?>(null)
+    var showFeatureHub by mutableStateOf(false)
+    var settingsInitialSection by mutableStateOf<String?>(null)
+    var featureRefreshTick by mutableStateOf(0)
+    var activeRole by mutableStateOf(AccessRole.OWNER)
+    var showDriveBackupDialog by mutableStateOf(false)
+    var showStaffPinDialog by mutableStateOf(false)
+    var showOwnerUnlockDialog by mutableStateOf(false)
+    var pendingEncryptedRestoreJson by mutableStateOf<String?>(null)
+    var showRecurringBillsSheet by mutableStateOf(false)
+    var prefillInvoiceTxn by mutableStateOf<TxnEntity?>(null)
+    var activeRecurringTemplate by mutableStateOf<RecurringBillTemplate?>(null)
+    var showQuickPos by mutableStateOf(false)
+    var showBtPrinterDialog by mutableStateOf(false)
+    var showAutoReorderSheet by mutableStateOf(false)
+    var showBarcodeLabelDialog by mutableStateOf(false)
+    var showGlobalSearch by mutableStateOf(false)
+    var showBulkImport by mutableStateOf(false)
+    var showGstComplianceSheet by mutableStateOf(false)
+    var showBatchExpirySheet by mutableStateOf(false)
+    var showSerialWarrantySheet by mutableStateOf(false)
+    var showMfgYieldSheet by mutableStateOf(false)
+    var showJobWorkSheet by mutableStateOf(false)
+    var showRouteBeatSheet by mutableStateOf(false)
+    var showProjectPnlSheet by mutableStateOf(false)
+    var showRentalLedgerSheet by mutableStateOf(false)
 }
 
 internal data class MainScreenData(
@@ -114,5 +150,14 @@ internal data class MainScreenData(
     val loans: List<LoanEntity>,
     val assets: List<AssetEntity>,
     val godowns: List<GodownEntity>,
-    val liveRmRates: Map<Long, AccountingEngine.LiveRmRate>
+    val liveRmRates: Map<Long, AccountingEngine.LiveRmRate>,
+    val itemBatches: List<ItemBatchEntity> = emptyList(),
+    val itemSerials: List<ItemSerialEntity> = emptyList(),
+    val mfgYieldLogs: List<MfgYieldLogEntity> = emptyList(),
+    val jobWorkChallans: List<JobWorkChallanEntity> = emptyList(),
+    val routeAssignments: List<RouteAssignmentEntity> = emptyList(),
+    val beatOrders: List<BeatOrderEntity> = emptyList(),
+    val projectSites: List<ProjectSiteEntity> = emptyList(),
+    val projectEntries: List<ProjectEntryEntity> = emptyList(),
+    val rentalLedgers: List<RentalLedgerEntity> = emptyList()
 )

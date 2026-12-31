@@ -40,6 +40,20 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
+import com.salab.accounting.features.flags.OnboardingPrefs
+import com.salab.accounting.features.flags.OnboardingPresetCard
+import com.salab.accounting.features.attachments.TxnAttachmentCodec
+import com.salab.accounting.features.security.AccessRole
+import com.salab.accounting.features.security.StaffModePrefs
+import com.salab.accounting.features.billingpack.BillingPackPrefs
+import com.salab.accounting.features.pos.PosPrefs
+import com.salab.accounting.features.barcode.ReorderPrefs
+import com.salab.accounting.features.tracking.BatchExpiryAnalyzer
+import com.salab.accounting.features.tracking.BatchInput
+import com.salab.accounting.features.tracking.TrackingPrefs
+import com.salab.accounting.features.fieldops.FieldOpsPrefs
+import com.salab.accounting.features.fieldops.JobWorkBalanceCalculator
+import com.salab.accounting.features.fieldops.JobWorkChallanInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -77,10 +91,17 @@ internal fun MainScreenHome(
     val godowns = data.godowns
     val liveRmRates = data.liveRmRates
 
-    if (st.viewingParty == null && st.viewingItem == null && !st.showItemEditor && st.invoiceSheetType == null && !st.showManufacturing && !st.showReports && !st.showRateCardEditor && !st.showDeskCrud && !st.showDashboard && !st.showPartyPerformance && !st.showItemPerformance && !st.showCashInHand && !st.showBankAccounts && !st.showSettingsHub && st.editingTxn == null) {
+    if (st.viewingParty == null && st.viewingItem == null && !st.showItemEditor && st.invoiceSheetType == null && !st.showManufacturing && !st.showReports && !st.showRateCardEditor && !st.showDeskCrud && !st.showDashboard && !st.showPartyPerformance && !st.showItemPerformance && !st.showCashInHand && !st.showBankAccounts && !st.showSettingsHub && !st.showFeatureHub && !st.showRecurringBillsSheet && !st.showQuickPos && !st.showAutoReorderSheet && !st.showGlobalSearch && !st.showBulkImport && !st.showGstComplianceSheet && !st.showBatchExpirySheet && !st.showSerialWarrantySheet && !st.showMfgYieldSheet && !st.showJobWorkSheet && !st.showRouteBeatSheet && !st.showProjectPnlSheet && !st.showRentalLedgerSheet && st.editingTxn == null) {
         val totGet = parties.filter { it.bal > 0 }.sumOf { it.bal }
         val totGive = parties.filter { it.bal < 0 }.sumOf { kotlin.math.abs(it.bal) }
-        val curSymMain = remember(st.showSettingsHub) { AppPrefs.currencySymbol(context) }
+        var onboardingDone by remember { mutableStateOf(OnboardingPrefs.isDone(context)) }
+        val isStaffMode = st.activeRole == AccessRole.STAFF
+        val staffPerms = remember(st.activeRole, st.showStaffPinDialog, st.featureRefreshTick) { StaffModePrefs.getPermissions(context) }
+        val hideSettingsAndBackup = staffPerms.effectiveLockSettingsAndBackup(st.activeRole)
+        val hideBankCash = staffPerms.effectiveHideBankBalances(st.activeRole)
+        val hideCostMain = staffPerms.effectiveHidePurchaseCost(st.activeRole)
+        val hideProfitMain = staffPerms.effectiveHideProfit(st.activeRole)
+        val curSymMain = remember(st.showSettingsHub, st.showFeatureHub, st.featureRefreshTick) { AppPrefs.currencySymbol(context) }
         val curMonth = remember { SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date()) }
         val todayDateStr = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) }
         val monthSale = txns.filter { it.type == "Sale" && it.date.startsWith(curMonth) }.sumOf { it.total }
@@ -88,7 +109,7 @@ internal fun MainScreenHome(
         val allSale = txns.filter { it.type == "Sale" }.sumOf { it.total }
         val pendingRecvCount = parties.count { it.bal > 0 }
         val isSearching = st.isSearchFocused || st.searchQuery.isNotBlank()
-        val ptyCfgMain = remember(st.showSettingsHub) { AppPrefs.getPartySettings(context) }
+        val ptyCfgMain = remember(st.showSettingsHub, st.showFeatureHub, st.featureRefreshTick) { AppPrefs.getPartySettings(context) }
         val partyLatestMap = remember(parties, txns) {
             val byId = HashMap<Long, Pair<String, Long>>()
             val nameToId = HashMap<String, Long>()
@@ -130,11 +151,11 @@ internal fun MainScreenHome(
         val partyGroups = remember(parties) {
             parties.map { it.groupName.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
         }
-        val partyMetaMap = remember(parties, ptyCfgMain.loyaltyPointsEnabled, st.showPartyDialog, st.showSettingsHub) {
+        val partyMetaMap = remember(parties, ptyCfgMain.loyaltyPointsEnabled, st.showPartyDialog, st.showSettingsHub, st.showFeatureHub, st.featureRefreshTick) {
             if (!ptyCfgMain.loyaltyPointsEnabled) emptyMap()
             else parties.associate { it.id to AppPrefs.getPartyMeta(context, it.id) }
         }
-        val itemCategoriesMap = remember(items, st.showItemEditor, st.showRateCardEditor, st.showSettingsHub) {
+        val itemCategoriesMap = remember(items, st.showItemEditor, st.showRateCardEditor, st.showSettingsHub, st.showFeatureHub, st.featureRefreshTick) {
             items.associate { it.id to AppPrefs.getItemMeta(context, it.id).rateRangeGroup?.trim()?.uppercase(Locale.US).orEmpty() }
         }
         val itemCategories = remember(itemCategoriesMap) {
@@ -179,9 +200,25 @@ internal fun MainScreenHome(
                     activeFirm = activeFirm,
                     firmsCount = firms.size,
                     lastBackupLabel = lastBackupLabel,
+                    isStaffMode = isStaffMode,
+                    staffLockSettings = staffPerms.lockSettingsAndBackup,
+                    staffHideBanks = staffPerms.hideBankBalances,
+                    hasOwnerPin = st.savedPin.isNotBlank(),
                     onClose = { scope.launch { drawerState.close() } },
                     onChangeCompany = { st.showCompanySwitcher = true },
                     onAction = { act ->
+                        if (hideSettingsAndBackup && act in setOf("features_hub", "settings_hub", "drive_backup", "auto_backup", "backup_phone", "backup_email", "export_json", "import_json", "recycle_bin", "close_fy", "date_lock", "opening_adj", "bulk_tax", "bulk_import", "gst_compliance")) {
+                            Toast.makeText(context, "Staff Mode me yeh option locked hai (Owner PIN chahiye)", Toast.LENGTH_SHORT).show()
+                            return@SalabSideDrawerContent
+                        }
+                        if (hideBankCash && act in setOf("banks", "add_bank", "cash", "cash_adjust")) {
+                            Toast.makeText(context, "Staff Mode me Bank/Cash balance hidden hai", Toast.LENGTH_SHORT).show()
+                            return@SalabSideDrawerContent
+                        }
+                        if (hideProfitMain && act in setOf("dashboard", "party_performance", "item_performance", "project_pnl")) {
+                            Toast.makeText(context, "Staff Mode me Profit/Analytics hidden hai", Toast.LENGTH_SHORT).show()
+                            return@SalabSideDrawerContent
+                        }
                         when (act) {
                             "parties_all" -> { st.selectedTab = "parties"; st.partyFilter = "all" }
                             "parties_get" -> { st.selectedTab = "parties"; st.partyFilter = "recv" }
@@ -236,6 +273,25 @@ internal fun MainScreenHome(
                             "rate_card" -> if (activeFirm != null) st.showRateCardEditor = true else st.showAddFirmDialog = true
                             "pdf_rate_whole" -> if (activeFirm != null) NativeExportUtils.generateRateCardPdf(context, activeFirm, items, true)
                             "pdf_rate_retail" -> if (activeFirm != null) NativeExportUtils.generateRateCardPdf(context, activeFirm, items, false)
+                            "switch_owner" -> st.showOwnerUnlockDialog = true
+                            "lock_app" -> { st.isUnlocked = false; st.activeRole = AccessRole.OWNER }
+                            "global_search" -> if (activeFirm != null) st.showGlobalSearch = true else st.showAddFirmDialog = true
+                            "batch_expiry" -> if (activeFirm != null) st.showBatchExpirySheet = true else st.showAddFirmDialog = true
+                            "serial_imei" -> if (activeFirm != null) st.showSerialWarrantySheet = true else st.showAddFirmDialog = true
+                            "job_work" -> if (activeFirm != null) st.showJobWorkSheet = true else st.showAddFirmDialog = true
+                            "project_pnl" -> if (activeFirm != null) st.showProjectPnlSheet = true else st.showAddFirmDialog = true
+                            "rental_ledger" -> if (activeFirm != null) st.showRentalLedgerSheet = true else st.showAddFirmDialog = true
+                            "route_beat" -> if (activeFirm != null) st.showRouteBeatSheet = true else st.showAddFirmDialog = true
+                            "mfg_yield" -> if (activeFirm != null) st.showMfgYieldSheet = true else st.showAddFirmDialog = true
+                            "gst_compliance" -> if (activeFirm != null) st.showGstComplianceSheet = true else st.showAddFirmDialog = true
+                            "bulk_import" -> if (activeFirm != null) st.showBulkImport = true else st.showAddFirmDialog = true
+                            "auto_reorder" -> if (activeFirm != null) st.showAutoReorderSheet = true else st.showAddFirmDialog = true
+                            "barcode_labels" -> if (activeFirm != null && items.isNotEmpty()) st.showBarcodeLabelDialog = true else Toast.makeText(context, "Pehle items add karein", Toast.LENGTH_SHORT).show()
+                            "quick_pos" -> if (activeFirm != null) st.showQuickPos = true else st.showAddFirmDialog = true
+                            "bt_printer" -> st.showBtPrinterDialog = true
+                            "recurring_bills" -> if (activeFirm != null) st.showRecurringBillsSheet = true else st.showAddFirmDialog = true
+                            "drive_backup" -> st.showDriveBackupDialog = true
+                            "features_hub" -> st.showFeatureHub = true
                             "settings_hub" -> st.showSettingsHub = true
                             "auto_backup" -> st.showAutoBackupDialog = true
                             "backup_phone" -> if (firms.isNotEmpty()) st.backupPickerDest = "phone" else st.showAddFirmDialog = true
@@ -341,17 +397,69 @@ internal fun MainScreenHome(
                                 }
                             },
                             actions = {
-                                Surface(
-                                    color = primarySoft,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .padding(end = 10.dp)
-                                        .size(36.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { onLaunchRestorePicker() }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Default.UploadFile, contentDescription = "Import Backup", tint = primaryTone, modifier = Modifier.size(19.dp))
+                                if (isStaffMode) {
+                                    Surface(
+                                        color = WarningLight,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(0.8.dp, WarningOrange.copy(alpha = 0.4f)),
+                                        modifier = Modifier
+                                            .padding(end = 10.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { st.showOwnerUnlockDialog = true }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(Icons.Default.Lock, contentDescription = "Switch to Owner", tint = WarningOrange, modifier = Modifier.size(14.dp))
+                                            Text("STAFF", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = WarningOrange)
+                                        }
+                                    }
+                                } else {
+                                    val posTopOn = remember(st.showFeatureHub, st.showSettingsHub, st.featureRefreshTick) { PosPrefs.isEnabled(context) }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 10.dp)) {
+                                        if (activeFirm != null) {
+                                            Surface(
+                                                color = SurfaceTonal,
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(0.7.dp, BorderSubtle),
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { st.showGlobalSearch = true }
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(Icons.Default.Search, contentDescription = AppStrings.drawerGlobalSearch, tint = TextDark, modifier = Modifier.size(19.dp))
+                                                }
+                                            }
+                                        }
+                                        if (posTopOn && activeFirm != null) {
+                                            Surface(
+                                                color = SuccessLight,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { st.showQuickPos = true }
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(Icons.Default.PointOfSale, contentDescription = "Quick POS", tint = SuccessGreen, modifier = Modifier.size(19.dp))
+                                                }
+                                            }
+                                        }
+                                        Surface(
+                                            color = primarySoft,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { st.showFeatureHub = true }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(Icons.Default.GridView, contentDescription = "Features & Modules", tint = primaryTone, modifier = Modifier.size(19.dp))
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -515,14 +623,30 @@ internal fun MainScreenHome(
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = if (isSearching) 6.dp else 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = if (isSearching) 6.dp else 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
                             if (!isSearching) {
+                                if (!onboardingDone) {
+                                    item(key = "onboarding_preset_card") {
+                                        OnboardingPresetCard(
+                                            onApplied = { preset ->
+                                                onboardingDone = true
+                                                st.featureRefreshTick += 1
+                                                Toast.makeText(context, "${preset.label} preset apply ho gaya", Toast.LENGTH_SHORT).show()
+                                            },
+                                            onSkip = { onboardingDone = true },
+                                            onCustomize = {
+                                                onboardingDone = true
+                                                st.showFeatureHub = true
+                                            }
+                                        )
+                                    }
+                                }
                                 item {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         SummaryCard(
                                             title = AppStrings.youllGet,
@@ -541,7 +665,144 @@ internal fun MainScreenHome(
                                     }
                                 }
 
-                                if (!st.dismissBackupBanner && AppPrefs.isBackupDue(context, txns.size)) {
+                                val jobWorkOverdueCount = remember(data.jobWorkChallans, todayDateStr, st.featureRefreshTick) {
+                                    if (itemCfgMain.enableItem && FieldOpsPrefs.isJobWorkEnabled(context) && data.jobWorkChallans.isNotEmpty()) {
+                                        val jInputs = data.jobWorkChallans.map { c ->
+                                            JobWorkChallanInput(c.id, c.challanNo, c.karigarId, c.karigarName, c.karigarGstin, c.direction, c.natureOfWork, c.itemId, c.itemName, c.hsn, c.unit, c.qty, c.wastageQty, c.itemValue, c.pieceRate, c.jobCharges, c.challanDate, c.dueDate, c.assetType, c.linkedIssueId)
+                                        }
+                                        JobWorkBalanceCalculator.computeItc04Summary(jInputs, todayDateStr).overdueIssues.size
+                                    } else 0
+                                }
+                                if (jobWorkOverdueCount > 0) {
+                                    item(key = "job_work_itc04_overdue_banner") {
+                                        Surface(
+                                            color = WarningLight,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(0.9.dp, WarningOrange.copy(alpha = 0.45f)),
+                                            modifier = Modifier.fillMaxWidth().clickable { st.showJobWorkSheet = true }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(Icons.Default.Build, contentDescription = null, tint = WarningOrange, modifier = Modifier.size(17.dp))
+                                                Text(
+                                                    "$jobWorkOverdueCount job-work challan(s) ITC-04 overdue — tap to check",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = WarningOrange,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = WarningOrange, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val expiryAlertSum = remember(data.itemBatches, todayDateStr, st.featureRefreshTick) {
+                                    if (itemCfgMain.enableItem && TrackingPrefs.isBatchExpiryEnabled(context) && data.itemBatches.isNotEmpty()) {
+                                        val list = BatchExpiryAnalyzer.analyzeBatches(
+                                            data.itemBatches.map { BatchInput(it.id, it.itemId, it.itemName, it.batchNo, it.mfgDate, it.expiryDate, it.qty, it.mrp, it.purchRate, it.supplierName) },
+                                            todayDateStr
+                                        )
+                                        BatchExpiryAnalyzer.summarize(list)
+                                    } else null
+                                }
+                                if (expiryAlertSum != null && expiryAlertSum.alertCount > 0) {
+                                    item(key = "expiry_alert_banner") {
+                                        Surface(
+                                            color = if (expiryAlertSum.expiredCount > 0) SaleRedLight else WarningLight,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(0.9.dp, (if (expiryAlertSum.expiredCount > 0) SaleRed else WarningOrange).copy(alpha = 0.4f)),
+                                            modifier = Modifier.fillMaxWidth().clickable { st.showBatchExpirySheet = true }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(Icons.Default.EventBusy, contentDescription = null, tint = if (expiryAlertSum.expiredCount > 0) SaleRed else WarningOrange, modifier = Modifier.size(17.dp))
+                                                Text(
+                                                    "${expiryAlertSum.expiredCount} expired, ${expiryAlertSum.d30Count} expiring ≤30d — tap to inspect",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (expiryAlertSum.expiredCount > 0) SaleRed else WarningOrange,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = if (expiryAlertSum.expiredCount > 0) SaleRed else WarningOrange, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val lowStockBannerCount = remember(items, st.featureRefreshTick) {
+                                    if (itemCfgMain.enableItem && ReorderPrefs.isEnabled(context)) {
+                                        items.count { itm ->
+                                            !itm.type.equals("Service", true) &&
+                                                itm.minStock > 0.0 &&
+                                                itm.stock <= itm.minStock
+                                        }
+                                    } else 0
+                                }
+                                if (lowStockBannerCount > 0) {
+                                    item(key = "low_stock_alert_banner") {
+                                        Surface(
+                                            color = SaleRedLight,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(0.9.dp, SaleRed.copy(alpha = 0.35f)),
+                                            modifier = Modifier.fillMaxWidth().clickable { st.showAutoReorderSheet = true }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(Icons.Default.Warning, contentDescription = null, tint = SaleRed, modifier = Modifier.size(17.dp))
+                                                Text(
+                                                    "$lowStockBannerCount item(s) below min stock — tap for Reorder List",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = SaleRed,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = SaleRed, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val dueRecCount = remember(activeFirm.id, st.featureRefreshTick, todayDateStr) {
+                                    if (BillingPackPrefs.isRecurringEnabled(context)) BillingPackPrefs.getDueCountForFirm(context, activeFirm.id, todayDateStr) else 0
+                                }
+                                if (dueRecCount > 0) {
+                                    item(key = "recurring_due_banner") {
+                                        Surface(
+                                            color = WarningLight,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(0.9.dp, WarningOrange.copy(alpha = 0.4f)),
+                                            modifier = Modifier.fillMaxWidth().clickable { st.showRecurringBillsSheet = true }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(Icons.Default.Repeat, contentDescription = null, tint = WarningOrange, modifier = Modifier.size(17.dp))
+                                                Text(
+                                                    "$dueRecCount recurring bill(s) due — tap to generate",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = WarningOrange,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = WarningOrange, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (!hideSettingsAndBackup && !st.dismissBackupBanner && AppPrefs.isBackupDue(context, txns.size)) {
                                     item {
                                         Surface(
                                             color = primarySoft,
@@ -596,11 +857,11 @@ internal fun MainScreenHome(
                                     Surface(
                                         color = CardWhite,
                                         shape = RoundedCornerShape(14.dp),
-                                        border = BorderStroke(1.dp, BorderSubtle),
+                                        border = BorderStroke(0.8.dp, BorderSubtle),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
@@ -1044,7 +1305,7 @@ internal fun MainScreenHome(
                                                         }
                                                         Column(modifier = Modifier.weight(1f)) {
                                                             Text("Purchase Price", fontSize = 11.sp, color = TextMuted)
-                                                            Text("$curSymMain %.0f".format(itm.purchRate), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                                            Text(if (hideCostMain) "•••" else "$curSymMain %.0f".format(itm.purchRate), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextDark)
                                                         }
                                                         Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                                                             Text("In Stock", fontSize = 11.sp, color = TextMuted)
@@ -1065,7 +1326,7 @@ internal fun MainScreenHome(
                                                         ) {
                                                             Column {
                                                                 Text("MFG. Cost", fontSize = 10.5.sp, color = TextMuted)
-                                                                Text("$curSymMain %.2f".format(mfgCost), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                                                Text(if (hideCostMain) "•••" else "$curSymMain %.2f".format(mfgCost), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
                                                             }
                                                             if (vars.isNotEmpty()) {
                                                                 Text(
@@ -1139,11 +1400,12 @@ internal fun MainScreenHome(
                                                 st.editingTxn = t
                                             }
                                         }) {
+                                            val attCount = TxnAttachmentCodec.parseAttachmentNames(t.note).size
                                             ListCard(
                                                 title = t.partyName.ifBlank { t.type },
                                                 sub = "${t.type} ${if (t.no.isNotBlank()) "#${t.no}" else ""} • ${t.date}",
                                                 amount = "$curSymMain %.2f".format(t.total),
-                                                tag = "Edit / PDF",
+                                                tag = if (attCount > 0) "$attCount Photo${if (attCount > 1) "s" else ""}" else "Edit / PDF",
                                                 amtColor = BrandBlue
                                             )
                                         }

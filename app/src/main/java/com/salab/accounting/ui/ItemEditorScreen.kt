@@ -37,6 +37,8 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
+import com.salab.accounting.features.barcode.BarcodeLogic
+import com.salab.accounting.features.barcode.BarcodeScannerSheet
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.abs
@@ -83,6 +85,7 @@ fun ItemEditorScreen(
     }
     var name by remember(existing?.id) { mutableStateOf(existing?.name ?: "") }
     var code by remember(existing?.id) { mutableStateOf(existing?.code ?: "") }
+    var showItemBarcodeScanner by remember { mutableStateOf(false) }
     var hsn by remember(existing?.id) { mutableStateOf(existing?.hsn ?: "") }
     var description by remember(existing?.id) { mutableStateOf(existingMeta.description) }
     var batchTracking by remember(existing?.id) { mutableStateOf(existingMeta.batchTracking) }
@@ -430,11 +433,14 @@ fun ItemEditorScreen(
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
                                 )
+                                IconButton(onClick = { showItemBarcodeScanner = true }) {
+                                    Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan Barcode", tint = BrandBlue)
+                                }
                                 TextButton(onClick = {
-                                    code = (name.trim().take(3).uppercase().filter { it.isLetterOrDigit() }.ifBlank { "ITM" }) +
-                                        "-" + (1000..9999).random()
+                                    val seedId = existing?.id ?: (System.currentTimeMillis() % 1_000_000_000L)
+                                    code = BarcodeLogic.generateInternalEan13(seedId)
                                 }) {
-                                    Text("Assign Code", color = BrandBlue, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text("Auto EAN", color = BrandBlue, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                                 }
                             }
                             if (itemCfg.itemCategoryEnabled) {
@@ -938,5 +944,16 @@ fun ItemEditorScreen(
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
         )
     }
-}
 
+    if (showItemBarcodeScanner) {
+        BarcodeScannerSheet(
+            title = "Scan Item Barcode",
+            onCodeScanned = { scanned ->
+                code = scanned
+                showItemBarcodeScanner = false
+                Toast.makeText(context, "Barcode captured: $scanned", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showItemBarcodeScanner = false }
+        )
+    }
+}

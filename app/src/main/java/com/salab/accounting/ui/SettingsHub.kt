@@ -40,6 +40,21 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
+import com.salab.accounting.features.upi.UpiQrPrefs
+import com.salab.accounting.features.whatsapp.MsgLanguage
+import com.salab.accounting.features.whatsapp.WhatsAppPrefs
+import com.salab.accounting.features.attachments.AttachmentPrefs
+import com.salab.accounting.features.attachments.TxnAttachmentCodec
+import com.salab.accounting.features.attachments.TxnAttachmentStore
+import com.salab.accounting.features.drivebackup.DriveBackupPrefs
+import com.salab.accounting.features.security.BiometricHelper
+import com.salab.accounting.features.security.BiometricPrefs
+import com.salab.accounting.features.security.StaffModePrefs
+import com.salab.accounting.features.billingpack.BillingPackPrefs
+import com.salab.accounting.features.billingpack.CreditGuardMode
+import com.salab.accounting.features.pos.PosPrefs
+import com.salab.accounting.features.thermalprint.ThermalPrintPrefs
+import com.salab.accounting.features.gstportal.GstPortalPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -76,10 +91,16 @@ fun SettingsHubScreen(
     onBackupSettings: () -> Unit,
     onPinSettings: () -> Unit,
     onBulkTaxUpdate: () -> Unit,
-    onThemeChanged: (String) -> Unit
+    onThemeChanged: (String) -> Unit,
+    initialSection: String? = null,
+    onOpenFeatureHub: (() -> Unit)? = null,
+    onOpenDriveBackup: (() -> Unit)? = null,
+    onOpenStaffPin: (() -> Unit)? = null,
+    onOpenBtPrinter: (() -> Unit)? = null,
+    onOpenGstCompliance: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    var activeSection by remember { mutableStateOf<String?>(null) }
+    var activeSection by remember(initialSection) { mutableStateOf(initialSection) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -140,6 +161,23 @@ fun SettingsHubScreen(
     var showDescLabelDialog by remember { mutableStateOf(false) }
     var showPartyAddFieldsDialog by remember { mutableStateOf(false) }
     var showLoyaltyRateDialog by remember { mutableStateOf(false) }
+    var upiQrEnabled by remember { mutableStateOf(UpiQrPrefs.isEnabled(context)) }
+    var upiQrUseBalDue by remember { mutableStateOf(UpiQrPrefs.useBalanceDueForQr(context)) }
+    var upiQrPaidBills by remember { mutableStateOf(UpiQrPrefs.showOnPaidBills(context)) }
+    var waEnabled by remember { mutableStateOf(WhatsAppPrefs.isEnabled(context)) }
+    var waLang by remember { mutableStateOf(WhatsAppPrefs.getLanguage(context)) }
+    var attEnabled by remember { mutableStateOf(AttachmentPrefs.isEnabled(context)) }
+    val attCountTotal = remember(activeSection, attEnabled) { TxnAttachmentStore.totalAttachmentCount(context) }
+    val attBytesTotal = remember(activeSection, attEnabled) { TxnAttachmentStore.totalStorageBytes(context) }
+    var bioEnabled by remember { mutableStateOf(BiometricPrefs.isEnabled(context)) }
+    val bioAvail = remember { BiometricHelper.isDeviceBiometricAvailable(context) }
+    val staffPinActive = remember(activeSection, pinEnabled) { StaffModePrefs.hasStaffPin(context) }
+    var creditGuardMode by remember { mutableStateOf(BillingPackPrefs.getCreditGuardMode(context)) }
+    var maxOverdueDays by remember { mutableStateOf(BillingPackPrefs.getMaxOverdueDays(context)) }
+    var recurringEnabled by remember { mutableStateOf(BillingPackPrefs.isRecurringEnabled(context)) }
+    var quickPosEnabled by remember { mutableStateOf(PosPrefs.isEnabled(context)) }
+    var btThermalEnabled by remember { mutableStateOf(ThermalPrintPrefs.isFeatureEnabled(context)) }
+    var gstPortalEnabled by remember { mutableStateOf(GstPortalPrefs.isEnabled(context)) }
 
     val selectedEntry = SETTINGS_MAIN_ITEMS.find { it.key == activeSection }
     val filteredItems = remember(searchQuery) {
@@ -219,6 +257,37 @@ fun SettingsHubScreen(
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (onOpenFeatureHub != null && searchQuery.isBlank()) {
+                    item(key = "features_hub_shortcut") {
+                        Surface(
+                            color = primarySoft,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, primaryTone.copy(alpha = 0.25f)),
+                            modifier = Modifier.fillMaxWidth().clickable { onOpenFeatureHub() }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(CardWhite),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.GridView, contentDescription = null, tint = primaryTone, modifier = Modifier.size(21.dp))
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Features & Modules", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                    Text("Presets • Full-freedom ON/OFF switches", fontSize = 11.5.sp, color = TextMuted)
+                                }
+                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = primaryTone, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
                 if (filteredItems.isEmpty()) {
                     item {
                         Box(modifier = Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
@@ -261,10 +330,15 @@ fun SettingsHubScreen(
                 when (selectedEntry.key) {
                     "general" -> {
                         SettingsSectionHeader("Application")
-                        if (matches("App Language")) {
-                            SettingsDropdownRow(AppStrings.tr("App Language", "App Bhasha"), gen.appLanguage, listOf("English", "Hinglish")) {
-                                AppStrings.setLanguage(it)
-                                updGen(gen.copy(appLanguage = it))
+                        if (matches("App Language Regional Hindi Gujarati Marathi")) {
+                            SettingsDropdownRow(
+                                AppStrings.tr("App Language", "App Bhasha"),
+                                AppStrings.languageDisplayLabel(gen.appLanguage),
+                                AppStrings.SUPPORTED_LANGUAGES.map { AppStrings.languageDisplayLabel(it) }
+                            ) { chosen ->
+                                val key = AppStrings.SUPPORTED_LANGUAGES.find { AppStrings.languageDisplayLabel(it) == chosen } ?: "English"
+                                AppStrings.setLanguage(key)
+                                updGen(gen.copy(appLanguage = key))
                             }
                         }
                         if (matches("Business Currency")) SettingsDropdownRow("Business Currency", gen.businessCurrency, listOf("₹", "Rs.", "$", "€", "£", "AED")) { updGen(gen.copy(businessCurrency = it)) }
@@ -272,6 +346,22 @@ fun SettingsHubScreen(
                         if (matches("Date Format")) SettingsDropdownRow("Date Format", gen.dateFormat, listOf("dd/MM/yyyy", "dd-MM-yyyy", "dd-MMM-yy", "yyyy-MM-dd")) { updGen(gen.copy(dateFormat = it)) }
                         if (matches("Show warning for unsaved changes")) SettingsSwitchRow("Show warning for unsaved changes", gen.warnUnsavedChanges) { updGen(gen.copy(warnUnsavedChanges = it)) }
                         if (matches("App Theme")) SettingsDropdownRow("App Theme", gen.appTheme, APP_THEME_OPTIONS) { updGen(gen.copy(appTheme = it)); onThemeChanged(it) }
+                        SettingsSectionHeader("WhatsApp Reminders")
+                        if (matches("WhatsApp Bill Reminders Templates")) {
+                            SettingsSwitchRow("WhatsApp Bill & Reminders", waEnabled) {
+                                waEnabled = it
+                                WhatsAppPrefs.setEnabled(context, it)
+                            }
+                            SettingsDropdownRow(
+                                "Default Message Language",
+                                waLang.label,
+                                MsgLanguage.values().map { it.label }
+                            ) { chosen ->
+                                val next = MsgLanguage.values().find { it.label == chosen } ?: MsgLanguage.HINGLISH
+                                waLang = next
+                                WhatsAppPrefs.setLanguage(context, next)
+                            }
+                        }
 
                         SettingsSectionHeader("Security")
                         if (matches("App Lock 4-Digit PIN Passcode Security")) {
@@ -284,6 +374,24 @@ fun SettingsHubScreen(
                                 }
                             )
                             SettingsNavRow("Manage 4-Digit PIN Lock", if (pinEnabled) "PIN Lock ON" else "PIN Lock OFF", onPinSettings)
+                            SettingsSwitchRow("Biometric / Fingerprint Unlock", bioEnabled) { on ->
+                                if (on && !pinEnabled) {
+                                    Toast.makeText(context, "Pehle 4-digit Owner PIN set karein", Toast.LENGTH_SHORT).show()
+                                    onPinSettings()
+                                } else if (on && !bioAvail) {
+                                    Toast.makeText(context, BiometricHelper.availabilityLabel(context), Toast.LENGTH_LONG).show()
+                                } else {
+                                    bioEnabled = on
+                                    BiometricPrefs.setEnabled(context, on)
+                                }
+                            }
+                            if (onOpenStaffPin != null) {
+                                SettingsNavRow(
+                                    "Staff PIN & Hide Profit Mode",
+                                    if (staffPinActive) "Staff PIN ON (restricted view)" else "Configure separate staff PIN",
+                                    onOpenStaffPin
+                                )
+                            }
                         }
 
                         SettingsSectionHeader("Multifirm")
@@ -300,6 +408,13 @@ fun SettingsHubScreen(
                         SettingsSectionHeader("Backup")
                         if (matches("Backup Settings Auto Backup")) {
                             SettingsNavRow("Backup Settings", AppPrefs.getAutoBackupLabel(context), onBackupSettings)
+                            if (onOpenDriveBackup != null) {
+                                SettingsNavRow(
+                                    "Encrypted & Cloud Folder Sync",
+                                    DriveBackupPrefs.getLastSyncLabel(context),
+                                    onOpenDriveBackup
+                                )
+                            }
                         }
 
                         SettingsSectionHeader("More Transactions")
@@ -373,6 +488,38 @@ fun SettingsHubScreen(
                         }
                         if (matches("Discount during Payment")) SettingsSwitchRow("Discount during Payment", txn.discountDuringPayment) { updTxn(txn.copy(discountDuringPayment = it)) }
                         if (matches("Link Payments to Invoices")) SettingsSwitchRow("Link Payments to Invoices", txn.linkPaymentsToInvoices) { updTxn(txn.copy(linkPaymentsToInvoices = it)) }
+                        if (matches("Credit Limit Overdue Guard Mode")) {
+                            SettingsDropdownRow(
+                                "Credit Limit & Overdue Guard",
+                                creditGuardMode.label,
+                                CreditGuardMode.values().map { it.label }
+                            ) { chosen ->
+                                val next = CreditGuardMode.values().find { it.label == chosen } ?: CreditGuardMode.WARN
+                                creditGuardMode = next
+                                BillingPackPrefs.setCreditGuardMode(context, next)
+                            }
+                            SettingsDropdownRow(
+                                "Max Overdue Bill Days",
+                                if (maxOverdueDays == 0) "OFF" else "$maxOverdueDays days",
+                                listOf("OFF", "15 days", "30 days", "45 days", "60 days", "90 days")
+                            ) { chosen ->
+                                val days = chosen.substringBefore(" ").toIntOrNull() ?: 0
+                                maxOverdueDays = days
+                                BillingPackPrefs.setMaxOverdueDays(context, days)
+                            }
+                        }
+                        if (matches("Recurring Repeat Bills")) {
+                            SettingsSwitchRow("Recurring / Repeat Bills", recurringEnabled) {
+                                recurringEnabled = it
+                                BillingPackPrefs.setRecurringEnabled(context, it)
+                            }
+                        }
+                        if (matches("Quick Retail POS Counter Mode")) {
+                            SettingsSwitchRow("Quick Retail POS Mode", quickPosEnabled) {
+                                quickPosEnabled = it
+                                PosPrefs.setEnabled(context, it)
+                            }
+                        }
                         if (matches("Due Dates and Payment terms")) SettingsNavRow("Due Dates and Payment terms", if (txn.defaultPaymentTermsDays > 0) "Default: ${txn.defaultPaymentTermsDays} days" else "None") { showPayTermsDialog = true }
                         if (matches("Enable Invoice Preview")) SettingsSwitchRow("Enable Invoice Preview", txn.enableInvoicePreview) { updTxn(txn.copy(enableInvoicePreview = it)) }
                         if (matches("Terms & Conditions")) SettingsSwitchRow("Terms & Conditions", txn.termsAndConditionsEnabled) { updTxn(txn.copy(termsAndConditionsEnabled = it)) }
@@ -381,6 +528,20 @@ fun SettingsHubScreen(
                         if (matches("Transportation Details")) SettingsSwitchRow("Transportation Details", txn.transportationDetailsEnabled) { updTxn(txn.copy(transportationDetailsEnabled = it)) }
                         if (matches("Additional Charges")) SettingsNavRow("Additional Charges", if (txn.additionalChargesEnabled) txn.additionalChargeLabel else "OFF") { showAddChargeDialog = true }
                         if (matches("Show Profit while making Sale Invoice")) SettingsSwitchRow("Show Profit while making Sale Invoice", txn.showProfitWhileMakingSale) { updTxn(txn.copy(showProfitWhileMakingSale = it)) }
+                        if (matches("Bilty Bill Photo Attach Attachments")) {
+                            SettingsSwitchRow("Bilty & Bill Photo Attachments", attEnabled) {
+                                attEnabled = it
+                                AttachmentPrefs.setEnabled(context, it)
+                            }
+                            if (attCountTotal > 0) {
+                                SettingsNavRow(
+                                    "Offline Photo Storage",
+                                    "$attCountTotal photo(s) • ${TxnAttachmentCodec.formatStorageSize(attBytesTotal)}"
+                                ) {
+                                    Toast.makeText(context, "$attCountTotal photos offline saved (${TxnAttachmentCodec.formatStorageSize(attBytesTotal)})", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
 
                         SettingsSectionHeader("GST")
                         if (matches("Reverse Charge")) SettingsSwitchRow("Reverse Charge", txn.reverseCharge) { updTxn(txn.copy(reverseCharge = it)) }
@@ -501,6 +662,21 @@ fun SettingsHubScreen(
                             if (matches("Print Page Numbers")) SettingsSwitchRow("Print Page Numbers", prn.printPageNumbers) { updPrn(prn.copy(printPageNumbers = it)) }
                             if (matches("Show Bank & Signature by Default")) SettingsSwitchRow("Show Bank & Signature by Default", prn.includeBankAndSign) { updPrn(prn.copy(includeBankAndSign = it)) }
                             if (matches("Auto-Fit 1 A4 Page")) SettingsSwitchRow("Auto-Fit Full A4 Page (All Formats)", prn.fitSinglePage) { updPrn(prn.copy(fitSinglePage = it)) }
+                            SettingsSectionHeader("UPI Dynamic QR Code")
+                            if (matches("UPI QR Code Invoice Scan Pay")) {
+                                SettingsSwitchRow("Show UPI QR on Invoice", upiQrEnabled) {
+                                    upiQrEnabled = it
+                                    UpiQrPrefs.setEnabled(context, it)
+                                }
+                                SettingsSwitchRow("Use Balance Due for QR Amount", upiQrUseBalDue) {
+                                    upiQrUseBalDue = it
+                                    UpiQrPrefs.setUseBalanceDueForQr(context, it)
+                                }
+                                SettingsSwitchRow("Show QR on Fully Paid Bills", upiQrPaidBills) {
+                                    upiQrPaidBills = it
+                                    UpiQrPrefs.setShowOnPaidBills(context, it)
+                                }
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -529,6 +705,19 @@ fun SettingsHubScreen(
                             SettingsSwitchRow("Print Signature", prn.thermalPrintSign) { updPrn(prn.copy(thermalPrintSign = it)) }
                             SettingsSwitchRow("Print Terms & Conditions", prn.thermalPrintTerms) { updPrn(prn.copy(thermalPrintTerms = it)) }
                             SettingsNavRow("Receipt Footer Greeting", prn.thermalFooterText) { showThermalFooterDialog = true }
+                            SettingsSectionHeader("Direct Bluetooth Printer (ESC/POS)")
+                            SettingsSwitchRow("Enable Direct Bluetooth Print", btThermalEnabled) {
+                                btThermalEnabled = it
+                                ThermalPrintPrefs.setFeatureEnabled(context, it)
+                            }
+                            if (onOpenBtPrinter != null) {
+                                val savedPrnName = ThermalPrintPrefs.getSavedName(context)
+                                SettingsNavRow(
+                                    "Bluetooth Thermal Printer Setup",
+                                    if (savedPrnName.isNotBlank()) "Paired: $savedPrnName (${ThermalPrintPrefs.getPaperWidth(context).id})" else "Tap to select paired 58mm/80mm printer",
+                                    onOpenBtPrinter
+                                )
+                            }
                         }
                     }
 
@@ -558,6 +747,20 @@ fun SettingsHubScreen(
                             SettingsSwitchRow("Enable TDS", taxGst.tdsEnabled) { updTax(taxGst.copy(tdsEnabled = it)) }
                             if (taxGst.tdsEnabled) {
                                 SettingsNavRow("Default TDS Rate", "${taxGst.tdsDefaultPct}% (tap to edit)") { showTcsTdsDialog = "TDS" }
+                            }
+                        }
+                        SettingsSectionHeader("Offline Portal JSON Exports")
+                        if (matches("GST Portal JSON GSTR-1 e-Way e-Invoice TDS RCM SAC")) {
+                            SettingsSwitchRow("Enable Portal JSON Exports", gstPortalEnabled) {
+                                gstPortalEnabled = it
+                                GstPortalPrefs.setEnabled(context, it)
+                            }
+                            if (onOpenGstCompliance != null) {
+                                SettingsNavRow(
+                                    "GST Portal JSON & TDS/RCM Hub",
+                                    "GSTR-1, e-Way Bill, e-Invoice JSON & SAC summary",
+                                    onOpenGstCompliance
+                                )
                             }
                         }
                     }

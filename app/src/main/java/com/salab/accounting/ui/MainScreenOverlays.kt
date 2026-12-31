@@ -40,6 +40,23 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.salab.accounting.data.*
 import com.salab.accounting.ui.theme.*
+import com.salab.accounting.features.security.AccessRole
+import com.salab.accounting.features.security.StaffModePrefs
+import com.salab.accounting.features.billingpack.BillingPackPrefs
+import com.salab.accounting.features.billingpack.RecurringBillsSheet
+import com.salab.accounting.features.pos.QuickPosScreen
+import com.salab.accounting.features.reorder.AutoReorderSheet
+import com.salab.accounting.features.search.GlobalEntityType
+import com.salab.accounting.features.search.GlobalSearchSheet
+import com.salab.accounting.features.importcsv.BulkImportSheet
+import com.salab.accounting.features.gstportal.GstComplianceSheet
+import com.salab.accounting.features.tracking.BatchExpirySheet
+import com.salab.accounting.features.tracking.SerialWarrantySheet
+import com.salab.accounting.features.tracking.MfgYieldSheet
+import com.salab.accounting.features.fieldops.JobWorkKarigarSheet
+import com.salab.accounting.features.fieldops.RouteAndBeatSheet
+import com.salab.accounting.features.projects.ProjectPnlSheet
+import com.salab.accounting.features.projects.RentalLedgerSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,6 +88,11 @@ internal fun MainScreenOverlays(
     val assets = data.assets
     val godowns = data.godowns
     val liveRmRates = data.liveRmRates
+    val staffPermsOv = remember(st.activeRole, st.showStaffPinDialog, st.featureRefreshTick) { StaffModePrefs.getPermissions(context) }
+    val hideProfitOv = staffPermsOv.effectiveHideProfit(st.activeRole)
+    val hideCostOv = staffPermsOv.effectiveHidePurchaseCost(st.activeRole)
+    val hideBanksOv = staffPermsOv.effectiveHideBankBalances(st.activeRole)
+    val lockDelOv = staffPermsOv.effectiveLockDelete(st.activeRole)
 
     // If viewing Party Details full screen (hide temporarily while creating/viewing an invoice)
     val curViewingParty = st.viewingParty
@@ -156,6 +178,10 @@ internal fun MainScreenOverlays(
                 }
             },
             onDeleteTxn = { t ->
+                if (lockDelOv) {
+                    Toast.makeText(context, "Staff Mode me delete locked hai", Toast.LENGTH_SHORT).show()
+                    return@PartyDetailsSheet
+                }
                 if (AppPrefs.isDateLocked(context, t.firmId, t.date)) {
                     Toast.makeText(context, "Locked entry (<= ${AppPrefs.getFirmLockDate(context, t.firmId)}) delete nahi ho sakti.", Toast.LENGTH_LONG).show()
                     return@PartyDetailsSheet
@@ -212,9 +238,17 @@ internal fun MainScreenOverlays(
             editingTxn = prevEdit,
             initialParty = st.initialPartyForVoucher,
             startInViewMode = st.startInvoiceInViewMode,
+            prefillTxn = st.prefillInvoiceTxn,
+            recurringSourceTemplate = st.activeRecurringTemplate,
+            onRecurringGenerated = { tpl, genDate ->
+                BillingPackPrefs.advanceTemplateCycle(context, tpl.id, genDate)
+                st.featureRefreshTick += 1
+            },
             onBack = {
                 st.invoiceSheetType = null
                 st.editingInvoiceTxn = null
+                st.prefillInvoiceTxn = null
+                st.activeRecurringTemplate = null
                 st.startInvoiceInViewMode = false
                 st.initialPartyForVoucher = null
             },
@@ -232,7 +266,13 @@ internal fun MainScreenOverlays(
                     }
                 }
             },
+            hideProfit = hideProfitOv,
+            lockDelete = lockDelOv,
             onDeleteTxn = { target ->
+                if (lockDelOv) {
+                    Toast.makeText(context, "Staff Mode me delete locked hai", Toast.LENGTH_SHORT).show()
+                    return@InvoiceEntrySheet
+                }
                 if (AppPrefs.isDateLocked(context, target.firmId, target.date)) {
                     Toast.makeText(context, "Locked entry (<= ${AppPrefs.getFirmLockDate(context, target.firmId)}) delete nahi ho sakti.", Toast.LENGTH_LONG).show()
                     return@InvoiceEntrySheet
@@ -419,7 +459,13 @@ internal fun MainScreenOverlays(
                 st.mfgEditingProd = p
                 st.showManufacturing = true
             },
+            hidePurchaseCost = hideCostOv,
+            lockDelete = lockDelOv,
             onDeleteItem = {
+                if (lockDelOv) {
+                    Toast.makeText(context, "Staff Mode me item delete locked hai", Toast.LENGTH_SHORT).show()
+                    return@ItemDetailsSheet
+                }
                 val hasLockedItemRef = txns.any { t ->
                     AppPrefs.isDateLocked(context, latestItem.firmId, t.date) &&
                         (AccountingEngine.safeParseBillLines(t.itemsJson).any { it.itemId == latestItem.id } ||
@@ -929,7 +975,8 @@ internal fun MainScreenOverlays(
             onOpenReports = { st.showDashboard = false; st.reportsInitialId = null; st.showReports = true },
             onOpenBom = { st.showDashboard = false; st.mfgDirectFgId = null; st.mfgDirectVariant = ""; st.mfgStartInProduce = false; st.mfgStartInBomEditor = false; st.mfgEditingProd = null; st.showManufacturing = true },
             onOpenPartyPerformance = { st.showDashboard = false; st.showPartyPerformance = true },
-            onOpenItemPerformance = { st.showDashboard = false; st.showItemPerformance = true }
+            onOpenItemPerformance = { st.showDashboard = false; st.showItemPerformance = true },
+            onOpenReorder = { st.showDashboard = false; st.showAutoReorderSheet = true }
         )
     }
     if (st.showPartyPerformance && activeFirm != null) {
@@ -966,7 +1013,7 @@ internal fun MainScreenOverlays(
             onBack = { st.showItemPerformance = false }
         )
     }
-    if (st.showCashInHand && activeFirm != null) {
+    if (!hideBanksOv && st.showCashInHand && activeFirm != null) {
         CashInHandSheet(
             firm = activeFirm,
             txns = txns,
@@ -977,7 +1024,282 @@ internal fun MainScreenOverlays(
             onEditNormalTxn = { t -> st.returnToMoneySheet = "cash"; st.showCashInHand = false; st.editingTxn = t }
         )
     }
-    if (st.showBankAccounts && activeFirm != null) {
+    if (st.showGlobalSearch && activeFirm != null) {
+        GlobalSearchSheet(
+            parties = parties,
+            items = items,
+            txns = txns,
+            banks = banks,
+            cheques = cheques,
+            loans = loans,
+            assets = assets,
+            godowns = godowns,
+            includeItems = itemCfgMain.enableItem,
+            hidePurchaseCost = hideCostOv,
+            hideBankCash = hideBanksOv,
+            lockSettings = staffPermsOv.effectiveLockSettingsAndBackup(st.activeRole),
+            onSelectResult = { res ->
+                st.showGlobalSearch = false
+                when (res.entityType) {
+                    GlobalEntityType.PARTY -> {
+                        parties.find { it.id == res.id }?.let { st.viewingParty = it }
+                    }
+                    GlobalEntityType.ITEM -> {
+                        items.find { it.id == res.id }?.let { st.viewingItem = it }
+                    }
+                    GlobalEntityType.TXN -> {
+                        txns.find { it.id == res.id }?.let { t ->
+                            if (t.type in INVOICE_VOUCHER_TYPES) {
+                                st.editingInvoiceTxn = t
+                                st.startInvoiceInViewMode = true
+                                st.initialPartyForVoucher = null
+                                st.invoiceSheetType = t.type
+                            } else {
+                                st.editingTxn = t
+                            }
+                        }
+                    }
+                    GlobalEntityType.BANK -> {
+                        st.openAddBankOnStart = false
+                        st.showBankAccounts = true
+                    }
+                    GlobalEntityType.CHEQUE -> {
+                        st.deskInitialSection = "cheques"
+                        st.deskOpenAddOnStart = false
+                        st.showDeskCrud = true
+                    }
+                    GlobalEntityType.LOAN -> {
+                        st.deskInitialSection = "loans"
+                        st.deskOpenAddOnStart = false
+                        st.showDeskCrud = true
+                    }
+                    GlobalEntityType.ASSET -> {
+                        st.deskInitialSection = "assets"
+                        st.deskOpenAddOnStart = false
+                        st.showDeskCrud = true
+                    }
+                    GlobalEntityType.GODOWN -> {
+                        st.deskInitialSection = "godowns"
+                        st.deskOpenAddOnStart = false
+                        st.showDeskCrud = true
+                    }
+                }
+            },
+            onOpenFeatureHub = {
+                st.showGlobalSearch = false
+                st.showFeatureHub = true
+            },
+            onFeatureToggled = {
+                st.featureRefreshTick += 1
+            },
+            onBack = { st.showGlobalSearch = false }
+        )
+    }
+    if (st.showProjectPnlSheet && activeFirm != null) {
+        ProjectPnlSheet(
+            firm = activeFirm,
+            parties = parties,
+            projects = data.projectSites,
+            entries = data.projectEntries,
+            hideProfit = hideProfitOv,
+            hidePurchaseCost = hideCostOv,
+            lockDelete = lockDelOv,
+            onSaveProject = { dao.insertProjectSite(it) },
+            onDeleteProject = { site ->
+                dao.deleteProjectEntriesByProject(site.id)
+                dao.deleteProjectSite(site)
+            },
+            onSaveEntry = { dao.insertProjectEntry(it) },
+            onDeleteEntry = { dao.deleteProjectEntry(it) },
+            onBack = { st.showProjectPnlSheet = false }
+        )
+    }
+    if (st.showRentalLedgerSheet && activeFirm != null) {
+        RentalLedgerSheet(
+            firm = activeFirm,
+            parties = parties,
+            items = items,
+            rentals = data.rentalLedgers,
+            lockDelete = lockDelOv,
+            onSaveRental = { dao.insertRentalLedger(it) },
+            onDeleteRental = { dao.deleteRentalLedger(it) },
+            onBack = { st.showRentalLedgerSheet = false }
+        )
+    }
+    if (st.showJobWorkSheet && activeFirm != null) {
+        JobWorkKarigarSheet(
+            firm = activeFirm,
+            parties = parties,
+            items = items,
+            challans = data.jobWorkChallans,
+            hidePurchaseCost = hideCostOv,
+            lockDelete = lockDelOv,
+            onSaveChallan = { dao.insertJobWorkChallan(it) },
+            onDeleteChallan = { dao.deleteJobWorkChallan(it) },
+            onBack = { st.showJobWorkSheet = false }
+        )
+    }
+    if (st.showRouteBeatSheet && activeFirm != null) {
+        RouteAndBeatSheet(
+            firm = activeFirm,
+            parties = parties,
+            items = items,
+            assignments = data.routeAssignments,
+            beatOrders = data.beatOrders,
+            lockDelete = lockDelOv,
+            onSaveAssignment = { dao.insertRouteAssignment(it) },
+            onDeleteAssignment = { dao.deleteRouteAssignment(it) },
+            onSaveBeatOrder = { dao.insertBeatOrder(it) },
+            onSaveBeatOrdersBatch = { dao.insertBeatOrders(it) },
+            onDeleteBeatOrder = { dao.deleteBeatOrder(it) },
+            onOpenAsSaleOrder = { draftOrder, party ->
+                st.showRouteBeatSheet = false
+                st.editingInvoiceTxn = null
+                st.startInvoiceInViewMode = false
+                st.initialPartyForVoucher = party
+                st.prefillInvoiceTxn = draftOrder
+                st.activeRecurringTemplate = null
+                st.invoiceSheetType = "Sale Order"
+            },
+            onBack = { st.showRouteBeatSheet = false }
+        )
+    }
+    if (st.showBatchExpirySheet && activeFirm != null) {
+        BatchExpirySheet(
+            firmId = activeFirm.id,
+            items = items,
+            batches = data.itemBatches,
+            hidePurchaseCost = hideCostOv,
+            lockDelete = lockDelOv,
+            onSaveBatch = { dao.insertItemBatch(it) },
+            onDeleteBatch = { dao.deleteItemBatch(it) },
+            onBack = { st.showBatchExpirySheet = false }
+        )
+    }
+    if (st.showSerialWarrantySheet && activeFirm != null) {
+        SerialWarrantySheet(
+            firmId = activeFirm.id,
+            items = items,
+            serials = data.itemSerials,
+            lockDelete = lockDelOv,
+            onSaveSerial = { dao.insertItemSerial(it) },
+            onDeleteSerial = { dao.deleteItemSerial(it) },
+            onBack = { st.showSerialWarrantySheet = false }
+        )
+    }
+    if (st.showMfgYieldSheet && activeFirm != null) {
+        MfgYieldSheet(
+            firmId = activeFirm.id,
+            productions = productions,
+            yieldLogs = data.mfgYieldLogs,
+            hidePurchaseCost = hideCostOv,
+            lockDelete = lockDelOv,
+            onSaveLog = { dao.insertMfgYieldLog(it) },
+            onDeleteLog = { dao.deleteMfgYieldLog(it) },
+            onBack = { st.showMfgYieldSheet = false }
+        )
+    }
+    if (st.showGstComplianceSheet && activeFirm != null) {
+        GstComplianceSheet(
+            firm = activeFirm,
+            parties = parties,
+            items = items,
+            txns = txns,
+            onOpenReport = { repId ->
+                st.showGstComplianceSheet = false
+                st.reportsInitialId = repId
+                st.showReports = true
+            },
+            onBack = { st.showGstComplianceSheet = false }
+        )
+    }
+    if (st.showBulkImport && activeFirm != null) {
+        BulkImportSheet(
+            firm = activeFirm,
+            existingParties = parties,
+            existingItems = items,
+            onImportParties = { list ->
+                if (list.isNotEmpty()) {
+                    dao.insertParties(list)
+                    AppPrefs.recordAuditLog(context, activeFirm.id, "IMPORT", "Parties CSV", "-", "${list.size} parties", 0.0, list.size.toDouble(), "Bulk CSV import")
+                }
+            },
+            onImportItems = { list ->
+                if (list.isNotEmpty()) {
+                    dao.insertItems(list)
+                    val importedIds = list.map { it.id }.toSet()
+                    AppPrefs.captureMissingOpeningPurchRates(context, list, importedIds)
+                    AppPrefs.recordAuditLog(context, activeFirm.id, "IMPORT", "Items CSV", "-", "${list.size} items", 0.0, list.size.toDouble(), "Bulk CSV import")
+                }
+            },
+            onBack = { st.showBulkImport = false }
+        )
+    }
+    if (st.showAutoReorderSheet && activeFirm != null) {
+        AutoReorderSheet(
+            firm = activeFirm,
+            items = items,
+            parties = parties,
+            txns = txns,
+            onCreatePurchaseOrder = { draftPo, supParty ->
+                st.showAutoReorderSheet = false
+                st.editingInvoiceTxn = null
+                st.startInvoiceInViewMode = false
+                st.initialPartyForVoucher = supParty
+                st.prefillInvoiceTxn = draftPo
+                st.activeRecurringTemplate = null
+                st.invoiceSheetType = "Purchase Order"
+            },
+            onBack = { st.showAutoReorderSheet = false }
+        )
+    }
+    if (st.showQuickPos && activeFirm != null) {
+        val posPfx = AppPrefs.getFirmPrefixes(context, activeFirm.id).prefixFor("Sale").trim().ifBlank { activeFirm.invPrefix }
+        val posFyStart = AccountingEngine.fyStartDateFromLabel(AppPrefs.getFirmActiveFy(context, activeFirm.id))
+        val nextPosNo = AccountingEngine.nextVoucherNumber(txns, "Sale", activeFirm.invStart, prefix = posPfx, fyStartDate = posFyStart)
+        QuickPosScreen(
+            firm = activeFirm,
+            parties = parties,
+            items = items,
+            banks = banks,
+            nextBillNo = nextPosNo,
+            onBack = { st.showQuickPos = false },
+            onSavePosTxn = { txn ->
+                if (AppPrefs.isDateLocked(context, txn.firmId, txn.date)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, txn.firmId)})", Toast.LENGTH_LONG).show()
+                    false
+                } else {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            val affIds = AccountingEngine.safeParseBillLines(txn.itemsJson).mapNotNull { it.itemId.takeIf { id -> id > 0L } }.toSet()
+                            val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(txn.firmId), affIds)
+                            AccountingEngine.saveNewTransaction(db, txn, opRates)
+                        }
+                        true
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "POS save failed: ${e.message ?: "DB error"}", Toast.LENGTH_LONG).show()
+                        false
+                    }
+                }
+            }
+        )
+    }
+    if (st.showRecurringBillsSheet && activeFirm != null) {
+        RecurringBillsSheet(
+            firmId = activeFirm.id,
+            onGenerateNow = { tpl, srcTxn ->
+                st.showRecurringBillsSheet = false
+                st.editingInvoiceTxn = null
+                st.startInvoiceInViewMode = false
+                st.initialPartyForVoucher = parties.find { it.id == srcTxn.partyId }
+                st.prefillInvoiceTxn = srcTxn
+                st.activeRecurringTemplate = tpl
+                st.invoiceSheetType = tpl.voucherType
+            },
+            onBack = { st.showRecurringBillsSheet = false }
+        )
+    }
+    if (!hideBanksOv && st.showBankAccounts && activeFirm != null) {
         BankAccountsSheet(
             firm = activeFirm,
             banks = banks,
