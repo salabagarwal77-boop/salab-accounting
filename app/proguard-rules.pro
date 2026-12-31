@@ -65,6 +65,15 @@
 -keep class com.salab.accounting.data.LoanEntity { <fields>; <init>(...); }
 -keep class com.salab.accounting.data.AssetEntity { <fields>; <init>(...); }
 -keep class com.salab.accounting.data.GodownEntity { <fields>; <init>(...); }
+-keep class com.salab.accounting.data.ItemBatchEntity { <fields>; <init>(...); }
+-keep class com.salab.accounting.data.ItemSerialEntity { <fields>; <init>(...); }
+-keep class com.salab.accounting.data.MfgYieldLogEntity { <fields>; <init>(...); }
+-keep class com.salab.accounting.data.JobWorkChallanEntity { <fields>; <init>(...); }
+-keep class com.salab.accounting.data.RouteAssignmentEntity { <fields>; <init>(...); }
+-keep class com.salab.accounting.data.BeatOrderEntity { <fields>; <init>(...); }
+-keep class com.salab.accounting.data.ProjectSiteEntity { <fields>; <init>(...); }
+-keep class com.salab.accounting.data.ProjectEntryEntity { <fields>; <init>(...); }
+-keep class com.salab.accounting.data.RentalLedgerEntity { <fields>; <init>(...); }
 
 # AccountingEngine & NativeExportUtils serialized nested/report DTOs
 -keep class com.salab.accounting.data.AccountingEngine$ProdUsedItem { <fields>; <init>(...); }
