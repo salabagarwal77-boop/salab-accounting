@@ -117,4 +117,20 @@ class PosAndThermalPrintTest {
         val removed = QuickPosLogic.updateItemQty(c2, base.cartKey, 0.0)
         assertFalse(removed.isNotEmpty())
     }
+
+    @Test
+    fun quickPosLogic_resolveDefaultRateAndUpdatesItemRate() {
+        assertEquals(250.0, QuickPosLogic.resolveDefaultRate(250.0, 200.0, 300.0, 220.0), 0.001)
+        assertEquals(200.0, QuickPosLogic.resolveDefaultRate(0.0, 200.0, 300.0, 220.0), 0.001)
+        assertEquals(300.0, QuickPosLogic.resolveDefaultRate(0.0, 0.0, 300.0, 220.0), 0.001)
+        assertEquals(220.0, QuickPosLogic.resolveDefaultRate(0.0, 0.0, 0.0, 220.0), 0.001)
+        assertEquals(0.0, QuickPosLogic.resolveDefaultRate(0.0, 0.0, 0.0, 0.0), 0.001)
+
+        val base = listOf(PosCartItem(QuickPosLogic.makeCartKey(1L, "80"), 1L, "Bloomer", variantName = "80", unitRate = 120.0, qty = 3.0))
+        val updated = QuickPosLogic.updateItemRate(base, base[0].cartKey, 135.5)
+        assertEquals(135.5, updated[0].unitRate, 0.001)
+        // Negative / NaN rates are ignored safely
+        assertEquals(135.5, QuickPosLogic.updateItemRate(updated, base[0].cartKey, -10.0)[0].unitRate, 0.001)
+        assertEquals(135.5, QuickPosLogic.updateItemRate(updated, base[0].cartKey, Double.NaN)[0].unitRate, 0.001)
+    }
 }

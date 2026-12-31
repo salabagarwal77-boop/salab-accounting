@@ -1649,4 +1649,48 @@ class AccountingEngineMathTest {
         val soldOnly = AccountingEngine.computeItemPerformance(listOf(itm1, itm2, itm3), txns, "2026-12-01", "2026-12-31", "2026-12-29", includeZeroSale = false)
         assertEquals(2, soldOnly.size)
     }
+
+    @Test
+    fun supplierBillDuplicate_isScopedPerPartyAndSequenceSkipsPurchase() {
+        val txns = listOf(
+            TxnEntity(id = 1L, firmId = 1L, type = "Purchase", no = "101", date = "2026-12-31", partyId = 10L, partyName = "Supplier A"),
+            TxnEntity(id = 2L, firmId = 1L, type = "Purchase", no = "105", date = "2026-12-20", partyId = 20L, partyName = "Supplier B")
+        )
+        assertTrue(AccountingEngine.isSupplierVoucherType("Purchase"))
+        assertTrue(AccountingEngine.isSupplierVoucherType("Purchase Return"))
+        assertFalse(AccountingEngine.isSupplierVoucherType("Sale"))
+
+        // Different supplier with same bill #101 -> NOT duplicate!
+        assertNull(AccountingEngine.findDuplicateInvoice(txns, "Purchase", "101", partyId = 20L, partyName = "Supplier B"))
+        // Same supplier with same bill #101 -> duplicate!
+        assertNotNull(AccountingEngine.findDuplicateInvoice(txns, "Purchase", "101", partyId = 10L, partyName = "Supplier A"))
+        // Purchase is exempt from chronological sequence conflict check!
+        assertNull(AccountingEngine.checkSaleSequenceConflict(txns, "Purchase", "109", "2026-12-26", fyStartDate = "2026-04-01"))
+        assertNull(AccountingEngine.checkSaleSequenceConflict(txns, "Purchase Return", "109", "2026-12-26", fyStartDate = "2026-04-01"))
+    }
+
+    @Test
+    fun saleSequenceConflict_detectsBackdatedAndForwardOutOfOrderNumbers() {
+        val txns = listOf(
+            TxnEntity(id = 1L, firmId = 1L, type = "Sale", no = "130", date = "2026-12-31", partyId = 1L, partyName = "Afzal Garments"),
+            TxnEntity(id = 2L, firmId = 1L, type = "Sale", no = "OE-5", date = "2026-12-30", partyId = 2L, partyName = "Other Series")
+        )
+        // Back-dated bill #132 on 26-Dec vs #130 on 31-Dec -> conflict!
+        val backdated = AccountingEngine.checkSaleSequenceConflict(txns, "Sale", "132", "2026-12-26", fyStartDate = "2026-04-01")
+        assertNotNull(backdated)
+        assertEquals("130", backdated!!.otherNo)
+
+        // Normal next bill #131 on 31-Dec -> OK!
+        assertNull(AccountingEngine.checkSaleSequenceConflict(txns, "Sale", "131", "2026-12-31", fyStartDate = "2026-04-01"))
+
+        // Forward-dated bill #125 on 2027-01-02 -> conflict with suggestion #131!
+        val forward = AccountingEngine.checkSaleSequenceConflict(txns, "Sale", "125", "2027-01-02", fyStartDate = "2026-04-01")
+        assertNotNull(forward)
+        assertEquals("131", forward!!.suggestedNo)
+
+        // Different prefix series ("INV-10" on 26-Dec) does not conflict with plain numeric "130" or "OE-5"
+        assertNull(AccountingEngine.checkSaleSequenceConflict(txns, "Sale", "INV-10", "2026-12-26", prefix = "INV-", fyStartDate = "2026-04-01"))
+        // Same prefix series ("OE-10" on 26-Dec vs "OE-5" on 30-Dec) DOES conflict
+        assertEquals("OE-5", AccountingEngine.checkSaleSequenceConflict(txns, "Sale", "OE-10", "2026-12-26", prefix = "OE-", fyStartDate = "2026-04-01")?.otherNo)
+    }
 }
