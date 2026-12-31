@@ -354,6 +354,8 @@ fun InvoiceEntrySheet(
     var showUnsavedDialog by remember { mutableStateOf(false) }
     var showDupInvConfirm by remember { mutableStateOf(false) }
     var pendingDupShareMode by remember { mutableStateOf<String?>(null) }
+    var showSeqWarnConfirm by remember { mutableStateOf(false) }
+    var pendingSeqShareMode by remember { mutableStateOf<String?>(null) }
     var showPinGuardFor by remember { mutableStateOf<String?>(null) }
     var showAskShareChooser by remember { mutableStateOf(false) }
     var showWaInvoiceSheet by remember { mutableStateOf(false) }
@@ -527,13 +529,36 @@ fun InvoiceEntrySheet(
     }
 
     val normalizedInvNo = invNo.trim()
-    val duplicateInvTxn = remember(normalizedInvNo, type, editingTxn?.id, txns) {
+    val isSupplierBill = AccountingEngine.isSupplierVoucherType(type)
+    val effPrefixForSeq = remember(firmPrefixes, type, firm.invPrefix) {
+        firmPrefixes.prefixFor(type).trim().ifBlank { if (type == "Sale") firm.invPrefix.trim() else "" }
+    }
+    val fyStartForSeq = remember(firm.id) {
+        AccountingEngine.fyStartDateFromLabel(AppPrefs.getFirmActiveFy(context, firm.id))
+    }
+    val duplicateInvTxn = remember(normalizedInvNo, type, editingTxn?.id, txns, selectedParty?.id, selectedParty?.name) {
         if (normalizedInvNo.isBlank() || type !in INVOICE_VOUCHER_TYPES) null
-        else txns.firstOrNull { t ->
-            t.id != editingTxn?.id &&
-                t.type == type &&
-                t.no.trim().equals(normalizedInvNo, ignoreCase = true)
-        }
+        else AccountingEngine.findDuplicateInvoice(
+            txns = txns,
+            type = type,
+            billNo = normalizedInvNo,
+            partyId = selectedParty?.id ?: 0L,
+            partyName = selectedParty?.name.orEmpty(),
+            excludeTxnId = editingTxn?.id
+        )
+    }
+    // Chronological sequence check strictly applies to Sale invoices only — Purchase / Purchase Return / Purchase Order are exempt.
+    val saleSeqConflict = remember(normalizedInvNo, billDate, type, editingTxn?.id, txns, effPrefixForSeq, fyStartForSeq) {
+        if (type != "Sale" || normalizedInvNo.isBlank()) null
+        else AccountingEngine.checkSaleSequenceConflict(
+            txns = txns,
+            type = type,
+            billNo = normalizedInvNo,
+            billDate = billDate,
+            prefix = effPrefixForSeq,
+            fyStartDate = fyStartForSeq,
+            excludeTxnId = editingTxn?.id
+        )
     }
 
     fun commitSave(afterShareMode: String? = null) {
@@ -573,6 +598,11 @@ fun InvoiceEntrySheet(
         if (duplicateInvTxn != null) {
             pendingDupShareMode = afterShareMode
             showDupInvConfirm = true
+            return
+        }
+        if (saleSeqConflict != null) {
+            pendingSeqShareMode = afterShareMode
+            showSeqWarnConfirm = true
             return
         }
         val guardMode = BillingPackPrefs.getCreditGuardMode(context)
@@ -917,12 +947,34 @@ fun InvoiceEntrySheet(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 10.dp)
                                 ) {
                                     Text(
-                                        "Duplicate $type No. \"$normalizedInvNo\" pehle se saved hai (${dup.partyName.ifBlank { dup.date }}).",
+                                        if (isSupplierBill) {
+                                            "Is supplier (${dup.partyName.ifBlank { "-" }}) ka $type No. \"$normalizedInvNo\" pehle se saved hai (${formatDisplayDateSlash(dup.date)})."
+                                        } else {
+                                            "Duplicate $type No. \"$normalizedInvNo\" pehle se saved hai (${dup.partyName.ifBlank { dup.date }})."
+                                        },
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color(0xFF92400E),
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
+                                }
+                            }
+                            if (duplicateInvTxn == null) {
+                                saleSeqConflict?.let { sc ->
+                                    Surface(
+                                        color = Color(0xFFFEF3C7),
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.6f)),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 10.dp)
+                                    ) {
+                                        Text(
+                                            sc.message,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF92400E),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2119,7 +2171,13 @@ fun InvoiceEntrySheet(
             onDismissRequest = { showDupInvConfirm = false },
             title = { Text("Duplicate Invoice No.?", fontWeight = FontWeight.Bold, color = WarningOrange) },
             text = {
-                Text("$type No. \"$normalizedInvNo\" pehle se save hai (${dupInvForDialog.partyName.ifBlank { "-" }}, ${formatDisplayDateSlash(dupInvForDialog.date)}). Kya phir bhi isi number par save karna chahte hain?")
+                Text(
+                    if (isSupplierBill) {
+                        "Supplier \"${dupInvForDialog.partyName.ifBlank { "-" }}\" ka $type No. \"$normalizedInvNo\" pehle se save hai (${formatDisplayDateSlash(dupInvForDialog.date)}). Kya phir bhi save karna chahte hain?"
+                    } else {
+                        "$type No. \"$normalizedInvNo\" pehle se save hai (${dupInvForDialog.partyName.ifBlank { "-" }}, ${formatDisplayDateSlash(dupInvForDialog.date)}). Kya phir bhi isi number par save karna chahte hain?"
+                    }
+                )
             },
             confirmButton = {
                 Button(
@@ -2137,6 +2195,43 @@ fun InvoiceEntrySheet(
                     showDupInvConfirm = false
                     pendingDupShareMode = null
                 }) { Text("Change Number") }
+            }
+        )
+    }
+    val seqConflictForDialog = saleSeqConflict
+    if (showSeqWarnConfirm && seqConflictForDialog != null) {
+        AlertDialog(
+            onDismissRequest = { showSeqWarnConfirm = false; pendingSeqShareMode = null },
+            title = { Text("Sale Bill Date Order Check", fontWeight = FontWeight.Bold, color = WarningOrange) },
+            text = { Text(seqConflictForDialog.message) },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    seqConflictForDialog.suggestedNo?.let { sug ->
+                        Button(
+                            onClick = {
+                                invNo = sug
+                                val mode = pendingSeqShareMode
+                                showSeqWarnConfirm = false
+                                pendingSeqShareMode = null
+                                commitSave(mode)
+                            }
+                        ) { Text("Use #$sug") }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val mode = pendingSeqShareMode
+                            showSeqWarnConfirm = false
+                            pendingSeqShareMode = null
+                            commitSave(mode)
+                        }
+                    ) { Text("Save Anyway") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showSeqWarnConfirm = false
+                    pendingSeqShareMode = null
+                }) { Text("Change Date / No.") }
             }
         )
     }

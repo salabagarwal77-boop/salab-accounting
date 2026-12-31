@@ -1254,15 +1254,16 @@ internal fun MainScreenOverlays(
         )
     }
     if (st.showQuickPos && activeFirm != null) {
-        val posPfx = AppPrefs.getFirmPrefixes(context, activeFirm.id).prefixFor("Sale").trim().ifBlank { activeFirm.invPrefix }
+        val posPfx = AppPrefs.getFirmPrefixes(context, activeFirm.id).prefixFor("Sale").trim().ifBlank { activeFirm.invPrefix.trim() }
         val posFyStart = AccountingEngine.fyStartDateFromLabel(AppPrefs.getFirmActiveFy(context, activeFirm.id))
-        val nextPosNo = AccountingEngine.nextVoucherNumber(txns, "Sale", activeFirm.invStart, prefix = posPfx, fyStartDate = posFyStart)
+        val nextPosSeq = AccountingEngine.nextVoucherNumber(txns, "Sale", activeFirm.invStart, prefix = posPfx, fyStartDate = posFyStart)
+        val fullPosNo = if (posPfx.isNotBlank()) "$posPfx$nextPosSeq" else nextPosSeq
         QuickPosScreen(
             firm = activeFirm,
             parties = parties,
             items = items,
             banks = banks,
-            nextBillNo = nextPosNo,
+            nextBillNo = fullPosNo,
             onBack = { st.showQuickPos = false },
             onSavePosTxn = { txn ->
                 if (AppPrefs.isDateLocked(context, txn.firmId, txn.date)) {
