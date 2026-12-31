@@ -621,6 +621,35 @@ internal fun MainScreenHome(
                             }
                         }
                     } else {
+                        val jobWorkOverdueCount = remember(isSearching, data.jobWorkChallans, todayDateStr, st.featureRefreshTick) {
+                            if (!isSearching && itemCfgMain.enableItem && FieldOpsPrefs.isJobWorkEnabled(context) && data.jobWorkChallans.isNotEmpty()) {
+                                val jInputs = data.jobWorkChallans.map { c ->
+                                    JobWorkChallanInput(c.id, c.challanNo, c.karigarId, c.karigarName, c.karigarGstin, c.direction, c.natureOfWork, c.itemId, c.itemName, c.hsn, c.unit, c.qty, c.wastageQty, c.itemValue, c.pieceRate, c.jobCharges, c.challanDate, c.dueDate, c.assetType, c.linkedIssueId)
+                                }
+                                JobWorkBalanceCalculator.computeItc04Summary(jInputs, todayDateStr).overdueIssues.size
+                            } else 0
+                        }
+                        val expiryAlertSum = remember(isSearching, data.itemBatches, todayDateStr, st.featureRefreshTick) {
+                            if (!isSearching && itemCfgMain.enableItem && TrackingPrefs.isBatchExpiryEnabled(context) && data.itemBatches.isNotEmpty()) {
+                                val list = BatchExpiryAnalyzer.analyzeBatches(
+                                    data.itemBatches.map { BatchInput(it.id, it.itemId, it.itemName, it.batchNo, it.mfgDate, it.expiryDate, it.qty, it.mrp, it.purchRate, it.supplierName) },
+                                    todayDateStr
+                                )
+                                BatchExpiryAnalyzer.summarize(list)
+                            } else null
+                        }
+                        val lowStockBannerCount = remember(isSearching, items, st.featureRefreshTick) {
+                            if (!isSearching && itemCfgMain.enableItem && ReorderPrefs.isEnabled(context)) {
+                                items.count { itm ->
+                                    !itm.type.equals("Service", true) &&
+                                        itm.minStock > 0.0 &&
+                                        itm.stock <= itm.minStock
+                                }
+                            } else 0
+                        }
+                        val dueRecCount = remember(isSearching, activeFirm.id, st.featureRefreshTick, todayDateStr) {
+                            if (!isSearching && BillingPackPrefs.isRecurringEnabled(context)) BillingPackPrefs.getDueCountForFirm(context, activeFirm.id, todayDateStr) else 0
+                        }
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = if (isSearching) 6.dp else 10.dp),
@@ -665,14 +694,6 @@ internal fun MainScreenHome(
                                     }
                                 }
 
-                                val jobWorkOverdueCount = remember(data.jobWorkChallans, todayDateStr, st.featureRefreshTick) {
-                                    if (itemCfgMain.enableItem && FieldOpsPrefs.isJobWorkEnabled(context) && data.jobWorkChallans.isNotEmpty()) {
-                                        val jInputs = data.jobWorkChallans.map { c ->
-                                            JobWorkChallanInput(c.id, c.challanNo, c.karigarId, c.karigarName, c.karigarGstin, c.direction, c.natureOfWork, c.itemId, c.itemName, c.hsn, c.unit, c.qty, c.wastageQty, c.itemValue, c.pieceRate, c.jobCharges, c.challanDate, c.dueDate, c.assetType, c.linkedIssueId)
-                                        }
-                                        JobWorkBalanceCalculator.computeItc04Summary(jInputs, todayDateStr).overdueIssues.size
-                                    } else 0
-                                }
                                 if (jobWorkOverdueCount > 0) {
                                     item(key = "job_work_itc04_overdue_banner") {
                                         Surface(
@@ -700,15 +721,6 @@ internal fun MainScreenHome(
                                     }
                                 }
 
-                                val expiryAlertSum = remember(data.itemBatches, todayDateStr, st.featureRefreshTick) {
-                                    if (itemCfgMain.enableItem && TrackingPrefs.isBatchExpiryEnabled(context) && data.itemBatches.isNotEmpty()) {
-                                        val list = BatchExpiryAnalyzer.analyzeBatches(
-                                            data.itemBatches.map { BatchInput(it.id, it.itemId, it.itemName, it.batchNo, it.mfgDate, it.expiryDate, it.qty, it.mrp, it.purchRate, it.supplierName) },
-                                            todayDateStr
-                                        )
-                                        BatchExpiryAnalyzer.summarize(list)
-                                    } else null
-                                }
                                 if (expiryAlertSum != null && expiryAlertSum.alertCount > 0) {
                                     item(key = "expiry_alert_banner") {
                                         Surface(
@@ -736,15 +748,6 @@ internal fun MainScreenHome(
                                     }
                                 }
 
-                                val lowStockBannerCount = remember(items, st.featureRefreshTick) {
-                                    if (itemCfgMain.enableItem && ReorderPrefs.isEnabled(context)) {
-                                        items.count { itm ->
-                                            !itm.type.equals("Service", true) &&
-                                                itm.minStock > 0.0 &&
-                                                itm.stock <= itm.minStock
-                                        }
-                                    } else 0
-                                }
                                 if (lowStockBannerCount > 0) {
                                     item(key = "low_stock_alert_banner") {
                                         Surface(
@@ -772,9 +775,6 @@ internal fun MainScreenHome(
                                     }
                                 }
 
-                                val dueRecCount = remember(activeFirm.id, st.featureRefreshTick, todayDateStr) {
-                                    if (BillingPackPrefs.isRecurringEnabled(context)) BillingPackPrefs.getDueCountForFirm(context, activeFirm.id, todayDateStr) else 0
-                                }
                                 if (dueRecCount > 0) {
                                     item(key = "recurring_due_banner") {
                                         Surface(
