@@ -1,5 +1,6 @@
 package com.salab.accounting.features.pos
 
+import kotlin.math.floor
 import kotlin.math.round
 
 enum class PosPayMode(val id: String, val label: String) {
@@ -112,7 +113,7 @@ object QuickPosLogic {
         val netTaxable = round2(grossTaxable * factor)
         val netTax = round2(grossTax * factor)
         val rawGrand = round2((linesTotal - clampedDisc).coerceAtLeast(0.0))
-        val grand = if (roundToNearestRupee) round(rawGrand) else rawGrand
+        val grand = if (roundToNearestRupee) floor(rawGrand + 0.5 + 1e-9) else rawGrand
         val rOff = round2(grand - rawGrand)
 
         val paid: Double
