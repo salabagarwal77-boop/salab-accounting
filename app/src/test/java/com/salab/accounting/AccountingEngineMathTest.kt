@@ -209,8 +209,14 @@ class AccountingEngineMathTest {
 
     @Test
     fun appDatabase_readsSqliteHeaderUserVersionSafely() {
-        assertEquals(6, AppDatabase.CURRENT_SCHEMA_VERSION)
-        assertTrue(AppDatabase.MIGRATIONS.isEmpty())
+        assertEquals(9, AppDatabase.CURRENT_SCHEMA_VERSION)
+        assertEquals(3, AppDatabase.MIGRATIONS.size)
+        assertEquals(6, AppDatabase.MIGRATIONS[0].startVersion)
+        assertEquals(7, AppDatabase.MIGRATIONS[0].endVersion)
+        assertEquals(7, AppDatabase.MIGRATIONS[1].startVersion)
+        assertEquals(8, AppDatabase.MIGRATIONS[1].endVersion)
+        assertEquals(8, AppDatabase.MIGRATIONS[2].startVersion)
+        assertEquals(9, AppDatabase.MIGRATIONS[2].endVersion)
 
         val validFile = File.createTempFile("salab_hdr_ok_", ".db")
         val badFile = File.createTempFile("salab_hdr_bad_", ".db")
