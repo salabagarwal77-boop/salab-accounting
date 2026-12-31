@@ -268,6 +268,13 @@ object AccountingEngine {
         val tdsAmt: Double = 0.0
     )
 
+    data class VoucherSeqConflict(
+        val message: String,
+        val otherNo: String,
+        val otherDate: String,
+        val suggestedNo: String? = null
+    )
+
     data class LoanEmiSplit(
         val loanId: Long = 0L,
         val principal: Double = 0.0,
@@ -824,6 +831,31 @@ object AccountingEngine {
     fun unassignedBankImpactOf(t: TxnEntity, knownBankNamesLower: Set<String> = emptySet()): Double = this.unassignedBankImpactOfImpl(t, knownBankNamesLower)
 
     fun effectiveBillTaxBreakdown(txn: TxnEntity): BillTaxBreakdown = this.effectiveBillTaxBreakdownImpl(txn)
+
+    fun isSupplierVoucherType(type: String): Boolean =
+        type in setOf("Purchase", "Purchase Return", "Purchase Order")
+
+    fun extractVoucherSeqNumber(billNo: String, prefix: String = ""): Int? =
+        this.extractVoucherSeqNumberImpl(billNo, prefix)
+
+    fun findDuplicateInvoice(
+        txns: List<TxnEntity>,
+        type: String,
+        billNo: String,
+        partyId: Long = 0L,
+        partyName: String = "",
+        excludeTxnId: Long? = null
+    ): TxnEntity? = this.findDuplicateInvoiceImpl(txns, type, billNo, partyId, partyName, excludeTxnId)
+
+    fun checkSaleSequenceConflict(
+        txns: List<TxnEntity>,
+        type: String,
+        billNo: String,
+        billDate: String,
+        prefix: String = "",
+        fyStartDate: String = "",
+        excludeTxnId: Long? = null
+    ): VoucherSeqConflict? = this.checkSaleSequenceConflictImpl(txns, type, billNo, billDate, prefix, fyStartDate, excludeTxnId)
 
     fun nextVoucherNumber(
         txns: List<TxnEntity>,

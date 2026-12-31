@@ -314,26 +314,143 @@ internal fun AccountingEngine.effectiveBillTaxBreakdownImpl(txn: TxnEntity): Bil
 /**
  * Prevents duplicate bill numbers when middle vouchers are deleted!
  */
+private val TRAILING_DIGITS_RE = Regex("^(.*?)(\\d+)\\s*$")
+
+internal fun AccountingEngine.extractVoucherSeqNumberImpl(billNo: String, prefix: String): Int? {
+    val noTrim = billNo.trim()
+    if (noTrim.isEmpty()) return null
+    val cleanPrefix = prefix.trim()
+    return if (cleanPrefix.isNotBlank()) {
+        if (noTrim.startsWith(cleanPrefix, ignoreCase = true)) {
+            noTrim.substring(cleanPrefix.length).trim()
+                .takeIf { it.isNotEmpty() }
+                ?.let { Regex("(\\d+)\\s*$").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+        } else null
+    } else {
+        Regex("(\\d+)\\s*$").find(noTrim)?.groupValues?.get(1)?.toIntOrNull()
+    }
+}
+
+private fun splitVoucherStemAndNum(billNo: String): Pair<String, Int>? {
+    val m = TRAILING_DIGITS_RE.find(billNo.trim()) ?: return null
+    val stem = m.groupValues[1].trim().lowercase()
+    val num = m.groupValues[2].toIntOrNull() ?: return null
+    return stem to num
+}
+
+internal fun AccountingEngine.findDuplicateInvoiceImpl(
+    txns: List<TxnEntity>,
+    type: String,
+    billNo: String,
+    partyId: Long,
+    partyName: String,
+    excludeTxnId: Long?
+): TxnEntity? {
+    val cleanNo = billNo.trim()
+    if (cleanNo.isEmpty()) return null
+    val isSupplierDoc = isSupplierVoucherType(type)
+    val cleanPartyName = partyName.trim()
+    if (isSupplierDoc && partyId == 0L && cleanPartyName.isEmpty()) return null
+
+    return txns.firstOrNull { t ->
+        if (excludeTxnId != null && t.id == excludeTxnId) return@firstOrNull false
+        if (t.type != type) return@firstOrNull false
+        if (!t.no.trim().equals(cleanNo, ignoreCase = true)) return@firstOrNull false
+        if (!isSupplierDoc) {
+            true
+        } else if (partyId != 0L) {
+            t.partyId == partyId ||
+                (t.partyId == 0L && cleanPartyName.isNotEmpty() && t.partyName.trim().equals(cleanPartyName, ignoreCase = true))
+        } else {
+            cleanPartyName.isNotEmpty() && t.partyName.trim().equals(cleanPartyName, ignoreCase = true)
+        }
+    }
+}
+
+/**
+ * Checks chronological sequence order strictly for Sale invoices in the same FY & series stem.
+ * Purchase / Purchase Return / Purchase Order are intentionally exempt because each supplier
+ * uses its own independent invoice numbering sequence.
+ */
+internal fun AccountingEngine.checkSaleSequenceConflictImpl(
+    txns: List<TxnEntity>,
+    type: String,
+    billNo: String,
+    billDate: String,
+    prefix: String,
+    fyStartDate: String,
+    excludeTxnId: Long?
+): AccountingEngine.VoucherSeqConflict? {
+    if (type != "Sale") return null
+    val cleanDate = billDate.trim()
+    val cleanNo = billNo.trim()
+    if (cleanDate.length != 10 || cleanNo.isEmpty()) return null
+    if (fyStartDate.isNotBlank() && cleanDate < fyStartDate) return null
+
+    val curPair = splitVoucherStemAndNum(cleanNo) ?: return null
+    val curStem = curPair.first
+    val curNum = curPair.second
+    val cleanPrefix = prefix.trim()
+
+    val sameSeries = txns.mapNotNull { t ->
+        if (excludeTxnId != null && t.id == excludeTxnId) return@mapNotNull null
+        if (t.type != "Sale") return@mapNotNull null
+        val tDate = t.date.trim()
+        if (tDate.length != 10) return@mapNotNull null
+        if (fyStartDate.isNotBlank() && tDate < fyStartDate) return@mapNotNull null
+        val tPair = splitVoucherStemAndNum(t.no) ?: return@mapNotNull null
+        if (tPair.first != curStem) return@mapNotNull null
+        Triple(t, tDate, tPair.second)
+    }
+    if (sameSeries.isEmpty()) return null
+
+    // Back-dated bill holding a HIGHER number than a later-dated Sale bill (e.g. #132 on 26-Dec vs #130 on 31-Dec)
+    val laterWithLowerNum = sameSeries
+        .filter { (_, tDate, tNum) -> tDate > cleanDate && tNum < curNum }
+        .maxWithOrNull(compareBy<Triple<TxnEntity, String, Int>> { it.second }.thenBy { it.third })
+    if (laterWithLowerNum != null) {
+        val other = laterWithLowerNum.first
+        return AccountingEngine.VoucherSeqConflict(
+            message = "Date order mismatch: ${other.date} par pehle se Sale #${other.no} saved hai, aur $cleanDate ke liye #$cleanNo usse bada number hai. GST Sale series date ke hisaab se rakhne ke liye date ya alag series/number check karein.",
+            otherNo = other.no,
+            otherDate = other.date,
+            suggestedNo = null
+        )
+    }
+
+    // Forward-dated bill holding a LOWER number than an earlier-dated Sale bill
+    val earlierWithHigherNum = sameSeries
+        .filter { (_, tDate, tNum) -> tDate < cleanDate && tNum > curNum }
+        .maxByOrNull { it.third }
+    if (earlierWithHigherNum != null) {
+        val other = earlierWithHigherNum.first
+        val maxNum = sameSeries.maxOfOrNull { it.third } ?: curNum
+        val nextSeq = (maxNum + 1).toString()
+        val sugNo = if (curStem.isNotEmpty()) {
+            val origStem = TRAILING_DIGITS_RE.find(cleanNo)?.groupValues?.get(1).orEmpty()
+            "$origStem$nextSeq"
+        } else if (cleanPrefix.isNotBlank()) {
+            "$cleanPrefix$nextSeq"
+        } else {
+            nextSeq
+        }
+        return AccountingEngine.VoucherSeqConflict(
+            message = "Date order mismatch: ${other.date} par pehle se Sale #${other.no} saved hai, aur $cleanDate ke liye #$cleanNo usse chhota number hai. Sahi agla number #$sugNo hoga.",
+            otherNo = other.no,
+            otherDate = other.date,
+            suggestedNo = sugNo
+        )
+    }
+    return null
+}
+
 internal fun AccountingEngine.nextVoucherNumberImpl(txns: List<TxnEntity>, type: String, invStart: Int, prefix: String, fyStartDate: String): String {
     val cleanPrefix = prefix.trim()
     val scoped = txns.filter { t ->
         t.type == type &&
             (fyStartDate.isBlank() || t.date.isBlank() || t.date >= fyStartDate)
     }
-    val candidates = if (cleanPrefix.isNotBlank()) {
-        scoped.mapNotNull { t ->
-            val noTrim = t.no.trim()
-            if (noTrim.startsWith(cleanPrefix, ignoreCase = true)) {
-                noTrim.substring(cleanPrefix.length).trim()
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { Regex("(\\d+)\\s*$").find(it)?.groupValues?.get(1)?.toIntOrNull() }
-            } else null
-        }
-    } else {
-        scoped.mapNotNull { t ->
-            Regex("(\\d+)\\s*$").find(t.no.trim())?.groupValues?.get(1)?.toIntOrNull()
-        }
-    }
+    val candidates = scoped.mapNotNull { t -> extractVoucherSeqNumberImpl(t.no, cleanPrefix) }
     val maxNum = candidates.maxOrNull() ?: 0
     return maxOf(maxNum + 1, invStart.coerceAtLeast(1)).toString()
 }
