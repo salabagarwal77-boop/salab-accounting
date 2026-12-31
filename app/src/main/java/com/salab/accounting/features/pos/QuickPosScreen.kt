@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -26,7 +27,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,6 +43,7 @@ import com.salab.accounting.data.NativeExportUtils
 import com.salab.accounting.data.PartyEntity
 import com.salab.accounting.data.TxnEntity
 import com.salab.accounting.features.thermalprint.BluetoothPrinterPickerDialog
+import com.salab.accounting.features.barcode.BarcodeScannerSheet
 import com.salab.accounting.features.thermalprint.EscPosBluetoothPrinter
 import com.salab.accounting.features.thermalprint.ThermalPrintPrefs
 import com.salab.accounting.features.thermalprint.ThermalPrintResult
@@ -123,6 +127,7 @@ fun QuickPosScreen(
     var showCartSheet by remember { mutableStateOf(false) }
     var showPartyDialog by remember { mutableStateOf(false) }
     var showPrinterDialog by remember { mutableStateOf(false) }
+    var showPosScanner by remember { mutableStateOf(false) }
     var variantPickItem by remember { mutableStateOf<ItemEntity?>(null) }
     var saving by remember { mutableStateOf(false) }
 
@@ -169,8 +174,9 @@ fun QuickPosScreen(
         )
     }
 
-    fun addItemQuick(itm: ItemEntity, variantName: String = "", customRate: Double? = null) {
-        val rate = customRate ?: if (itm.saleRate > 0.0) itm.saleRate else itm.wholeRate
+    fun addItemQuick(itm: ItemEntity, variantName: String = "", customRate: Double? = null, qty: Double = 1.0) {
+        val rate = customRate ?: QuickPosLogic.resolveDefaultRate(0.0, 0.0, itm.saleRate, itm.wholeRate)
+        val safeQty = if (qty.isFinite() && qty > 0.0) qty else 1.0
         val key = QuickPosLogic.makeCartKey(itm.id, variantName)
         cart = QuickPosLogic.addOrIncrementItem(
             cart,
@@ -183,7 +189,7 @@ fun QuickPosScreen(
                 hsn = itm.hsn,
                 gstPct = itm.gst,
                 unitRate = rate.coerceAtLeast(0.0),
-                qty = 1.0
+                qty = safeQty
             )
         )
     }
@@ -387,9 +393,14 @@ fun QuickPosScreen(
                     placeholder = { Text("Search item, code, HSN...", fontSize = 13.5.sp, color = TextMuted) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = primaryTone, modifier = Modifier.size(20.dp)) },
                     trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextMuted)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { showPosScanner = true }) {
+                                Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan Barcode", tint = primaryTone)
+                            }
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextMuted)
+                                }
                             }
                         }
                     },
@@ -438,7 +449,7 @@ fun QuickPosScreen(
                             pair.forEach { itm ->
                                 val variants = remember(itm.variantsJson) { parseVariants(itm.variantsJson) }
                                 val qtyInCart = cart.filter { it.itemId == itm.id }.sumOf { it.qty }
-                                val dispRate = if (itm.saleRate > 0.0) itm.saleRate else itm.wholeRate
+                                val dispRate = QuickPosLogic.resolveDefaultRate(0.0, 0.0, itm.saleRate, itm.wholeRate)
                                 Surface(
                                     color = CardWhite,
                                     shape = RoundedCornerShape(14.dp),
@@ -505,29 +516,77 @@ fun QuickPosScreen(
         }
     }
 
-    // Variant picker dialog
+    // Variant picker dialog with Qty stepper, optional Price override & wholesale rate fallback
     variantPickItem?.let { itm ->
         val vars = remember(itm.variantsJson) { parseVariants(itm.variantsJson) }
+        var pickQtyText by remember(itm.id) { mutableStateOf("1") }
+        var pickRateOverride by remember(itm.id) { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { variantPickItem = null },
             containerColor = CardWhite,
             title = { Text("Select Size / Variant", fontWeight = FontWeight.Bold, color = TextDark) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = pickQtyText,
+                            onValueChange = { raw -> pickQtyText = raw.filter { ch -> ch.isDigit() || ch == '.' } },
+                            label = { Text("Qty") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(0.9f)
+                        )
+                        OutlinedTextField(
+                            value = pickRateOverride,
+                            onValueChange = { raw -> pickRateOverride = raw.filter { ch -> ch.isDigit() || ch == '.' } },
+                            label = { Text("Rate ($curSym)") },
+                            placeholder = { Text("Auto", fontSize = 11.5.sp) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1.1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("1", "2", "5", "10", "12").forEach { qP ->
+                            AssistChip(
+                                onClick = { pickQtyText = qP },
+                                label = { Text("Qty $qP", fontSize = 10.5.sp) }
+                            )
+                        }
+                    }
                     vars.forEach { v ->
-                        val vRate = if (v.rate > 0.0) v.rate else itm.saleRate
+                        val vRate = QuickPosLogic.resolveDefaultRate(v.rate, v.wholeRate, itm.saleRate, itm.wholeRate)
+                        val isWholesaleFallback = v.rate <= 0.0 && (v.wholeRate > 0.0 || (itm.saleRate <= 0.0 && itm.wholeRate > 0.0))
+                        val overrideVal = pickRateOverride.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 && pickRateOverride.isNotBlank() }
+                        val effRate = overrideVal ?: vRate
                         Surface(
                             color = SurfaceTonal,
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(0.7.dp, BorderSubtle),
                             modifier = Modifier.fillMaxWidth().clickable {
-                                addItemQuick(itm, variantName = v.name, customRate = vRate)
+                                val effQty = (pickQtyText.toDoubleOrNull() ?: 1.0).coerceAtLeast(0.01)
+                                addItemQuick(itm, variantName = v.name, customRate = effRate, qty = effQty)
                                 variantPickItem = null
                             }
                         ) {
-                            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(v.name, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                                Text("$curSym ${fmtItemNum(vRate)}  (Stk ${fmtItemNum(v.stock)})", fontSize = 12.sp, color = TextMuted)
+                                Text(
+                                    "$curSym ${fmtItemNum(effRate)}${if (overrideVal == null && isWholesaleFallback) " WS" else ""}  (Stk ${fmtItemNum(v.stock)})",
+                                    fontSize = 12.sp,
+                                    color = TextMuted
+                                )
                             }
                         }
                     }
@@ -607,46 +666,25 @@ fun QuickPosScreen(
                     }
                 }
 
-                // Cart Lines
+                // Editable Cart Lines (direct Qty + Rate editing)
                 cart.forEach { ci ->
-                    val lc = QuickPosLogic.computeLineAmounts(ci.qty, ci.unitRate, ci.gstPct, ci.discountPct, isInclusiveGst, gstActive)
-                    Surface(
-                        color = SurfaceTonal,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(0.7.dp, BorderSubtle),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    if (ci.variantName.isNotBlank()) "${ci.name} (${ci.variantName})" else ci.name,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextDark,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text("$curSym ${fmtItemNum(ci.unitRate)} / ${ci.unit}", fontSize = 10.5.sp, color = TextMuted)
+                    key(ci.cartKey) {
+                        PosCartLineEditor(
+                            item = ci,
+                            curSym = curSym,
+                            isInclusiveGst = isInclusiveGst,
+                            gstActive = gstActive,
+                            primaryTone = primaryTone,
+                            onQtyChanged = { nextQty ->
+                                cart = QuickPosLogic.updateItemQty(cart, ci.cartKey, nextQty)
+                            },
+                            onRateChanged = { nextRate ->
+                                cart = QuickPosLogic.updateItemRate(cart, ci.cartKey, nextRate)
+                            },
+                            onRemove = {
+                                cart = QuickPosLogic.updateItemQty(cart, ci.cartKey, 0.0)
                             }
-                            IconButton(
-                                onClick = { cart = QuickPosLogic.updateItemQty(cart, ci.cartKey, ci.qty - 1.0) },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(Icons.Default.Remove, contentDescription = "Decrease", tint = TextDark, modifier = Modifier.size(16.dp))
-                            }
-                            Text(fmtItemNum(ci.qty), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                            IconButton(
-                                onClick = { cart = QuickPosLogic.updateItemQty(cart, ci.cartKey, ci.qty + 1.0) },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = "Increase", tint = primaryTone, modifier = Modifier.size(16.dp))
-                            }
-                            Spacer(Modifier.width(4.dp))
-                            Text("$curSym ${"%.0f".format(lc.total)}", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = TextDark)
-                        }
+                        )
                     }
                 }
 
@@ -818,10 +856,181 @@ fun QuickPosScreen(
         }
     }
 
+    if (showPosScanner) {
+        BarcodeScannerSheet(
+            title = "POS Barcode Scan",
+            onCodeScanned = { codeScanned ->
+                showPosScanner = false
+                val hit = items.find { it.code.equals(codeScanned, ignoreCase = true) }
+                if (hit != null) {
+                    val vList = parseVariants(hit.variantsJson)
+                    if (vList.isNotEmpty()) variantPickItem = hit else addItemQuick(hit)
+                    Toast.makeText(context, "Added: ${hit.name}", Toast.LENGTH_SHORT).show()
+                } else {
+                    searchQuery = codeScanned
+                    Toast.makeText(context, "Code $codeScanned not found", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showPosScanner = false }
+        )
+    }
+
     if (showPrinterDialog) {
         BluetoothPrinterPickerDialog(
             firmName = firm.name,
             onDismiss = { showPrinterDialog = false }
         )
+    }
+}
+
+
+@Composable
+private fun PosCartLineEditor(
+    item: PosCartItem,
+    curSym: String,
+    isInclusiveGst: Boolean,
+    gstActive: Boolean,
+    primaryTone: Color,
+    onQtyChanged: (Double) -> Unit,
+    onRateChanged: (Double) -> Unit,
+    onRemove: () -> Unit
+) {
+    var qtyDraft by remember(item.cartKey) { mutableStateOf(fmtItemNum(item.qty)) }
+    var rateDraft by remember(item.cartKey) { mutableStateOf(if (item.unitRate > 0.0) fmtItemNum(item.unitRate) else "") }
+
+    // Keep text synchronized when +/- stepper buttons modify qty externally
+    LaunchedEffect(item.qty) {
+        val curParsed = qtyDraft.toDoubleOrNull()
+        if (curParsed == null || kotlin.math.abs(curParsed - item.qty) > 0.0001) {
+            qtyDraft = fmtItemNum(item.qty)
+        }
+    }
+    LaunchedEffect(item.unitRate) {
+        val curParsed = rateDraft.toDoubleOrNull()
+        if (curParsed == null && item.unitRate == 0.0) return@LaunchedEffect
+        if (curParsed == null || kotlin.math.abs(curParsed - item.unitRate) > 0.0001) {
+            rateDraft = if (item.unitRate > 0.0) fmtItemNum(item.unitRate) else ""
+        }
+    }
+
+    val lc = QuickPosLogic.computeLineAmounts(item.qty, item.unitRate, item.gstPct, item.discountPct, isInclusiveGst, gstActive)
+
+    Surface(
+        color = SurfaceTonal,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(0.7.dp, BorderSubtle),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    if (item.variantName.isNotBlank()) "${item.name} (${item.variantName})" else item.name,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextDark,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 6.dp)
+                )
+                Text(
+                    "$curSym ${"%.2f".format(Locale.US, lc.total)}",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = TextDark
+                )
+                IconButton(onClick = onRemove, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Remove", tint = SaleRed, modifier = Modifier.size(16.dp))
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Editable Rate (₹) box
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("Rate $curSym", fontSize = 11.sp, color = TextMuted, fontWeight = FontWeight.Medium)
+                    Surface(
+                        color = CardWhite,
+                        shape = RoundedCornerShape(7.dp),
+                        border = BorderStroke(0.8.dp, BorderSubtle),
+                        modifier = Modifier.width(80.dp).height(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            BasicTextField(
+                                value = rateDraft,
+                                onValueChange = { raw ->
+                                    val cleaned = raw.filter { ch -> ch.isDigit() || ch == '.' }
+                                    rateDraft = cleaned
+                                    val parsed = if (cleaned.isBlank()) 0.0 else cleaned.toDoubleOrNull()
+                                    if (parsed != null && parsed.isFinite() && parsed >= 0.0) {
+                                        onRateChanged(parsed)
+                                    }
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                textStyle = TextStyle(color = TextDark, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
+                                decorationBox = { inner ->
+                                    if (rateDraft.isEmpty()) Text("0", fontSize = 12.sp, color = TextMuted)
+                                    inner()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    Text("/ ${item.unit}", fontSize = 10.5.sp, color = TextMuted)
+                }
+
+                // Editable Qty box + stepper
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { onQtyChanged(item.qty - 1.0) },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(Icons.Default.Remove, contentDescription = "Decrease", tint = TextDark, modifier = Modifier.size(16.dp))
+                    }
+                    Surface(
+                        color = CardWhite,
+                        shape = RoundedCornerShape(7.dp),
+                        border = BorderStroke(0.8.dp, BorderSubtle),
+                        modifier = Modifier.width(50.dp).height(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                            BasicTextField(
+                                value = qtyDraft,
+                                onValueChange = { raw ->
+                                    val cleaned = raw.filter { ch -> ch.isDigit() || ch == '.' }
+                                    qtyDraft = cleaned
+                                    val parsed = cleaned.toDoubleOrNull()
+                                    if (parsed != null && parsed.isFinite() && parsed > 0.0) {
+                                        onQtyChanged(parsed)
+                                    }
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                textStyle = TextStyle(color = TextDark, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { onQtyChanged(item.qty + 1.0) },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Increase", tint = primaryTone, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
     }
 }

@@ -51,6 +51,22 @@ object QuickPosLogic {
     fun makeCartKey(itemId: Long, variantName: String): String =
         if (variantName.isBlank()) "$itemId" else "$itemId::${variantName.trim().lowercase()}"
 
+    /**
+     * Resolves display/billing rate with wholesale fallback so variants with wholeRate set never show Rs.0.
+     */
+    fun resolveDefaultRate(
+        variantRate: Double,
+        variantWholeRate: Double,
+        itemSaleRate: Double,
+        itemWholeRate: Double
+    ): Double = when {
+        variantRate.isFinite() && variantRate > 0.0 -> variantRate
+        variantWholeRate.isFinite() && variantWholeRate > 0.0 -> variantWholeRate
+        itemSaleRate.isFinite() && itemSaleRate > 0.0 -> itemSaleRate
+        itemWholeRate.isFinite() && itemWholeRate > 0.0 -> itemWholeRate
+        else -> 0.0
+    }
+
     fun computeLineAmounts(
         qty: Double,
         rate: Double,
@@ -180,5 +196,14 @@ object QuickPosLogic {
             return current.filterNot { it.cartKey == cartKey }
         }
         return current.map { if (it.cartKey == cartKey) it.copy(qty = round2(newQty)) else it }
+    }
+
+    fun updateItemRate(
+        current: List<PosCartItem>,
+        cartKey: String,
+        newRate: Double
+    ): List<PosCartItem> {
+        if (!newRate.isFinite() || newRate < 0.0) return current
+        return current.map { if (it.cartKey == cartKey) it.copy(unitRate = round2(newRate)) else it }
     }
 }
