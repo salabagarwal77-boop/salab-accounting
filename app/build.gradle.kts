@@ -12,8 +12,8 @@ android {
         applicationId = "com.salab.accounting"
         minSdk = 24
         targetSdk = 35
-        versionCode = 108
-        versionName = "1.0.0-phase108"
+        versionCode = 134
+        versionName = "1.0.0-phase134"
     }
 
     val releaseKeystorePath = System.getenv("KEYSTORE_PATH")
