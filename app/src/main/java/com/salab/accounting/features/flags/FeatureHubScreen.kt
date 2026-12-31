@@ -56,9 +56,11 @@ private fun featureIcon(id: String): ImageVector = when (id) {
     "item_packing_field" -> Icons.Default.Inbox
     "godown_mgmt" -> Icons.Default.Warehouse
     "barcode_toggle" -> Icons.Default.QrCodeScanner
+    "auto_reorder" -> Icons.Default.ShoppingCart
     "batch_expiry_alerts" -> Icons.Default.Warning
     "serial_imei" -> Icons.Default.QrCodeScanner
     "manufacturing" -> Icons.Default.PrecisionManufacturing
+    "mfg_yield_scrap" -> Icons.Default.Assessment
     "job_work_karigar" -> Icons.Default.Build
     "estimate_quote" -> Icons.Default.Description
     "proforma_invoice" -> Icons.Default.RequestQuote
@@ -69,10 +71,14 @@ private fun featureIcon(id: String): ImageVector = when (id) {
     "additional_charges" -> Icons.Default.AddCircleOutline
     "eway_bill_no" -> Icons.Default.Description
     "party_grouping" -> Icons.Default.People
+    "route_salesman_beat" -> Icons.Default.LocalShipping
     "shipping_addr" -> Icons.Default.LocationOn
     "photo_attachments" -> Icons.Default.CameraAlt
+    "credit_limit_guard" -> Icons.Default.Shield
+    "recurring_bills" -> Icons.Default.Repeat
     "gst_enabled" -> Icons.Default.Percent
     "hsn_sac" -> Icons.Default.Assessment
+    "gst_portal_json" -> Icons.Default.Code
     "tds_enabled" -> Icons.Default.Percent
     "tcs_enabled" -> Icons.Default.Percent
     "fixed_assets" -> Icons.Default.Business
@@ -82,6 +88,7 @@ private fun featureIcon(id: String): ImageVector = when (id) {
     "drive_auto_backup" -> Icons.Default.CloudUpload
     "staff_pin_mode" -> Icons.Default.Badge
     "bt_thermal_print" -> Icons.Default.Print
+    "bulk_csv_import" -> Icons.Default.UploadFile
     else -> Icons.Default.Tune
 }
 
