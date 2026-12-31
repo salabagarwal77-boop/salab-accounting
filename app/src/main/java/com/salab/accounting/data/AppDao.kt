@@ -214,4 +214,178 @@ interface AppDao {
 
     @Delete
     suspend fun deleteProduction(prod: ProductionEntity)
+
+    // Item Batches & Expiry (v7+)
+    @Query("SELECT * FROM item_batches WHERE firmId = :firmId ORDER BY expiryDate ASC, id DESC")
+    fun observeItemBatches(firmId: Long): Flow<List<ItemBatchEntity>>
+
+    @Query("SELECT * FROM item_batches WHERE firmId = :firmId ORDER BY expiryDate ASC, id DESC")
+    suspend fun getItemBatchesForFirm(firmId: Long): List<ItemBatchEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertItemBatch(batch: ItemBatchEntity)
+
+    @Delete
+    suspend fun deleteItemBatch(batch: ItemBatchEntity)
+
+    @Query("DELETE FROM item_batches WHERE firmId = :firmId")
+    suspend fun deleteItemBatchesByFirm(firmId: Long)
+
+    // Serial / IMEI & Warranty (v7+)
+    @Query("SELECT * FROM item_serials WHERE firmId = :firmId ORDER BY id DESC")
+    fun observeItemSerials(firmId: Long): Flow<List<ItemSerialEntity>>
+
+    @Query("SELECT * FROM item_serials WHERE firmId = :firmId ORDER BY id DESC")
+    suspend fun getItemSerialsForFirm(firmId: Long): List<ItemSerialEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertItemSerial(serial: ItemSerialEntity)
+
+    @Delete
+    suspend fun deleteItemSerial(serial: ItemSerialEntity)
+
+    @Query("DELETE FROM item_serials WHERE firmId = :firmId")
+    suspend fun deleteItemSerialsByFirm(firmId: Long)
+
+    // Manufacturing Yield, Scrap & By-Product Logs (v7+)
+    @Query("SELECT * FROM mfg_yield_logs WHERE firmId = :firmId ORDER BY batchDate DESC, id DESC")
+    fun observeMfgYieldLogs(firmId: Long): Flow<List<MfgYieldLogEntity>>
+
+    @Query("SELECT * FROM mfg_yield_logs WHERE firmId = :firmId ORDER BY batchDate DESC, id DESC")
+    suspend fun getMfgYieldLogsForFirm(firmId: Long): List<MfgYieldLogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMfgYieldLog(log: MfgYieldLogEntity)
+
+    @Delete
+    suspend fun deleteMfgYieldLog(log: MfgYieldLogEntity)
+
+    @Query("DELETE FROM mfg_yield_logs WHERE firmId = :firmId")
+    suspend fun deleteMfgYieldLogsByFirm(firmId: Long)
+
+    // Job-Work / Karigar Challans (v8+)
+    @Query("SELECT * FROM job_work_challans WHERE firmId = :firmId ORDER BY challanDate DESC, id DESC")
+    fun observeJobWorkChallans(firmId: Long): Flow<List<JobWorkChallanEntity>>
+
+    @Query("SELECT * FROM job_work_challans WHERE firmId = :firmId ORDER BY challanDate DESC, id DESC")
+    suspend fun getJobWorkChallansForFirm(firmId: Long): List<JobWorkChallanEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertJobWorkChallan(challan: JobWorkChallanEntity)
+
+    @Delete
+    suspend fun deleteJobWorkChallan(challan: JobWorkChallanEntity)
+
+    @Query("DELETE FROM job_work_challans WHERE firmId = :firmId")
+    suspend fun deleteJobWorkChallansByFirm(firmId: Long)
+
+    // Area / Route / Salesman Assignments (v8+)
+    @Query("SELECT * FROM route_assignments WHERE firmId = :firmId ORDER BY visitSeq ASC, partyName ASC")
+    fun observeRouteAssignments(firmId: Long): Flow<List<RouteAssignmentEntity>>
+
+    @Query("SELECT * FROM route_assignments WHERE firmId = :firmId ORDER BY visitSeq ASC, partyName ASC")
+    suspend fun getRouteAssignmentsForFirm(firmId: Long): List<RouteAssignmentEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRouteAssignment(assignment: RouteAssignmentEntity)
+
+    @Delete
+    suspend fun deleteRouteAssignment(assignment: RouteAssignmentEntity)
+
+    @Query("DELETE FROM route_assignments WHERE firmId = :firmId")
+    suspend fun deleteRouteAssignmentsByFirm(firmId: Long)
+
+    // Offline Beat Orders & Collections (v8+)
+    @Query("SELECT * FROM beat_orders WHERE firmId = :firmId ORDER BY orderDate DESC, id DESC")
+    fun observeBeatOrders(firmId: Long): Flow<List<BeatOrderEntity>>
+
+    @Query("SELECT * FROM beat_orders WHERE firmId = :firmId ORDER BY orderDate DESC, id DESC")
+    suspend fun getBeatOrdersForFirm(firmId: Long): List<BeatOrderEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBeatOrder(order: BeatOrderEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBeatOrders(orders: List<BeatOrderEntity>)
+
+    @Delete
+    suspend fun deleteBeatOrder(order: BeatOrderEntity)
+
+    @Query("DELETE FROM beat_orders WHERE firmId = :firmId")
+    suspend fun deleteBeatOrdersByFirm(firmId: Long)
+
+    // Batch inserts for v7/v8 tables (used by v24 JSON backup restore)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertItemBatches(batches: List<ItemBatchEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertItemSerials(serials: List<ItemSerialEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMfgYieldLogs(logs: List<MfgYieldLogEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertJobWorkChallans(challans: List<JobWorkChallanEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRouteAssignments(assignments: List<RouteAssignmentEntity>)
+
+    // Project / Site / Vehicle P&L (v9+)
+    @Query("SELECT * FROM project_sites WHERE firmId = :firmId ORDER BY id DESC")
+    fun observeProjectSites(firmId: Long): Flow<List<ProjectSiteEntity>>
+
+    @Query("SELECT * FROM project_sites WHERE firmId = :firmId ORDER BY id DESC")
+    suspend fun getProjectSitesForFirm(firmId: Long): List<ProjectSiteEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProjectSite(site: ProjectSiteEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProjectSites(sites: List<ProjectSiteEntity>)
+
+    @Delete
+    suspend fun deleteProjectSite(site: ProjectSiteEntity)
+
+    @Query("DELETE FROM project_sites WHERE firmId = :firmId")
+    suspend fun deleteProjectSitesByFirm(firmId: Long)
+
+    @Query("SELECT * FROM project_entries WHERE firmId = :firmId ORDER BY entryDate DESC, id DESC")
+    fun observeProjectEntries(firmId: Long): Flow<List<ProjectEntryEntity>>
+
+    @Query("SELECT * FROM project_entries WHERE firmId = :firmId ORDER BY entryDate DESC, id DESC")
+    suspend fun getProjectEntriesForFirm(firmId: Long): List<ProjectEntryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProjectEntry(entry: ProjectEntryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProjectEntries(entries: List<ProjectEntryEntity>)
+
+    @Delete
+    suspend fun deleteProjectEntry(entry: ProjectEntryEntity)
+
+    @Query("DELETE FROM project_entries WHERE projectId = :projectId")
+    suspend fun deleteProjectEntriesByProject(projectId: Long)
+
+    @Query("DELETE FROM project_entries WHERE firmId = :firmId")
+    suspend fun deleteProjectEntriesByFirm(firmId: Long)
+
+    // Returnable Rental Ledger (v9+)
+    @Query("SELECT * FROM rental_ledgers WHERE firmId = :firmId ORDER BY issueDate DESC, id DESC")
+    fun observeRentalLedgers(firmId: Long): Flow<List<RentalLedgerEntity>>
+
+    @Query("SELECT * FROM rental_ledgers WHERE firmId = :firmId ORDER BY issueDate DESC, id DESC")
+    suspend fun getRentalLedgersForFirm(firmId: Long): List<RentalLedgerEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRentalLedger(record: RentalLedgerEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRentalLedgers(records: List<RentalLedgerEntity>)
+
+    @Delete
+    suspend fun deleteRentalLedger(record: RentalLedgerEntity)
+
+    @Query("DELETE FROM rental_ledgers WHERE firmId = :firmId")
+    suspend fun deleteRentalLedgersByFirm(firmId: Long)
 }

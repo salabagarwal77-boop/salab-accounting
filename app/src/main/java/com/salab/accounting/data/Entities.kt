@@ -159,3 +159,168 @@ data class GodownEntity(
     val name: String,
     val location: String = ""
 )
+
+@Entity(tableName = "item_batches")
+data class ItemBatchEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val itemId: Long,
+    val itemName: String,
+    val batchNo: String,
+    val mfgDate: String = "",
+    val expiryDate: String = "",
+    val qty: Double = 0.0,
+    val mrp: Double = 0.0,
+    val purchRate: Double = 0.0,
+    val supplierName: String = "",
+    val notes: String = ""
+)
+
+@Entity(tableName = "item_serials")
+data class ItemSerialEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val itemId: Long,
+    val itemName: String,
+    val serialNo: String,
+    val imei2: String = "",
+    val status: String = "In Stock",
+    val warrantyMonths: Int = 0,
+    val warrantyExpiry: String = "",
+    val partyName: String = "",
+    val billNo: String = "",
+    val purchaseDate: String = "",
+    val saleDate: String = "",
+    val notes: String = ""
+)
+
+@Entity(tableName = "mfg_yield_logs")
+data class MfgYieldLogEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val productionId: Long = 0L,
+    val fgId: Long = 0L,
+    val fgName: String,
+    val batchDate: String = "",
+    val expectedQty: Double = 0.0,
+    val actualGoodQty: Double = 0.0,
+    val wastageQty: Double = 0.0,
+    val scrapQty: Double = 0.0,
+    val scrapValue: Double = 0.0,
+    val byProductName: String = "",
+    val byProductQty: Double = 0.0,
+    val byProductValue: Double = 0.0,
+    val note: String = ""
+)
+
+@Entity(tableName = "job_work_challans")
+data class JobWorkChallanEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val challanNo: String,
+    val karigarId: Long = 0L,
+    val karigarName: String,
+    val karigarGstin: String = "",
+    val direction: String = "Issue",
+    val natureOfWork: String = "",
+    val itemId: Long = 0L,
+    val itemName: String,
+    val hsn: String = "",
+    val unit: String = "Pcs",
+    val qty: Double = 0.0,
+    val wastageQty: Double = 0.0,
+    val itemValue: Double = 0.0,
+    val pieceRate: Double = 0.0,
+    val jobCharges: Double = 0.0,
+    val challanDate: String = "",
+    val dueDate: String = "",
+    val assetType: String = "Inputs",
+    val linkedIssueId: Long = 0L,
+    val note: String = ""
+)
+
+@Entity(tableName = "route_assignments")
+data class RouteAssignmentEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val partyId: Long,
+    val partyName: String,
+    val areaRoute: String = "",
+    val salesmanName: String = "",
+    val visitDay: String = "",
+    val targetCollection: Double = 0.0,
+    val visitSeq: Int = 0,
+    val note: String = ""
+)
+
+@Entity(tableName = "beat_orders")
+data class BeatOrderEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val orderNo: String,
+    val orderDate: String = "",
+    val salesmanName: String = "",
+    val areaRoute: String = "",
+    val partyId: Long = 0L,
+    val partyName: String,
+    val itemsSummary: String = "",
+    val itemsJson: String = "[]",
+    val totalAmount: Double = 0.0,
+    val collectedAmt: Double = 0.0,
+    val payMode: String = "Cash",
+    val status: String = "Pending",
+    val note: String = ""
+)
+
+@Entity(tableName = "project_sites")
+data class ProjectSiteEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val name: String,
+    val clientName: String = "",
+    val location: String = "",
+    val budget: Double = 0.0,
+    val contractValue: Double = 0.0,
+    val startDate: String = "",
+    val endDate: String = "",
+    val status: String = "Active",
+    val note: String = ""
+)
+
+@Entity(tableName = "project_entries")
+data class ProjectEntryEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val projectId: Long,
+    val entryType: String = "Expense",
+    val title: String,
+    val partyName: String = "",
+    val amount: Double = 0.0,
+    val entryDate: String = "",
+    val payMode: String = "Cash",
+    val refNo: String = "",
+    val note: String = ""
+)
+
+@Entity(tableName = "rental_ledgers")
+data class RentalLedgerEntity(
+    @PrimaryKey val id: Long,
+    val firmId: Long,
+    val challanNo: String,
+    val partyId: Long = 0L,
+    val partyName: String,
+    val itemId: Long = 0L,
+    val itemName: String,
+    val unit: String = "Nos",
+    val qty: Double = 0.0,
+    val depositAmt: Double = 0.0,
+    val rentRate: Double = 0.0,
+    val rentPeriod: String = "Day",
+    val issueDate: String = "",
+    val dueReturnDate: String = "",
+    val returnDate: String = "",
+    val returnedQty: Double = 0.0,
+    val damagedQty: Double = 0.0,
+    val status: String = "Issued",
+    val note: String = ""
+)

@@ -891,6 +891,12 @@ object NativeExportUtils {
         saveToDownloads: Boolean = false
     ) = this.exportCsvReportImpl(context, fileName, header, rows, saveToDownloads)
 
+    suspend fun buildMultiFirmBackupJson(
+        context: Context,
+        dao: AppDao,
+        selectedFirms: List<FirmEntity>
+    ): String? = this.buildMultiFirmBackupJsonImpl(context, dao, selectedFirms)
+
     suspend fun exportMultiFirmBackup(
         context: Context,
         dao: AppDao,

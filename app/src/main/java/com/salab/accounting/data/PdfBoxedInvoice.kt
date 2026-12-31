@@ -43,6 +43,7 @@ import java.util.zip.ZipOutputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToLong
+import com.salab.accounting.features.upi.UpiQrPdfRenderer
 
 
 // ---------- FORMAT 1: BOXED GST TAX INVOICE (OM ENTERPRISES / VYAPAR-STYLE BORDERED FORMAT) ----------
@@ -247,8 +248,22 @@ internal fun NativeExportUtils.generateBoxedTaxInvoicePdf(
     val extraHandoverH = if (ps.printReceivedBy || ps.printDeliveredBy) 20f * fs else 0f
     val ackH = if (ps.printAcknowledgement) 26f * fs else 0f
 
-    // Pre-wrap Bank Details & Terms cleanly so nothing truncates!
-    val bBankAvailW = (midSplitX - leftX) - 12f
+    // Pre-compute scannable offline UPI Dynamic QR & wrap Bank Details without overlapping QR!
+    val boxedUpiQr = if (effBankSign) {
+        UpiQrPdfRenderer.buildInvoiceQrPayload(
+            context = context,
+            firmUpi = firm.upi,
+            firmName = firm.name,
+            txnType = txn.type,
+            txnNo = txn.no,
+            txnTotal = txn.total,
+            balDue = txn.balDue,
+            forceSkip = hideAmt
+        )
+    } else null
+    val bQrSize = if (boxedUpiQr != null) 54f * fs else 0f
+    val bQrReserve = if (boxedUpiQr != null) bQrSize + 10f * fs else 0f
+    val bBankAvailW = ((midSplitX - leftX) - 12f - bQrReserve).coerceAtLeast(110f)
     val bBankLines: List<String> = if (effBankSign) buildList {
         if (bName.isNotBlank()) addAll(wrapTextToWidth("Name: $bName", bodyP, bBankAvailW, maxLines = 2))
         if (bAc.isNotBlank()) add("Account No.: $bAc")
@@ -268,7 +283,7 @@ internal fun NativeExportUtils.generateBoxedTaxInvoicePdf(
     } else {
         16f * fs + (if (bTermsWrapped.isNotEmpty()) bTermsWrapped.size * (10.6f * fs) else 0f) + 10f * fs
     }
-    val bankSignH = maxOf(bankLeftNeededH, if (effBankSign) 86f * fs else 64f * fs)
+    val bankSignH = maxOf(bankLeftNeededH, if (boxedUpiQr != null) (bQrSize + 24f * fs) else 0f, if (effBankSign) 86f * fs else 64f * fs)
     val footerReserveY = pageH - 24f
     val bottomTotalH = wordsBoxH + (if (hsnTableH > 0f) hsnTableH else 0f) + bankSignH + extraHandoverH + ackH
 
@@ -550,6 +565,14 @@ internal fun NativeExportUtils.generateBoxedTaxInvoicePdf(
                 bTermsWrapped.forEach { tl ->
                     canvas.drawText(tl, leftX + 6f, tY, footP); tY += bTermsStep
                 }
+            }
+            if (boxedUpiQr != null) {
+                val qx = midSplitX - bQrSize - 6f
+                val qy = y + 8f * fs
+                UpiQrPdfRenderer.drawQrOnCanvas(canvas, boxedUpiQr.matrix, qx, qy, bQrSize, quietZoneModules = 2)
+                canvas.drawRect(qx, qy, qx + bQrSize, qy + bQrSize, gridThinP)
+                val qrCapP = Paint(footP).apply { textAlign = Paint.Align.CENTER; textSize = 6.2f * fs; typeface = pdfBoldTf; color = Color.BLACK }
+                canvas.drawText("Scan & Pay", qx + bQrSize / 2f, qy + bQrSize + 8.5f * fs, qrCapP)
             }
         } else if (bTermsWrapped.isNotEmpty()) {
             canvas.drawText("Terms & Conditions:", leftX + 6f, y + 13f * fs, bodyBoldP)

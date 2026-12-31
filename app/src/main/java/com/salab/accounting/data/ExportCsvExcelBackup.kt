@@ -493,15 +493,20 @@ internal fun NativeExportUtils.exportCsvReportImpl(
  * Multi-firm backup exporter.
  * destination: "phone" (Downloads/SalabAccounting), "email" (mail chooser), "share" (generic share), or "auto" (silent local save)
  */
-internal suspend fun NativeExportUtils.exportMultiFirmBackupImpl(
+private data class MultiFirmBackupBundle(
+    val json: String,
+    val partyCount: Int,
+    val itemCount: Int,
+    val txnCount: Int,
+    val bankCount: Int
+)
+
+private suspend fun NativeExportUtils.buildMultiFirmBackupBundle(
     context: Context,
     dao: AppDao,
-    selectedFirms: List<FirmEntity>,
-    destination: String,
-    autoSilent: Boolean
-): Boolean {
-    return try {
-        if (selectedFirms.isEmpty()) return false
+    selectedFirms: List<FirmEntity>
+): MultiFirmBackupBundle? {
+    if (selectedFirms.isEmpty()) return null
         val partiesAll = mutableListOf<PartyEntity>()
         val itemsAll = mutableListOf<ItemEntity>()
         val txnsAll = mutableListOf<TxnEntity>()
@@ -512,6 +517,15 @@ internal suspend fun NativeExportUtils.exportMultiFirmBackupImpl(
         val loansAll = mutableListOf<LoanEntity>()
         val assetsAll = mutableListOf<AssetEntity>()
         val godownsAll = mutableListOf<GodownEntity>()
+        val batchesAll = mutableListOf<ItemBatchEntity>()
+        val serialsAll = mutableListOf<ItemSerialEntity>()
+        val yieldLogsAll = mutableListOf<MfgYieldLogEntity>()
+        val jobWorkAll = mutableListOf<JobWorkChallanEntity>()
+        val routeAssignAll = mutableListOf<RouteAssignmentEntity>()
+        val beatOrdersAll = mutableListOf<BeatOrderEntity>()
+        val projectSitesAll = mutableListOf<ProjectSiteEntity>()
+        val projectEntriesAll = mutableListOf<ProjectEntryEntity>()
+        val rentalLedgersAll = mutableListOf<RentalLedgerEntity>()
         val firmMedia = linkedMapOf<String, Map<String, String>>()
         val partyMetaMap = linkedMapOf<String, PartyExtraMeta>()
         val itemMetaMap = linkedMapOf<String, ItemExtraMeta>()
@@ -532,6 +546,15 @@ internal suspend fun NativeExportUtils.exportMultiFirmBackupImpl(
             loansAll.addAll(dao.getLoansForFirm(f.id))
             assetsAll.addAll(dao.getAssetsForFirm(f.id))
             godownsAll.addAll(dao.getGodownsForFirm(f.id))
+            batchesAll.addAll(dao.getItemBatchesForFirm(f.id))
+            serialsAll.addAll(dao.getItemSerialsForFirm(f.id))
+            yieldLogsAll.addAll(dao.getMfgYieldLogsForFirm(f.id))
+            jobWorkAll.addAll(dao.getJobWorkChallansForFirm(f.id))
+            routeAssignAll.addAll(dao.getRouteAssignmentsForFirm(f.id))
+            beatOrdersAll.addAll(dao.getBeatOrdersForFirm(f.id))
+            projectSitesAll.addAll(dao.getProjectSitesForFirm(f.id))
+            projectEntriesAll.addAll(dao.getProjectEntriesForFirm(f.id))
+            rentalLedgersAll.addAll(dao.getRentalLedgersForFirm(f.id))
 
             val printId = AppPrefs.getPrintingBankId(context, f.id)
             val printName = fBanks.find { it.id == printId }?.name ?: ""
@@ -546,7 +569,7 @@ internal suspend fun NativeExportUtils.exportMultiFirmBackupImpl(
 
         val payload = linkedMapOf<String, Any>(
             "app" to "Salab Accounting: GST & BOM",
-            "version" to 23,
+            "version" to 24,
             "exportedAt" to SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()),
             "firms" to selectedFirms,
             "parties" to partiesAll,
@@ -559,6 +582,15 @@ internal suspend fun NativeExportUtils.exportMultiFirmBackupImpl(
             "loans" to loansAll,
             "assets" to assetsAll,
             "godowns" to godownsAll,
+            "itemBatches" to batchesAll,
+            "itemSerials" to serialsAll,
+            "mfgYieldLogs" to yieldLogsAll,
+            "jobWorkChallans" to jobWorkAll,
+            "routeAssignments" to routeAssignAll,
+            "beatOrders" to beatOrdersAll,
+            "projectSites" to projectSitesAll,
+            "projectEntries" to projectEntriesAll,
+            "rentalLedgers" to rentalLedgersAll,
             "firmMedia" to firmMedia,
             "firmPrefixes" to selectedFirms.associate { f -> f.id.toString() to AppPrefs.getFirmPrefixes(context, f.id) },
             "rateCardHiddenItems" to selectedFirms.associate { f -> f.id.toString() to AppPrefs.getRateCardHiddenItemIds(context, f.id).toList() },
@@ -579,8 +611,36 @@ internal suspend fun NativeExportUtils.exportMultiFirmBackupImpl(
             "partyMeta" to partyMetaMap,
             "itemMeta" to itemMetaMap
         )
-        val json = sharedPrettyGson.toJson(payload)
-        val bytes = json.toByteArray(Charsets.UTF_8)
+    val json = sharedPrettyGson.toJson(payload)
+    return MultiFirmBackupBundle(
+        json = json,
+        partyCount = partiesAll.size,
+        itemCount = itemsAll.size,
+        txnCount = txnsAll.size,
+        bankCount = banksAll.size
+    )
+}
+
+internal suspend fun NativeExportUtils.buildMultiFirmBackupJsonImpl(
+    context: Context,
+    dao: AppDao,
+    selectedFirms: List<FirmEntity>
+): String? = try {
+    buildMultiFirmBackupBundle(context, dao, selectedFirms)?.json
+} catch (_: Exception) {
+    null
+}
+
+internal suspend fun NativeExportUtils.exportMultiFirmBackupImpl(
+    context: Context,
+    dao: AppDao,
+    selectedFirms: List<FirmEntity>,
+    destination: String,
+    autoSilent: Boolean
+): Boolean {
+    return try {
+        val bundle = buildMultiFirmBackupBundle(context, dao, selectedFirms) ?: return false
+        val bytes = bundle.json.toByteArray(Charsets.UTF_8)
         val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
         val fileName = if (selectedFirms.size == 1) {
             val slug = selectedFirms.first().name.replace(Regex("[^a-zA-Z0-9]+"), "_").trim('_').take(26).ifBlank { "Firm" }
@@ -622,7 +682,7 @@ internal suspend fun NativeExportUtils.exportMultiFirmBackupImpl(
                 putExtra(Intent.EXTRA_SUBJECT, "Salab Accounting Backup — $subjectNames ($ts)")
                 putExtra(
                     Intent.EXTRA_TEXT,
-                    "Attached offline JSON backup for: $subjectNames\nParties: ${partiesAll.size} | Items: ${itemsAll.size} | Bills: ${txnsAll.size} | Banks: ${banksAll.size}\n\nNote: Restore backup always creates a separate new firm so existing active firms stay safe."
+                    "Attached offline JSON backup for: $subjectNames\nParties: ${bundle.partyCount} | Items: ${bundle.itemCount} | Bills: ${bundle.txnCount} | Banks: ${bundle.bankCount}\n\nNote: Restore backup always creates a separate new firm so existing active firms stay safe."
                 )
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
@@ -677,6 +737,15 @@ internal suspend fun NativeExportUtils.exportFirmFyBackupImpl(
         val loansAll = dao.getLoansForFirm(firm.id)
         val assetsAll = dao.getAssetsForFirm(firm.id)
         val godownsAll = dao.getGodownsForFirm(firm.id)
+        val batchesAll = dao.getItemBatchesForFirm(firm.id)
+        val serialsAll = dao.getItemSerialsForFirm(firm.id)
+        val yieldLogsAll = dao.getMfgYieldLogsForFirm(firm.id)
+        val jobWorkAll = dao.getJobWorkChallansForFirm(firm.id)
+        val routeAssignAll = dao.getRouteAssignmentsForFirm(firm.id)
+        val beatOrdersAll = dao.getBeatOrdersForFirm(firm.id)
+        val projectSitesAll = dao.getProjectSitesForFirm(firm.id)
+        val projectEntriesAll = dao.getProjectEntriesForFirm(firm.id)
+        val rentalLedgersAll = dao.getRentalLedgersForFirm(firm.id)
 
         val printId = AppPrefs.getPrintingBankId(context, firm.id)
         val printName = banksAll.find { it.id == printId }?.name ?: ""
@@ -690,7 +759,7 @@ internal suspend fun NativeExportUtils.exportFirmFyBackupImpl(
 
         val payload = linkedMapOf<String, Any>(
             "app" to "Salab Accounting: GST & BOM",
-            "version" to 23,
+            "version" to 24,
             "backupType" to "FinancialYearClose",
             "financialYear" to fyLabel.trim(),
             "exportedAt" to SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()),
@@ -705,6 +774,15 @@ internal suspend fun NativeExportUtils.exportFirmFyBackupImpl(
             "loans" to loansAll,
             "assets" to assetsAll,
             "godowns" to godownsAll,
+            "itemBatches" to batchesAll,
+            "itemSerials" to serialsAll,
+            "mfgYieldLogs" to yieldLogsAll,
+            "jobWorkChallans" to jobWorkAll,
+            "routeAssignments" to routeAssignAll,
+            "beatOrders" to beatOrdersAll,
+            "projectSites" to projectSitesAll,
+            "projectEntries" to projectEntriesAll,
+            "rentalLedgers" to rentalLedgersAll,
             "firmMedia" to firmMedia,
             "firmPrefixes" to mapOf(firm.id.toString() to AppPrefs.getFirmPrefixes(context, firm.id)),
             "rateCardHiddenItems" to mapOf(firm.id.toString() to AppPrefs.getRateCardHiddenItemIds(context, firm.id).toList()),

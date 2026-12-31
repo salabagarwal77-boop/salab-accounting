@@ -595,6 +595,252 @@ object JsonBackupImporter {
             )
         }
 
+        // 11b. Extended Modules (v24+ optional arrays — fully backward-compatible with v23 backups)
+        val batchesOut = mutableListOf<ItemBatchEntity>()
+        root.getAsJsonArray("itemBatches")?.forEach { el ->
+            val o = el.asJsonObject
+            val oldItem = o.optLong("itemId", 0L)
+            batchesOut.add(
+                ItemBatchEntity(
+                    id = nextId(),
+                    firmId = mapFirm(o.optLong("firmId")),
+                    itemId = if (oldItem != 0L) (itemIdMap[oldItem] ?: 0L) else 0L,
+                    itemName = o.optString("itemName"),
+                    batchNo = o.optString("batchNo"),
+                    mfgDate = o.optString("mfgDate"),
+                    expiryDate = o.optString("expiryDate"),
+                    qty = o.optDouble("qty", 0.0),
+                    mrp = o.optDouble("mrp", 0.0),
+                    purchRate = o.optDouble("purchRate", 0.0),
+                    supplierName = o.optString("supplierName"),
+                    notes = o.optString("notes")
+                )
+            )
+        }
+        if (batchesOut.isNotEmpty()) dao.insertItemBatches(batchesOut)
+
+        val serialsOut = mutableListOf<ItemSerialEntity>()
+        root.getAsJsonArray("itemSerials")?.forEach { el ->
+            val o = el.asJsonObject
+            val oldItem = o.optLong("itemId", 0L)
+            serialsOut.add(
+                ItemSerialEntity(
+                    id = nextId(),
+                    firmId = mapFirm(o.optLong("firmId")),
+                    itemId = if (oldItem != 0L) (itemIdMap[oldItem] ?: 0L) else 0L,
+                    itemName = o.optString("itemName"),
+                    serialNo = o.optString("serialNo"),
+                    imei2 = o.optString("imei2"),
+                    status = o.optString("status", "In Stock"),
+                    warrantyMonths = o.optInt("warrantyMonths", 0),
+                    warrantyExpiry = o.optString("warrantyExpiry"),
+                    partyName = o.optString("partyName"),
+                    billNo = o.optString("billNo"),
+                    purchaseDate = o.optString("purchaseDate"),
+                    saleDate = o.optString("saleDate"),
+                    notes = o.optString("notes")
+                )
+            )
+        }
+        if (serialsOut.isNotEmpty()) dao.insertItemSerials(serialsOut)
+
+        val yieldLogsOut = mutableListOf<MfgYieldLogEntity>()
+        root.getAsJsonArray("mfgYieldLogs")?.forEach { el ->
+            val o = el.asJsonObject
+            val oldProd = o.optLong("productionId", 0L)
+            val oldFg = o.optLong("fgId", 0L)
+            yieldLogsOut.add(
+                MfgYieldLogEntity(
+                    id = nextId(),
+                    firmId = mapFirm(o.optLong("firmId")),
+                    productionId = if (oldProd != 0L) (prodIdMap[oldProd] ?: 0L) else 0L,
+                    fgId = if (oldFg != 0L) (itemIdMap[oldFg] ?: 0L) else 0L,
+                    fgName = o.optString("fgName"),
+                    batchDate = o.optString("batchDate"),
+                    expectedQty = o.optDouble("expectedQty", 0.0),
+                    actualGoodQty = o.optDouble("actualGoodQty", 0.0),
+                    wastageQty = o.optDouble("wastageQty", 0.0),
+                    scrapQty = o.optDouble("scrapQty", 0.0),
+                    scrapValue = o.optDouble("scrapValue", 0.0),
+                    byProductName = o.optString("byProductName"),
+                    byProductQty = o.optDouble("byProductQty", 0.0),
+                    byProductValue = o.optDouble("byProductValue", 0.0),
+                    note = o.optString("note")
+                )
+            )
+        }
+        if (yieldLogsOut.isNotEmpty()) dao.insertMfgYieldLogs(yieldLogsOut)
+
+        val jobWorkIdMap = mutableMapOf<Long, Long>()
+        root.getAsJsonArray("jobWorkChallans")?.forEach { el ->
+            val oldId = el.asJsonObject.optLong("id", 0L)
+            if (oldId != 0L) jobWorkIdMap[oldId] = nextId()
+        }
+        val jobWorkOut = mutableListOf<JobWorkChallanEntity>()
+        root.getAsJsonArray("jobWorkChallans")?.forEach { el ->
+            val o = el.asJsonObject
+            val oldId = o.optLong("id", 0L)
+            val newId = if (oldId != 0L) (jobWorkIdMap[oldId] ?: nextId()) else nextId()
+            val oldKarigar = o.optLong("karigarId", 0L)
+            val oldItem = o.optLong("itemId", 0L)
+            val oldLinked = o.optLong("linkedIssueId", 0L)
+            jobWorkOut.add(
+                JobWorkChallanEntity(
+                    id = newId,
+                    firmId = mapFirm(o.optLong("firmId")),
+                    challanNo = o.optString("challanNo"),
+                    karigarId = if (oldKarigar != 0L) (partyIdMap[oldKarigar] ?: 0L) else 0L,
+                    karigarName = o.optString("karigarName"),
+                    karigarGstin = o.optString("karigarGstin"),
+                    direction = o.optString("direction", "Issue"),
+                    natureOfWork = o.optString("natureOfWork"),
+                    itemId = if (oldItem != 0L) (itemIdMap[oldItem] ?: 0L) else 0L,
+                    itemName = o.optString("itemName"),
+                    hsn = o.optString("hsn"),
+                    unit = o.optString("unit", "Pcs"),
+                    qty = o.optDouble("qty", 0.0),
+                    wastageQty = o.optDouble("wastageQty", 0.0),
+                    itemValue = o.optDouble("itemValue", 0.0),
+                    pieceRate = o.optDouble("pieceRate", 0.0),
+                    jobCharges = o.optDouble("jobCharges", 0.0),
+                    challanDate = o.optString("challanDate"),
+                    dueDate = o.optString("dueDate"),
+                    assetType = o.optString("assetType", "Inputs"),
+                    linkedIssueId = if (oldLinked != 0L) (jobWorkIdMap[oldLinked] ?: 0L) else 0L,
+                    note = o.optString("note")
+                )
+            )
+        }
+        if (jobWorkOut.isNotEmpty()) dao.insertJobWorkChallans(jobWorkOut)
+
+        val routeAssignOut = mutableListOf<RouteAssignmentEntity>()
+        root.getAsJsonArray("routeAssignments")?.forEach { el ->
+            val o = el.asJsonObject
+            val oldParty = o.optLong("partyId", 0L)
+            routeAssignOut.add(
+                RouteAssignmentEntity(
+                    id = nextId(),
+                    firmId = mapFirm(o.optLong("firmId")),
+                    partyId = if (oldParty != 0L) (partyIdMap[oldParty] ?: 0L) else 0L,
+                    partyName = o.optString("partyName"),
+                    areaRoute = o.optString("areaRoute"),
+                    salesmanName = o.optString("salesmanName"),
+                    visitDay = o.optString("visitDay"),
+                    targetCollection = o.optDouble("targetCollection", 0.0),
+                    visitSeq = o.optInt("visitSeq", 0),
+                    note = o.optString("note")
+                )
+            )
+        }
+        if (routeAssignOut.isNotEmpty()) dao.insertRouteAssignments(routeAssignOut)
+
+        val beatOrdersOut = mutableListOf<BeatOrderEntity>()
+        root.getAsJsonArray("beatOrders")?.forEach { el ->
+            val o = el.asJsonObject
+            val oldParty = o.optLong("partyId", 0L)
+            beatOrdersOut.add(
+                BeatOrderEntity(
+                    id = nextId(),
+                    firmId = mapFirm(o.optLong("firmId")),
+                    orderNo = o.optString("orderNo"),
+                    orderDate = o.optString("orderDate"),
+                    salesmanName = o.optString("salesmanName"),
+                    areaRoute = o.optString("areaRoute"),
+                    partyId = if (oldParty != 0L) (partyIdMap[oldParty] ?: 0L) else 0L,
+                    partyName = o.optString("partyName"),
+                    itemsSummary = o.optString("itemsSummary"),
+                    itemsJson = o.optString("itemsJson", "[]"),
+                    totalAmount = o.optDouble("totalAmount", 0.0),
+                    collectedAmt = o.optDouble("collectedAmt", 0.0),
+                    payMode = o.optString("payMode", "Cash"),
+                    status = o.optString("status", "Pending"),
+                    note = o.optString("note")
+                )
+            )
+        }
+        if (beatOrdersOut.isNotEmpty()) dao.insertBeatOrders(beatOrdersOut)
+
+        val projectIdMap = mutableMapOf<Long, Long>()
+        val projectSitesOut = mutableListOf<ProjectSiteEntity>()
+        root.getAsJsonArray("projectSites")?.forEach { el ->
+            val o = el.asJsonObject
+            val oldProjId = o.optLong("id", 0L)
+            val newProjId = nextId()
+            if (oldProjId != 0L) projectIdMap[oldProjId] = newProjId
+            projectSitesOut.add(
+                ProjectSiteEntity(
+                    id = newProjId,
+                    firmId = mapFirm(o.optLong("firmId")),
+                    name = o.optString("name"),
+                    clientName = o.optString("clientName"),
+                    location = o.optString("location"),
+                    budget = o.optDouble("budget", 0.0),
+                    contractValue = o.optDouble("contractValue", 0.0),
+                    startDate = o.optString("startDate"),
+                    endDate = o.optString("endDate"),
+                    status = o.optString("status", "Active"),
+                    note = o.optString("note")
+                )
+            )
+        }
+        if (projectSitesOut.isNotEmpty()) dao.insertProjectSites(projectSitesOut)
+
+        val projectEntriesOut = mutableListOf<ProjectEntryEntity>()
+        root.getAsJsonArray("projectEntries")?.forEach { el ->
+            val o = el.asJsonObject
+            val oldProj = o.optLong("projectId", 0L)
+            val mappedProj = if (oldProj != 0L) (projectIdMap[oldProj] ?: 0L) else 0L
+            if (mappedProj != 0L) {
+                projectEntriesOut.add(
+                    ProjectEntryEntity(
+                        id = nextId(),
+                        firmId = mapFirm(o.optLong("firmId")),
+                        projectId = mappedProj,
+                        entryType = o.optString("entryType", "Expense"),
+                        title = o.optString("title"),
+                        partyName = o.optString("partyName"),
+                        amount = o.optDouble("amount", 0.0),
+                        entryDate = o.optString("entryDate"),
+                        payMode = o.optString("payMode", "Cash"),
+                        refNo = o.optString("refNo"),
+                        note = o.optString("note")
+                    )
+                )
+            }
+        }
+        if (projectEntriesOut.isNotEmpty()) dao.insertProjectEntries(projectEntriesOut)
+
+        val rentalsOut = mutableListOf<RentalLedgerEntity>()
+        root.getAsJsonArray("rentalLedgers")?.forEach { el ->
+            val o = el.asJsonObject
+            val oldParty = o.optLong("partyId", 0L)
+            val oldItem = o.optLong("itemId", 0L)
+            rentalsOut.add(
+                RentalLedgerEntity(
+                    id = nextId(),
+                    firmId = mapFirm(o.optLong("firmId")),
+                    challanNo = o.optString("challanNo"),
+                    partyId = if (oldParty != 0L) (partyIdMap[oldParty] ?: 0L) else 0L,
+                    partyName = o.optString("partyName"),
+                    itemId = if (oldItem != 0L) (itemIdMap[oldItem] ?: 0L) else 0L,
+                    itemName = o.optString("itemName"),
+                    unit = o.optString("unit", "Nos"),
+                    qty = o.optDouble("qty", 0.0),
+                    depositAmt = o.optDouble("depositAmt", 0.0),
+                    rentRate = o.optDouble("rentRate", 0.0),
+                    rentPeriod = o.optString("rentPeriod", "Day"),
+                    issueDate = o.optString("issueDate"),
+                    dueReturnDate = o.optString("dueReturnDate"),
+                    returnDate = o.optString("returnDate"),
+                    returnedQty = o.optDouble("returnedQty", 0.0),
+                    damagedQty = o.optDouble("damagedQty", 0.0),
+                    status = o.optString("status", "Issued"),
+                    note = o.optString("note")
+                )
+            )
+        }
+        if (rentalsOut.isNotEmpty()) dao.insertRentalLedgers(rentalsOut)
+
         // 12. Restore app settings (except PIN) & per-firm extended preferences (custom GST slabs, Rate Card hidden list, FY lock date, reconciled txns, opening audit log, edit/delete audit trail)
         if (context != null) {
             val applySettingsAndPerFirmPrefs: () -> Unit = {
@@ -1119,6 +1365,15 @@ object JsonBackupImporter {
             dao.deleteLoansByFirm(fid)
             dao.deleteAssetsByFirm(fid)
             dao.deleteGodownsByFirm(fid)
+            dao.deleteItemBatchesByFirm(fid)
+            dao.deleteItemSerialsByFirm(fid)
+            dao.deleteMfgYieldLogsByFirm(fid)
+            dao.deleteJobWorkChallansByFirm(fid)
+            dao.deleteRouteAssignmentsByFirm(fid)
+            dao.deleteBeatOrdersByFirm(fid)
+            dao.deleteProjectEntriesByFirm(fid)
+            dao.deleteProjectSitesByFirm(fid)
+            dao.deleteRentalLedgersByFirm(fid)
             dao.deleteFirm(firm)
         }
         if (db != null) db.withTransaction { deleteDb() } else deleteDb()

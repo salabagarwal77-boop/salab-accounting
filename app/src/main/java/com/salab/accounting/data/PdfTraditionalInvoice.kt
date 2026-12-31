@@ -43,6 +43,7 @@ import java.util.zip.ZipOutputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToLong
+import com.salab.accounting.features.upi.UpiQrPdfRenderer
 
 
 // ---------- FORMAT 5: TRADITIONAL ROYAL MAROON & GOLD INVOICE (SHREE GANESHAY NAMAH) ----------
@@ -349,8 +350,20 @@ internal fun NativeExportUtils.generateTraditionalRoyalInvoicePdf(
     val wordsBoxH = if (hideAmt) 0f else (26f * fs + tradWordsLines.size * (11.5f * fs) +
         (if (extraLeftTradLines.isNotEmpty()) 4f * fs + extraLeftTradLines.size * (10.5f * fs) else 0f) + 6f * fs).coerceAtLeast(46f * fs)
 
+    val tradUpiQr = if (effBankSign) {
+        UpiQrPdfRenderer.buildInvoiceQrPayload(
+            context = context,
+            firmUpi = firm.upi,
+            firmName = firm.name,
+            txnType = txn.type,
+            txnNo = txn.no,
+            txnTotal = txn.total,
+            balDue = txn.balDue,
+            forceSkip = hideAmt
+        )
+    } else null
     // Pre-wrap Traditional bank lines (omit UPI when blank — no ugly "N/A"!)
-    val tQrReserve = if (firm.upi.isNotBlank()) 52f * fs else 0f
+    val tQrReserve = if (tradUpiQr != null) 58f * fs else 0f
     val tBankTextW = (tradLeftColRight - leftX) - 16f - tQrReserve
     val tBankWrapped = if (effBankSign) buildList {
         val l1 = buildList {
@@ -367,7 +380,7 @@ internal fun NativeExportUtils.generateTraditionalRoyalInvoicePdf(
             addAll(wrapTextToWidth("UPI ID: ${firm.upi}", bodyBoldPaint, tBankTextW, maxLines = 2))
         }
     } else emptyList()
-    val bankBoxH = if (effBankSign) maxOf(62f * fs, 22f * fs + tBankWrapped.size * (11.4f * fs) + 8f * fs) else 0f
+    val bankBoxH = if (effBankSign) maxOf(if (tradUpiQr != null) 70f * fs else 62f * fs, 22f * fs + tBankWrapped.size * (11.4f * fs) + 8f * fs) else 0f
     val tTermWrapped = termLines.take(4).flatMap { wrapTextToWidth(it, bodyPaint, (tradLeftColRight - leftX) - 4f, maxLines = 2) }
     val termsH = if (tTermWrapped.isNotEmpty()) (18f * fs + tTermWrapped.size * (11.4f * fs)) else 0f
     val handoverH = if (ps.printReceivedBy || ps.printDeliveredBy || ps.printAcknowledgement) 24f * fs else 0f
@@ -621,25 +634,15 @@ internal fun NativeExportUtils.generateTraditionalRoyalInvoicePdf(
                 tbY += 11.4f * fs
             }
 
-            // Vector QR badge scaled cleanly with fs
-            if (firm.upi.isNotBlank()) {
-                val qrSize = 42f * fs
+            // Real scannable offline UPI QR code scaled cleanly with fs
+            if (tradUpiQr != null) {
+                val qrSize = 48f * fs
                 val qx = leftColRight - qrSize - 8f * fs
-                val qy = ly + (bankBoxH - qrSize) / 2f
-                canvas.drawRect(qx, qy, qx + qrSize, qy + qrSize, whiteFill)
+                val qy = ly + ((bankBoxH - (qrSize + 9f * fs)) / 2f).coerceAtLeast(5f * fs)
+                UpiQrPdfRenderer.drawQrOnCanvas(canvas, tradUpiQr.matrix, qx, qy, qrSize, quietZoneModules = 2)
                 canvas.drawRect(qx, qy, qx + qrSize, qy + qrSize, outerGoldStroke)
-                val qrFill = Paint().apply { color = inkDark; style = Paint.Style.FILL }
-                val cell = qrSize / 9f
-                val hashSeed = firm.upi.hashCode()
-                for (r in 0 until 9) {
-                    for (c in 0 until 9) {
-                        val isFinder = (r < 3 && c < 3) || (r < 3 && c >= 6) || (r >= 6 && c < 3)
-                        val isBit = isFinder || (((hashSeed ushr ((r * 9 + c) % 31)) and 1) == 1 && (r + c) % 2 == 0)
-                        if (isBit) {
-                            canvas.drawRect(qx + c * cell + 0.5f * fs, qy + r * cell + 0.5f * fs, qx + (c + 1) * cell - 0.5f * fs, qy + (r + 1) * cell - 0.5f * fs, qrFill)
-                        }
-                    }
-                }
+                val qrCapP = Paint(mutedPaint).apply { textAlign = Paint.Align.CENTER; textSize = 6.0f * fs; typeface = pdfBoldTf; color = inkBlack }
+                canvas.drawText("Scan & Pay", qx + qrSize / 2f, qy + qrSize + 7.5f * fs, qrCapP)
             }
             ly += bankBoxH + 8f * fs
         }

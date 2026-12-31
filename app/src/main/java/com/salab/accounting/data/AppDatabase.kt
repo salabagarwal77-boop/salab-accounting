@@ -5,6 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import java.io.File
 import java.io.FileInputStream
 import java.text.SimpleDateFormat
@@ -23,9 +24,18 @@ import java.util.Locale
         ChequeEntity::class,
         LoanEntity::class,
         AssetEntity::class,
-        GodownEntity::class
+        GodownEntity::class,
+        ItemBatchEntity::class,
+        ItemSerialEntity::class,
+        MfgYieldLogEntity::class,
+        JobWorkChallanEntity::class,
+        RouteAssignmentEntity::class,
+        BeatOrderEntity::class,
+        ProjectSiteEntity::class,
+        ProjectEntryEntity::class,
+        RentalLedgerEntity::class
     ],
-    version = 6,
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -33,7 +43,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         const val DB_NAME = "SalabAccountingDB"
-        const val CURRENT_SCHEMA_VERSION = 6
+        const val CURRENT_SCHEMA_VERSION = 9
         private const val MIGRATION_BACKUP_DIR = "db_migration_backups"
         private const val MAX_MIGRATION_BACKUPS = 3
         private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
@@ -45,7 +55,217 @@ abstract class AppDatabase : RoomDatabase() {
         //         db.execSQL("ALTER TABLE transactions ADD COLUMN exampleCol TEXT NOT NULL DEFAULT ''")
         //     }
         // }
-        val MIGRATIONS: Array<Migration> = emptyArray()
+        // Room Migration 1 (v6 -> v7): Adds item_batches, item_serials & mfg_yield_logs without touching existing tables.
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `item_batches` (
+                        `id` INTEGER NOT NULL,
+                        `firmId` INTEGER NOT NULL,
+                        `itemId` INTEGER NOT NULL,
+                        `itemName` TEXT NOT NULL,
+                        `batchNo` TEXT NOT NULL,
+                        `mfgDate` TEXT NOT NULL,
+                        `expiryDate` TEXT NOT NULL,
+                        `qty` REAL NOT NULL,
+                        `mrp` REAL NOT NULL,
+                        `purchRate` REAL NOT NULL,
+                        `supplierName` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `item_serials` (
+                        `id` INTEGER NOT NULL,
+                        `firmId` INTEGER NOT NULL,
+                        `itemId` INTEGER NOT NULL,
+                        `itemName` TEXT NOT NULL,
+                        `serialNo` TEXT NOT NULL,
+                        `imei2` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `warrantyMonths` INTEGER NOT NULL,
+                        `warrantyExpiry` TEXT NOT NULL,
+                        `partyName` TEXT NOT NULL,
+                        `billNo` TEXT NOT NULL,
+                        `purchaseDate` TEXT NOT NULL,
+                        `saleDate` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mfg_yield_logs` (
+                        `id` INTEGER NOT NULL,
+                        `firmId` INTEGER NOT NULL,
+                        `productionId` INTEGER NOT NULL,
+                        `fgId` INTEGER NOT NULL,
+                        `fgName` TEXT NOT NULL,
+                        `batchDate` TEXT NOT NULL,
+                        `expectedQty` REAL NOT NULL,
+                        `actualGoodQty` REAL NOT NULL,
+                        `wastageQty` REAL NOT NULL,
+                        `scrapQty` REAL NOT NULL,
+                        `scrapValue` REAL NOT NULL,
+                        `byProductName` TEXT NOT NULL,
+                        `byProductQty` REAL NOT NULL,
+                        `byProductValue` REAL NOT NULL,
+                        `note` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        // Room Migration 2 (v7 -> v8): Adds job_work_challans, route_assignments & beat_orders without touching existing tables.
+        val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `job_work_challans` (
+                        `id` INTEGER NOT NULL,
+                        `firmId` INTEGER NOT NULL,
+                        `challanNo` TEXT NOT NULL,
+                        `karigarId` INTEGER NOT NULL,
+                        `karigarName` TEXT NOT NULL,
+                        `karigarGstin` TEXT NOT NULL,
+                        `direction` TEXT NOT NULL,
+                        `natureOfWork` TEXT NOT NULL,
+                        `itemId` INTEGER NOT NULL,
+                        `itemName` TEXT NOT NULL,
+                        `hsn` TEXT NOT NULL,
+                        `unit` TEXT NOT NULL,
+                        `qty` REAL NOT NULL,
+                        `wastageQty` REAL NOT NULL,
+                        `itemValue` REAL NOT NULL,
+                        `pieceRate` REAL NOT NULL,
+                        `jobCharges` REAL NOT NULL,
+                        `challanDate` TEXT NOT NULL,
+                        `dueDate` TEXT NOT NULL,
+                        `assetType` TEXT NOT NULL,
+                        `linkedIssueId` INTEGER NOT NULL,
+                        `note` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `route_assignments` (
+                        `id` INTEGER NOT NULL,
+                        `firmId` INTEGER NOT NULL,
+                        `partyId` INTEGER NOT NULL,
+                        `partyName` TEXT NOT NULL,
+                        `areaRoute` TEXT NOT NULL,
+                        `salesmanName` TEXT NOT NULL,
+                        `visitDay` TEXT NOT NULL,
+                        `targetCollection` REAL NOT NULL,
+                        `visitSeq` INTEGER NOT NULL,
+                        `note` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `beat_orders` (
+                        `id` INTEGER NOT NULL,
+                        `firmId` INTEGER NOT NULL,
+                        `orderNo` TEXT NOT NULL,
+                        `orderDate` TEXT NOT NULL,
+                        `salesmanName` TEXT NOT NULL,
+                        `areaRoute` TEXT NOT NULL,
+                        `partyId` INTEGER NOT NULL,
+                        `partyName` TEXT NOT NULL,
+                        `itemsSummary` TEXT NOT NULL,
+                        `itemsJson` TEXT NOT NULL,
+                        `totalAmount` REAL NOT NULL,
+                        `collectedAmt` REAL NOT NULL,
+                        `payMode` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        // Room Migration 3 (v8 -> v9): Adds project_sites, project_entries & rental_ledgers without touching existing tables.
+        val MIGRATION_8_9: Migration = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `project_sites` (
+                        `id` INTEGER NOT NULL,
+                        `firmId` INTEGER NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `clientName` TEXT NOT NULL,
+                        `location` TEXT NOT NULL,
+                        `budget` REAL NOT NULL,
+                        `contractValue` REAL NOT NULL,
+                        `startDate` TEXT NOT NULL,
+                        `endDate` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `project_entries` (
+                        `id` INTEGER NOT NULL,
+                        `firmId` INTEGER NOT NULL,
+                        `projectId` INTEGER NOT NULL,
+                        `entryType` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `partyName` TEXT NOT NULL,
+                        `amount` REAL NOT NULL,
+                        `entryDate` TEXT NOT NULL,
+                        `payMode` TEXT NOT NULL,
+                        `refNo` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `rental_ledgers` (
+                        `id` INTEGER NOT NULL,
+                        `firmId` INTEGER NOT NULL,
+                        `challanNo` TEXT NOT NULL,
+                        `partyId` INTEGER NOT NULL,
+                        `partyName` TEXT NOT NULL,
+                        `itemId` INTEGER NOT NULL,
+                        `itemName` TEXT NOT NULL,
+                        `unit` TEXT NOT NULL,
+                        `qty` REAL NOT NULL,
+                        `depositAmt` REAL NOT NULL,
+                        `rentRate` REAL NOT NULL,
+                        `rentPeriod` TEXT NOT NULL,
+                        `issueDate` TEXT NOT NULL,
+                        `dueReturnDate` TEXT NOT NULL,
+                        `returnDate` TEXT NOT NULL,
+                        `returnedQty` REAL NOT NULL,
+                        `damagedQty` REAL NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
 
         @Volatile private var INSTANCE: AppDatabase? = null
 

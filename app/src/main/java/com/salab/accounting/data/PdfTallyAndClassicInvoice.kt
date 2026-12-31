@@ -43,6 +43,7 @@ import java.util.zip.ZipOutputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToLong
+import com.salab.accounting.features.upi.UpiQrPdfRenderer
 
 
 // ---------- FORMAT 2: TALLY GRID TAX INVOICE (AYUSH TRADING COMPANY CLASSIC LAYOUT) ----------
@@ -199,17 +200,33 @@ internal fun NativeExportUtils.generateTallyGridInvoicePdf(
         val tSav = lines.sumOf { it.discountAmt } + meta.billDiscAmt
         if (ps.showYouSaved && tSav > 0.01) add("Saved: $cur ${formatIndianNumber(tSav, dec, !ps.amountWithDecimal, grp)}")
     }.joinToString(" | ")
+    val tallyUpiQr = if (includeBankAndSign) {
+        UpiQrPdfRenderer.buildInvoiceQrPayload(
+            context = context,
+            firmUpi = firm.upi,
+            firmName = firm.name,
+            txnType = txn.type,
+            txnNo = txn.no,
+            txnTotal = txn.total,
+            balDue = txn.balDue,
+            forceSkip = hideAmt
+        )
+    } else null
+    val tallyQrSize = if (tallyUpiQr != null) 48f else 0f
+    val tallyQrReserve = if (tallyUpiQr != null) tallyQrSize + 12f else 0f
+    val tallyLeftW = ((declSplitX - leftX) - 14f - tallyQrReserve).coerceAtLeast(140f)
     val declText = if (effectiveTerms.isNotBlank()) effectiveTerms.replace("\n", " ") else "We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct."
-    val declLines = wrapTextToWidth(declText, smallP, (declSplitX - leftX) - 14f, maxLines = 3)
+    val declLines = wrapTextToWidth(declText, smallP, tallyLeftW, maxLines = 3)
     val hasTallyHandover = ps.printReceivedBy || ps.printDeliveredBy || ps.printAcknowledgement
     val tallyCleanNote = AccountingEngine.stripInternalTags(meta.userNote)
     val tallyBottomBankLines = if (includeBankAndSign && (bName.isNotBlank() || bAc.isNotBlank())) {
-        wrapTextToWidth("Bank: $bName | A/C: ${bAc.ifBlank { "-" }} | IFSC: ${bIfsc.ifBlank { "-" }}", smallP, (declSplitX - leftX) - 10f, maxLines = 2)
+        wrapTextToWidth("Bank: $bName | A/C: ${bAc.ifBlank { "-" }} | IFSC: ${bIfsc.ifBlank { "-" }}", smallP, tallyLeftW, maxLines = 2)
     } else if (tallyCleanNote.isNotBlank()) {
-        wrapTextToWidth("Note: $tallyCleanNote", smallP, (declSplitX - leftX) - 10f, maxLines = 2)
+        wrapTextToWidth("Note: $tallyCleanNote", smallP, tallyLeftW, maxLines = 2)
     } else emptyList()
     val declSignH = maxOf(
         82f,
+        tallyQrSize + 20f,
         24f + declLines.size * 10.2f +
             (if (tallyExtra.isNotBlank()) 12f else 0f) +
             (if (hasTallyHandover) 12f else 0f) +
@@ -497,7 +514,7 @@ internal fun NativeExportUtils.generateTallyGridInvoicePdf(
         }
         if (tallyExtra.isNotBlank()) {
             dy += 2f
-            canvas.drawText(wrapTextToWidth(tallyExtra, smallP, (declSplitX - leftX) - 10f, maxLines = 1).firstOrNull().orEmpty(), leftX + 5f, dy, smallP)
+            canvas.drawText(wrapTextToWidth(tallyExtra, smallP, tallyLeftW, maxLines = 1).firstOrNull().orEmpty(), leftX + 5f, dy, smallP)
             dy += 10.5f
         }
         if (hasTallyHandover) {
@@ -515,6 +532,14 @@ internal fun NativeExportUtils.generateTallyGridInvoicePdf(
                 canvas.drawText(ln, leftX + 5f, byB, smallP)
                 byB += 10.0f
             }
+        }
+        if (tallyUpiQr != null) {
+            val qx = declSplitX - tallyQrSize - 6f
+            val qy = y + 6f
+            UpiQrPdfRenderer.drawQrOnCanvas(canvas, tallyUpiQr.matrix, qx, qy, tallyQrSize, quietZoneModules = 2)
+            canvas.drawRect(qx, qy, qx + tallyQrSize, qy + tallyQrSize, thinP)
+            val qrCapP = Paint(smallBoldP).apply { textAlign = Paint.Align.CENTER; textSize = 5.8f }
+            canvas.drawText("Scan & Pay", qx + tallyQrSize / 2f, qy + tallyQrSize + 7.5f, qrCapP)
         }
 
         val forText = "for ${firm.name}"
@@ -740,6 +765,18 @@ internal fun NativeExportUtils.generateClassicInvoicePdf(
     val bIfsc = printingBank?.ifsc?.takeIf { it.isNotBlank() } ?: firm.ifsc
     val hasBankLine = includeBankAndSign && (bName.isNotBlank() || bAc.isNotBlank())
     val hasUpiLine = includeBankAndSign && firm.upi.isNotBlank()
+    val classicUpiQr = if (includeBankAndSign) {
+        UpiQrPdfRenderer.buildInvoiceQrPayload(
+            context = context,
+            firmUpi = firm.upi,
+            firmName = firm.name,
+            txnType = txn.type,
+            txnNo = txn.no,
+            txnTotal = txn.total,
+            balDue = txn.balDue,
+            forceSkip = txn.type == "Delivery Challan" && !AppPrefs.getGeneralSettings(context).printAmountOnChallan
+        )
+    } else null
 
     data class InvMetrics(
         val s: Float,
@@ -1112,20 +1149,29 @@ internal fun NativeExportUtils.generateClassicInvoicePdf(
         }
 
         // Pin Bank/UPI & Signature cleanly near bottom when room permits, else sit right below totals
-        val signAreaHeight = (if (signBmp != null) m.signBoxH + 2f * m.s else 18f * m.s) + 12f * m.s
+        val cQrSize = if (classicUpiQr != null) 46f * m.s else 0f
+        val baseSignH = (if (signBmp != null) m.signBoxH + 2f * m.s else 18f * m.s) + 12f * m.s
+        val signAreaHeight = maxOf(baseSignH, if (classicUpiQr != null) (cQrSize + 12f * m.s) else 0f)
         val minSignTop = y + 4f * m.s
         val pinnedSignTop = (m.footerY - 14f * m.s) - signAreaHeight
         val signTop = if (pinnedSignTop > minSignTop) pinnedSignTop else minSignTop
 
         if (includeBankAndSign) {
+            val cQrOffsetX = if (classicUpiQr != null) (cQrSize + 10f * m.s) else 0f
+            if (classicUpiQr != null) {
+                UpiQrPdfRenderer.drawQrOnCanvas(canvas, classicUpiQr.matrix, leftX, signTop + 1f * m.s, cQrSize, quietZoneModules = 2)
+                canvas.drawRect(leftX, signTop + 1f * m.s, leftX + cQrSize, signTop + 1f * m.s + cQrSize, m.tblBorderP)
+                val qrCapP = Paint(m.smallP).apply { textAlign = Paint.Align.CENTER; textSize = 5.8f * m.s }
+                canvas.drawText("Scan & Pay", leftX + cQrSize / 2f, signTop + cQrSize + 8f * m.s, qrCapP)
+            }
             var bankY = signTop + signAreaHeight - 24f * m.s
             if (hasBankLine) {
                 val bText = "Bank: $bName  |  A/C: ${bAc.ifBlank { "-" }}  |  IFSC: ${bIfsc.ifBlank { "-" }}"
-                canvas.drawText(wrapTextToWidth(bText, m.smallP, contentW - 140f, maxLines = 1).firstOrNull() ?: bText, leftX, bankY, m.smallP)
+                canvas.drawText(wrapTextToWidth(bText, m.smallP, contentW - 140f - cQrOffsetX, maxLines = 1).firstOrNull() ?: bText, leftX + cQrOffsetX, bankY, m.smallP)
                 bankY += 10.5f * m.s
             }
             if (hasUpiLine) {
-                canvas.drawText("UPI: ${firm.upi}".take(54), leftX, bankY, m.smallP)
+                canvas.drawText("UPI: ${firm.upi}".take(48), leftX + cQrOffsetX, bankY, m.smallP)
             }
             if (signBmp != null) {
                 drawBitmapFit(canvas, signBmp, rightX - m.signBoxW, signTop, m.signBoxW, m.signBoxH, centerH = true, centerV = true)
@@ -1228,6 +1274,18 @@ internal fun NativeExportUtils.generateThermalReceiptPdfImpl(context: Context, f
     val isComp = taxCfg.compositeScheme
     val thLogo = if (ps.thermalPrintLogo) FirmMediaStore.loadBitmap(context, firm.id, "logo") else null
     val thSign = if (ps.thermalPrintSign) FirmMediaStore.loadBitmap(context, firm.id, "sign") else null
+    val thUpiQr = if (ps.thermalPrintBank) {
+        UpiQrPdfRenderer.buildInvoiceQrPayload(
+            context = context,
+            firmUpi = firm.upi,
+            firmName = firm.name,
+            txnType = txn.type,
+            txnNo = txn.no,
+            txnTotal = txn.total,
+            balDue = txn.balDue,
+            forceSkip = hideAmt
+        )
+    } else null
     var pdf: PdfDocument? = null
     try {
     val pMeta = party?.let { AppPrefs.getPartyMeta(context, it.id) } ?: PartyExtraMeta()
@@ -1281,7 +1339,7 @@ internal fun NativeExportUtils.generateThermalReceiptPdfImpl(context: Context, f
     }
     val thItemsHeight = thPrepItems.sumOf { (_, nW, db) -> (nW.size * 10.5 + db.first.size * 10.0 + db.second.size * 10.0 + 13.0) }.toInt()
     val extraLineCount = thPartyExtras.sumOf { wrapTextToWidth(it, leftText, innerW, maxLines = 2).size } + thExtraLog.size + thFirmWrapped.size + thAddrWrapped.size + thPartyWrapped.size + thBankWrapped.size + thTermsWrapped.size + thNoteWrapped.size
-    val extraMediaH = (if (thLogo != null) 42 else 0) + (if (thSign != null) 38 else 0)
+    val extraMediaH = (if (thLogo != null) 42 else 0) + (if (thSign != null) 38 else 0) + (if (thUpiQr != null) 98 else 0)
     val extraTaxLines = (if (meta.tcsAmt > 0.0) 11 else 0) + (if (meta.tdsAmt > 0.0) 11 else 0) + (if (meta.billDiscAmt > 0.0) 11 else 0) + (if (txn.extraCharge != 0.0) 11 else 0) + (if (meta.billTaxPct > 0.0) 11 else 0) + (if (thShowPayMode) 12 else 0)
     val height = (280 + extraMediaH + extraTaxLines + thItemsHeight + extraLineCount * 11).coerceAtLeast(330)
     val pdfDoc = PdfDocument()
@@ -1415,6 +1473,15 @@ internal fun NativeExportUtils.generateThermalReceiptPdfImpl(context: Context, f
     thBankWrapped.forEach { ln ->
         y += 11f
         canvas.drawText(ln, width / 2f, y, centerSmall)
+    }
+    if (thUpiQr != null) {
+        val thQrSz = if (width < 200) 64f else 72f
+        val qx = (width - thQrSz) / 2f
+        y += 8f
+        UpiQrPdfRenderer.drawQrOnCanvas(canvas, thUpiQr.matrix, qx, y, thQrSz, quietZoneModules = 2)
+        y += thQrSz + 9f
+        canvas.drawText("Scan & Pay (${firm.upi.take(24)})", width / 2f, y, centerSmall)
+        y += 4f
     }
     thTermsWrapped.forEach { ln ->
         y += 10.5f
