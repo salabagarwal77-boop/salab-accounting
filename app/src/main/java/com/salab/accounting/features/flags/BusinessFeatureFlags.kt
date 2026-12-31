@@ -1,6 +1,21 @@
 package com.salab.accounting.features.flags
 
 import android.content.Context
+import com.salab.accounting.features.attachments.AttachmentPrefs
+import com.salab.accounting.features.barcode.ReorderPrefs
+import com.salab.accounting.features.importcsv.CsvImportPrefs
+import com.salab.accounting.features.gstportal.GstPortalPrefs
+import com.salab.accounting.features.tracking.TrackingPrefs
+import com.salab.accounting.features.fieldops.FieldOpsPrefs
+import com.salab.accounting.features.projects.ProjectAndRentalPrefs
+import com.salab.accounting.features.billingpack.BillingPackPrefs
+import com.salab.accounting.features.billingpack.CreditGuardMode
+import com.salab.accounting.features.pos.PosPrefs
+import com.salab.accounting.features.thermalprint.ThermalPrintPrefs
+import com.salab.accounting.features.drivebackup.DriveBackupPrefs
+import com.salab.accounting.features.security.StaffModePrefs
+import com.salab.accounting.features.upi.UpiQrPrefs
+import com.salab.accounting.features.whatsapp.WhatsAppPrefs
 import com.salab.accounting.ui.AppPrefs
 
 enum class FeaturePreset(
@@ -73,24 +88,21 @@ object BusinessFeatureFlags {
             title = "UPI Dynamic QR on Invoice",
             description = "Exact bill amount wala offline QR print karein",
             category = FeatureCategory.BILLING,
-            isAvailableNow = false,
-            targetPhase = "Phase 124"
+            settingsSection = "invoice_print"
         ),
         FeatureToggleSpec(
             id = "whatsapp_reminders",
             title = "WhatsApp Bill & Reminders",
             description = "1-tap Hindi/Hinglish/English due message",
             category = FeatureCategory.BILLING,
-            isAvailableNow = false,
-            targetPhase = "Phase 124"
+            settingsSection = "general"
         ),
         FeatureToggleSpec(
             id = "quick_pos",
             title = "Quick Retail POS Mode",
             description = "10-sec single-screen cash/UPI counter bill",
             category = FeatureCategory.BILLING,
-            isAvailableNow = false,
-            targetPhase = "Phase 128"
+            settingsSection = "transaction"
         ),
 
         // ---------- INVENTORY & TRACKING ----------
@@ -175,10 +187,18 @@ object BusinessFeatureFlags {
         ),
         FeatureToggleSpec(
             id = "barcode_toggle",
-            title = "Barcode Mode",
-            description = "Bill entry me barcode lookup field show karein",
+            title = "Barcode Scan & Sticker Labels",
+            description = "Camera scan, HID gun & sticker label PDF",
             category = FeatureCategory.INVENTORY,
             settingsSection = "transaction",
+            requiresItemModule = true
+        ),
+        FeatureToggleSpec(
+            id = "auto_reorder",
+            title = "Low-Stock Alert & Auto Reorder",
+            description = "Supplier-wise low stock list & 1-tap PO",
+            category = FeatureCategory.INVENTORY,
+            settingsSection = "item",
             requiresItemModule = true
         ),
         FeatureToggleSpec(
@@ -186,8 +206,7 @@ object BusinessFeatureFlags {
             title = "Batch & Expiry Alerts (30/60/90d)",
             description = "Medical aur FMCG ke liye expiry warning",
             category = FeatureCategory.INVENTORY,
-            isAvailableNow = false,
-            targetPhase = "Phase 132",
+            settingsSection = "item",
             requiresItemModule = true
         ),
         FeatureToggleSpec(
@@ -195,8 +214,7 @@ object BusinessFeatureFlags {
             title = "Serial / IMEI & Warranty",
             description = "Mobile/electronics piece-wise serial tracking",
             category = FeatureCategory.INVENTORY,
-            isAvailableNow = false,
-            targetPhase = "Phase 132",
+            settingsSection = "item",
             requiresItemModule = true
         ),
 
@@ -210,12 +228,19 @@ object BusinessFeatureFlags {
             requiresItemModule = true
         ),
         FeatureToggleSpec(
+            id = "mfg_yield_scrap",
+            title = "Wastage, Scrap & By-Products",
+            description = "Yield %, scrap & by-product recovery credit",
+            category = FeatureCategory.MFG,
+            settingsSection = "item",
+            requiresItemModule = true
+        ),
+        FeatureToggleSpec(
             id = "job_work_karigar",
             title = "Job-Work / Karigar Challan",
-            description = "Issue-receive balance aur piece-rate mazdoori",
+            description = "Issue-receive balance, mazdoori & ITC-04",
             category = FeatureCategory.MFG,
-            isAvailableNow = false,
-            targetPhase = "Phase 133",
+            settingsSection = "item",
             requiresItemModule = true
         ),
 
@@ -285,6 +310,13 @@ object BusinessFeatureFlags {
             settingsSection = "party"
         ),
         FeatureToggleSpec(
+            id = "route_salesman_beat",
+            title = "Routes, Salesman & Beat Sync",
+            description = "Collection sheet PDF & offline beat orders",
+            category = FeatureCategory.WHOLESALE,
+            settingsSection = "party"
+        ),
+        FeatureToggleSpec(
             id = "shipping_addr",
             title = "Separate Shipping Address",
             description = "Billing se alag delivery address print karein",
@@ -296,8 +328,21 @@ object BusinessFeatureFlags {
             title = "Bilty & Bill Photo Attach",
             description = "LR/purchase bill photo entry ke saath save",
             category = FeatureCategory.WHOLESALE,
-            isAvailableNow = false,
-            targetPhase = "Phase 125"
+            settingsSection = "transaction"
+        ),
+        FeatureToggleSpec(
+            id = "credit_limit_guard",
+            title = "Credit Limit & Overdue Guard",
+            description = "Limit ya overdue din cross hone par alert / PIN lock",
+            category = FeatureCategory.WHOLESALE,
+            settingsSection = "transaction"
+        ),
+        FeatureToggleSpec(
+            id = "recurring_bills",
+            title = "Recurring / Repeat Bills",
+            description = "Monthly / weekly auto-repeat bill templates",
+            category = FeatureCategory.BILLING,
+            settingsSection = "transaction"
         ),
 
         // ---------- CASH, ASSETS & TAX ----------
@@ -312,6 +357,13 @@ object BusinessFeatureFlags {
             id = "hsn_sac",
             title = "HSN / SAC Codes",
             description = "Invoice aur HSN summary me code column",
+            category = FeatureCategory.FINANCE,
+            settingsSection = "taxes_gst"
+        ),
+        FeatureToggleSpec(
+            id = "gst_portal_json",
+            title = "GST Portal JSON (GSTR-1 / e-Way / e-Inv)",
+            description = "Offline GSTN/NIC JSON exports & TDS/RCM hub",
             category = FeatureCategory.FINANCE,
             settingsSection = "taxes_gst"
         ),
@@ -348,42 +400,44 @@ object BusinessFeatureFlags {
             title = "Project / Site / Vehicle P&L",
             description = "Site ya gadi-wise income aur kharcha report",
             category = FeatureCategory.FINANCE,
-            isAvailableNow = false,
-            targetPhase = "Phase 134"
+            settingsSection = "general"
         ),
         FeatureToggleSpec(
             id = "rental_ledger",
             title = "Returnable Rental Ledger",
             description = "Tent, shuttering aur jar/cylinder tracking",
             category = FeatureCategory.FINANCE,
-            isAvailableNow = false,
-            targetPhase = "Phase 134"
+            settingsSection = "general"
         ),
 
         // ---------- PRINT, BACKUP & SECURITY ----------
         FeatureToggleSpec(
             id = "drive_auto_backup",
-            title = "Google Drive Auto Backup",
-            description = "Personal Drive folder me daily silent backup",
+            title = "Encrypted & Cloud Folder Backup",
+            description = "AES-256 encrypted .salabenc & SAF folder sync",
             category = FeatureCategory.PRINT_SEC,
-            isAvailableNow = false,
-            targetPhase = "Phase 126"
+            settingsSection = "general"
         ),
         FeatureToggleSpec(
             id = "staff_pin_mode",
             title = "Staff PIN & Hide Profit Mode",
             description = "Staff ko cost, margin, delete aur settings hide",
             category = FeatureCategory.PRINT_SEC,
-            isAvailableNow = false,
-            targetPhase = "Phase 126"
+            settingsSection = "general"
         ),
         FeatureToggleSpec(
             id = "bt_thermal_print",
             title = "Bluetooth Thermal Print (58/80mm)",
             description = "Direct ESC/POS printer se instant bill print",
             category = FeatureCategory.PRINT_SEC,
-            isAvailableNow = false,
-            targetPhase = "Phase 128"
+            settingsSection = "invoice_print"
+        ),
+        FeatureToggleSpec(
+            id = "bulk_csv_import",
+            title = "Bulk CSV / Excel Import",
+            description = "Parties, Items & Opening Stock 1-tap import",
+            category = FeatureCategory.PRINT_SEC,
+            settingsSection = "general"
         )
     )
 
@@ -437,6 +491,25 @@ object BusinessFeatureFlags {
             "loyalty_points" -> pty.loyaltyPointsEnabled
             "party_grouping" -> pty.partyGroupingEnabled
             "shipping_addr" -> pty.shippingAddressEnabled
+            "upi_qr_invoice" -> UpiQrPrefs.isEnabled(context)
+            "whatsapp_reminders" -> WhatsAppPrefs.isEnabled(context)
+            "photo_attachments" -> AttachmentPrefs.isEnabled(context)
+            "drive_auto_backup" -> DriveBackupPrefs.isFeatureEnabled(context)
+            "staff_pin_mode" -> StaffModePrefs.isFeatureEnabled(context)
+            "credit_limit_guard" -> BillingPackPrefs.getCreditGuardMode(context) != CreditGuardMode.OFF
+            "recurring_bills" -> BillingPackPrefs.isRecurringEnabled(context)
+            "quick_pos" -> PosPrefs.isEnabled(context)
+            "bt_thermal_print" -> ThermalPrintPrefs.isFeatureEnabled(context)
+            "auto_reorder" -> ReorderPrefs.isEnabled(context)
+            "bulk_csv_import" -> CsvImportPrefs.isEnabled(context)
+            "gst_portal_json" -> GstPortalPrefs.isEnabled(context)
+            "batch_expiry_alerts" -> TrackingPrefs.isBatchExpiryEnabled(context)
+            "serial_imei" -> TrackingPrefs.isSerialImeiEnabled(context)
+            "mfg_yield_scrap" -> TrackingPrefs.isMfgYieldEnabled(context)
+            "job_work_karigar" -> FieldOpsPrefs.isJobWorkEnabled(context)
+            "route_salesman_beat" -> FieldOpsPrefs.isRouteBeatEnabled(context)
+            "project_pnl" -> ProjectAndRentalPrefs.isProjectPnlEnabled(context)
+            "rental_ledger" -> ProjectAndRentalPrefs.isRentalLedgerEnabled(context)
             else -> false
         }
     }
@@ -479,6 +552,25 @@ object BusinessFeatureFlags {
             "loyalty_points" -> AppPrefs.setPartySettings(context, AppPrefs.getPartySettings(context).copy(loyaltyPointsEnabled = enabled))
             "party_grouping" -> AppPrefs.setPartySettings(context, AppPrefs.getPartySettings(context).copy(partyGroupingEnabled = enabled))
             "shipping_addr" -> AppPrefs.setPartySettings(context, AppPrefs.getPartySettings(context).copy(shippingAddressEnabled = enabled))
+            "upi_qr_invoice" -> UpiQrPrefs.setEnabled(context, enabled)
+            "whatsapp_reminders" -> WhatsAppPrefs.setEnabled(context, enabled)
+            "photo_attachments" -> AttachmentPrefs.setEnabled(context, enabled)
+            "drive_auto_backup" -> DriveBackupPrefs.setFeatureEnabled(context, enabled)
+            "staff_pin_mode" -> StaffModePrefs.setFeatureEnabled(context, enabled)
+            "credit_limit_guard" -> BillingPackPrefs.setCreditGuardMode(context, if (enabled) CreditGuardMode.WARN else CreditGuardMode.OFF)
+            "recurring_bills" -> BillingPackPrefs.setRecurringEnabled(context, enabled)
+            "quick_pos" -> PosPrefs.setEnabled(context, enabled)
+            "bt_thermal_print" -> ThermalPrintPrefs.setFeatureEnabled(context, enabled)
+            "auto_reorder" -> ReorderPrefs.setEnabled(context, enabled)
+            "bulk_csv_import" -> CsvImportPrefs.setEnabled(context, enabled)
+            "gst_portal_json" -> GstPortalPrefs.setEnabled(context, enabled)
+            "batch_expiry_alerts" -> TrackingPrefs.setBatchExpiryEnabled(context, enabled)
+            "serial_imei" -> TrackingPrefs.setSerialImeiEnabled(context, enabled)
+            "mfg_yield_scrap" -> TrackingPrefs.setMfgYieldEnabled(context, enabled)
+            "job_work_karigar" -> FieldOpsPrefs.setJobWorkEnabled(context, enabled)
+            "route_salesman_beat" -> FieldOpsPrefs.setRouteBeatEnabled(context, enabled)
+            "project_pnl" -> ProjectAndRentalPrefs.setProjectPnlEnabled(context, enabled)
+            "rental_ledger" -> ProjectAndRentalPrefs.setRentalLedgerEnabled(context, enabled)
         }
         if (markCustom) {
             setActivePresetInternal(context, FeaturePreset.CUSTOM)
@@ -510,6 +602,11 @@ object BusinessFeatureFlags {
 
         when (preset) {
             FeaturePreset.WHOLESALE -> {
+                AttachmentPrefs.setEnabled(context, true)
+                FieldOpsPrefs.setRouteBeatEnabled(context, true)
+                ReorderPrefs.setEnabled(context, true)
+                BillingPackPrefs.setCreditGuardMode(context, CreditGuardMode.WARN)
+                BillingPackPrefs.setRecurringEnabled(context, true)
                 AppPrefs.setItemSettings(
                     context,
                     curItm.copy(
@@ -559,6 +656,10 @@ object BusinessFeatureFlags {
             }
 
             FeaturePreset.RETAIL -> {
+                AttachmentPrefs.setEnabled(context, true)
+                ReorderPrefs.setEnabled(context, true)
+                PosPrefs.setEnabled(context, true)
+                ThermalPrintPrefs.setFeatureEnabled(context, true)
                 AppPrefs.setItemSettings(
                     context,
                     curItm.copy(
@@ -608,6 +709,10 @@ object BusinessFeatureFlags {
             }
 
             FeaturePreset.FACTORY -> {
+                AttachmentPrefs.setEnabled(context, true)
+                FieldOpsPrefs.setJobWorkEnabled(context, true)
+                TrackingPrefs.setMfgYieldEnabled(context, true)
+                ReorderPrefs.setEnabled(context, true)
                 AppPrefs.setItemSettings(
                     context,
                     curItm.copy(
@@ -657,6 +762,9 @@ object BusinessFeatureFlags {
             }
 
             FeaturePreset.SERVICE -> {
+                AttachmentPrefs.setEnabled(context, false)
+                ReorderPrefs.setEnabled(context, false)
+                BillingPackPrefs.setRecurringEnabled(context, true)
                 AppPrefs.setItemSettings(
                     context,
                     curItm.copy(
@@ -706,6 +814,19 @@ object BusinessFeatureFlags {
             }
 
             FeaturePreset.ALL -> {
+                AttachmentPrefs.setEnabled(context, true)
+                ProjectAndRentalPrefs.setProjectPnlEnabled(context, true)
+                ProjectAndRentalPrefs.setRentalLedgerEnabled(context, true)
+                FieldOpsPrefs.setJobWorkEnabled(context, true)
+                FieldOpsPrefs.setRouteBeatEnabled(context, true)
+                TrackingPrefs.setBatchExpiryEnabled(context, true)
+                TrackingPrefs.setSerialImeiEnabled(context, true)
+                TrackingPrefs.setMfgYieldEnabled(context, true)
+                ReorderPrefs.setEnabled(context, true)
+                PosPrefs.setEnabled(context, true)
+                ThermalPrintPrefs.setFeatureEnabled(context, true)
+                DriveBackupPrefs.setFeatureEnabled(context, true)
+                StaffModePrefs.setFeatureEnabled(context, true)
                 AppPrefs.setItemSettings(
                     context,
                     curItm.copy(
@@ -766,6 +887,8 @@ object BusinessFeatureFlags {
 
             FeaturePreset.CUSTOM -> Unit
         }
+        UpiQrPrefs.setEnabled(context, true)
+        WhatsAppPrefs.setEnabled(context, true)
         setActivePresetInternal(context, preset)
     }
 
