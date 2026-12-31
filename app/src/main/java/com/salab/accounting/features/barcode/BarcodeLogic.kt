@@ -198,7 +198,12 @@ object BarcodeLogic {
             for (k in 0 until 7) {
                 d += abs(runs[start + k] * inv - (pat[k] - '0'))
             }
-            return d <= 2.6
+            if (d > 2.6) return false
+            // Prevent false STOP matches on symbols like 'O', '@', '2', '6', '[', 'o' followed by a 1..4X bar.
+            // A real Code-128 STOP bar is either the last run or followed by a wide quiet-zone space (>= 4.5X).
+            if (start + 7 == runs.size) return true
+            val moduleWidth = tot.toDouble() / 13.0
+            return runs[start + 7] >= moduleWidth * 4.5
         }
 
         var start = 0
