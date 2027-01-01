@@ -29,6 +29,22 @@ data class EncodedBarcode(
     val modules: BooleanArray
 )
 
+data class BarcodeVariantCandidate(
+    val name: String,
+    val barcode: String = ""
+)
+
+data class BarcodeItemCandidate(
+    val itemId: Long,
+    val itemCode: String = "",
+    val variants: List<BarcodeVariantCandidate> = emptyList()
+)
+
+data class BarcodeScanMatch(
+    val itemId: Long,
+    val variantName: String = ""
+)
+
 /**
  * Pure-JVM ISO/IEC 15417 Code-128B & ISO/IEC 15420 EAN-13 encoder + lightweight 1D scanline decoder.
  * Zero external libraries & zero Android dependencies — works completely offline & testable in JUnit.
@@ -84,6 +100,54 @@ object BarcodeLogic {
         val body9 = (abs(itemId) % 1_000_000_000L).toString().padStart(9, '0')
         val first12 = "200$body9"
         return "$first12${computeEan13CheckDigit(first12)}"
+    }
+
+    fun generateVariantEan13(itemId: Long, variantName: String, avoidCodes: Set<String> = emptySet()): String {
+        val seedText = "${abs(itemId)}::${variantName.trim().lowercase(Locale.US)}"
+        var h = 2166136261L
+        for (ch in seedText) { h = h xor ch.code.toLong(); h = (h * 16777619L) and 0xFFFFFFFFL }
+        var num = h % 1_000_000_000L
+        repeat(500) {
+            val body9 = num.toString().padStart(9, '0')
+            val first12 = "201$body9"
+            val cand = "$first12${computeEan13CheckDigit(first12)}"
+            if (cand !in avoidCodes) return cand
+            num = (num + 1L) % 1_000_000_000L
+        }
+        val b9 = (num % 1_000_000_000L).toString().padStart(9, '0')
+        return "201$b9${computeEan13CheckDigit("201$b9")}"
+    }
+
+    fun effectiveItemBarcode(itemId: Long, savedCode: String): String = savedCode.trim().ifBlank { generateInternalEan13(itemId) }
+
+    fun resolveItemOrVariantBarcodeMatch(scannedRaw: String, candidates: List<BarcodeItemCandidate>): BarcodeScanMatch? {
+        val q = scannedRaw.trim()
+        if (q.isEmpty()) return null
+        for (item in candidates) for (v in item.variants) {
+            val vb = v.barcode.trim()
+            if (vb.isNotEmpty() && vb.equals(q, ignoreCase = true)) return BarcodeScanMatch(item.itemId, v.name)
+        }
+        for (item in candidates) {
+            val ic = item.itemCode.trim()
+            if (ic.isNotEmpty() && ic.equals(q, ignoreCase = true)) return BarcodeScanMatch(item.itemId, "")
+        }
+        for (item in candidates) {
+            val used = HashSet<String>()
+            item.itemCode.trim().takeIf { it.isNotEmpty() }?.let { used.add(it) }
+            for (v in item.variants) {
+                val vb = v.barcode.trim()
+                if (vb.isNotEmpty()) used.add(vb)
+                else {
+                    val gen = generateVariantEan13(item.itemId, v.name, used); used.add(gen)
+                    if (gen.equals(q, ignoreCase = true)) return BarcodeScanMatch(item.itemId, v.name)
+                }
+            }
+        }
+        for (item in candidates) if (item.itemCode.trim().isEmpty()) {
+            val gen = generateInternalEan13(item.itemId)
+            if (gen.equals(q, ignoreCase = true)) return BarcodeScanMatch(item.itemId, "")
+        }
+        return null
     }
 
     fun encodeAuto(raw: String): EncodedBarcode? {
