@@ -47,7 +47,8 @@ data class SizeVariant(
     val stock: Double = 0.0,
     val rate: Double = 0.0,
     val wholeRate: Double = 0.0,
-    val remark: String? = null
+    val remark: String? = null,
+    val barcode: String? = null
 )
 
 fun parseVariants(json: String): List<SizeVariant> {

@@ -139,7 +139,7 @@ fun AddEditItemDialog(
                         val oldVars = existing?.let { parseVariants(it.variantsJson) } ?: emptyList()
                         val newVars = rawVarNames.map { sz ->
                             val prev = oldVars.find { it.name.equals(sz, ignoreCase = true) }
-                            SizeVariant(name = sz, stock = prev?.stock ?: 0.0, rate = prev?.rate ?: parsedSale, wholeRate = prev?.wholeRate ?: 0.0, remark = prev?.remark)
+                            SizeVariant(name = sz, stock = prev?.stock ?: 0.0, rate = prev?.rate ?: parsedSale, wholeRate = prev?.wholeRate ?: 0.0, remark = prev?.remark, barcode = prev?.barcode)
                         }
                         val totalStock = if (newVars.isNotEmpty()) newVars.sumOf { it.stock } else (AccountingEngine.parseFiniteDoubleOrNull(stockText) ?: 0.0)
                         onSave(

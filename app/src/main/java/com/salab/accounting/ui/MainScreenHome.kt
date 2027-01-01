@@ -54,6 +54,7 @@ import com.salab.accounting.features.tracking.TrackingPrefs
 import com.salab.accounting.features.fieldops.FieldOpsPrefs
 import com.salab.accounting.features.fieldops.JobWorkBalanceCalculator
 import com.salab.accounting.features.fieldops.JobWorkChallanInput
+import com.salab.accounting.features.fieldops.JobWorkLinesCodec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -624,7 +625,7 @@ internal fun MainScreenHome(
                         val jobWorkOverdueCount = remember(isSearching, data.jobWorkChallans, todayDateStr, st.featureRefreshTick) {
                             if (!isSearching && itemCfgMain.enableItem && FieldOpsPrefs.isJobWorkEnabled(context) && data.jobWorkChallans.isNotEmpty()) {
                                 val jInputs = data.jobWorkChallans.map { c ->
-                                    JobWorkChallanInput(c.id, c.challanNo, c.karigarId, c.karigarName, c.karigarGstin, c.direction, c.natureOfWork, c.itemId, c.itemName, c.hsn, c.unit, c.qty, c.wastageQty, c.itemValue, c.pieceRate, c.jobCharges, c.challanDate, c.dueDate, c.assetType, c.linkedIssueId)
+                                    JobWorkChallanInput(c.id, c.challanNo, c.karigarId, c.karigarName, c.karigarGstin, c.direction, c.natureOfWork, c.itemId, c.itemName, c.hsn, c.unit, c.qty, c.wastageQty, c.itemValue, c.pieceRate, c.jobCharges, c.challanDate, c.dueDate, c.assetType, c.linkedIssueId, JobWorkLinesCodec.parseLines(c.note))
                                 }
                                 JobWorkBalanceCalculator.computeItc04Summary(jInputs, todayDateStr).overdueIssues.size
                             } else 0

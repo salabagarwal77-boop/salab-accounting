@@ -47,7 +47,10 @@ import com.salab.accounting.ui.theme.*
 import com.salab.accounting.features.billingpack.CompoundUnitHelper
 import com.salab.accounting.features.billingpack.LastRateMemory
 import com.salab.accounting.features.billingpack.SaleHistoryCandidate
+import com.salab.accounting.features.barcode.BarcodeItemCandidate
+import com.salab.accounting.features.barcode.BarcodeLogic
 import com.salab.accounting.features.barcode.BarcodeScannerSheet
+import com.salab.accounting.features.barcode.BarcodeVariantCandidate
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.round
@@ -803,8 +806,10 @@ fun AddItemToBillScreen(
                         }
                     }
                     if (txnSettings.barcodeScanning) {
-                        matchedItem?.takeIf { it.code.isNotBlank() }?.let { mi ->
-                            Text("Barcode / Item Code: ${mi.code}", fontSize = 11.sp, color = BrandBlue, fontWeight = FontWeight.Medium)
+                        matchedItem?.let { mi ->
+                            val selVarObj = variantQtyMap.entries.firstOrNull { it.value > 0.0 }?.key?.let { vNm -> itemVariants.find { it.name.equals(vNm, true) } }
+                            val activeBc = selVarObj?.barcode?.trim()?.takeIf { it.isNotEmpty() } ?: mi.code.trim()
+                            if (activeBc.isNotEmpty()) Text("${if (selVarObj != null && !selVarObj.barcode.isNullOrBlank()) "Barcode (${selVarObj.name})" else "Barcode / Item Code"}: $activeBc", fontSize = 11.sp, color = BrandBlue, fontWeight = FontWeight.Medium)
                         }
                     }
                     matchedItem?.takeIf { txnSettings.displayPurchasePrice && it.purchRate > 0.0 }?.let { mi ->
@@ -1172,28 +1177,20 @@ fun AddItemToBillScreen(
             title = "Scan Item Barcode",
             onCodeScanned = { codeScanned ->
                 showBarcodeScanner = false
-                val hit = items.find { it.code.equals(codeScanned, ignoreCase = true) }
-                if (hit != null) {
-                    matchedItem = hit
-                    itemNameText = hit.name
-                    unit = hit.unit.ifBlank { "Pcs" }
-                    rateText = fmtCleanNum(defaultRateFor(hit))
-                    gstText = if (gstActive) fmtCleanNum(hit.gst) else "0"
-                    hsnText = if (taxCfg.hsnSacEnabled && gstActive) hit.hsn else ""
-                    val iMeta = AppPrefs.getItemMeta(context, hit.id)
-                    withTax = if (type.startsWith("Purchase")) iMeta.purchTaxIncl else iMeta.saleTaxIncl
+                val candidates = items.map { itm -> BarcodeItemCandidate(itm.id, itm.code, parseVariants(itm.variantsJson).map { v -> BarcodeVariantCandidate(v.name, v.barcode.orEmpty()) }) }
+                val match = BarcodeLogic.resolveItemOrVariantBarcodeMatch(codeScanned, candidates)
+                val hit = match?.let { m -> items.find { it.id == m.itemId } }
+                if (hit != null && match != null) {
+                    val vars = parseVariants(hit.variantsJson); val matchedVar = match.variantName.takeIf { it.isNotBlank() }?.let { vn -> vars.find { it.name.equals(vn, true) } }
+                    matchedItem = hit; itemNameText = hit.name; unit = hit.unit.ifBlank { "Pcs" }
+                    val vRate = when { matchedVar != null && matchedVar.rate > 0.0 -> matchedVar.rate; matchedVar != null && matchedVar.wholeRate > 0.0 -> matchedVar.wholeRate; else -> defaultRateFor(hit) }
+                    rateText = fmtCleanNum(vRate); gstText = if (gstActive) fmtCleanNum(hit.gst) else "0"; hsnText = if (taxCfg.hsnSacEnabled && gstActive) hit.hsn else ""
+                    val iMeta = AppPrefs.getItemMeta(context, hit.id); withTax = if (type.startsWith("Purchase")) iMeta.purchTaxIncl else iMeta.saleTaxIncl
                     if (iMeta.discOnSalePct > 0.0 && type.startsWith("Sale")) discPctText = fmtCleanNum(iMeta.discOnSalePct)
-                    variantQtyMap.clear()
-                    variantQtyTextMap.clear()
-                    customSizeNames.clear()
-                    val hasV = parseVariants(hit.variantsJson).isNotEmpty()
-                    qtyText = if (hasV) "0" else "1"
-                    totalAmountText = ""
-                    totalAdjustMsg = ""
-                    freeVariantName = ""
-                    description = updateDescriptionWithVariantQtys(description, emptyMap())
-                    itemDropdownExpanded = false
-                    Toast.makeText(context, "Matched: ${hit.name}", Toast.LENGTH_SHORT).show()
+                    variantQtyMap.clear(); variantQtyTextMap.clear(); customSizeNames.clear()
+                    if (matchedVar != null) { variantQtyMap[matchedVar.name] = 1.0; variantQtyTextMap[matchedVar.name] = "1"; qtyText = "1"; description = updateDescriptionWithVariantQtys(description, mapOf(matchedVar.name to 1.0)); Toast.makeText(context, "Matched: ${hit.name} (${matchedVar.name})", Toast.LENGTH_SHORT).show() }
+                    else { qtyText = if (vars.isNotEmpty()) "0" else "1"; description = updateDescriptionWithVariantQtys(description, emptyMap()); Toast.makeText(context, "Matched: ${hit.name}", Toast.LENGTH_SHORT).show() }
+                    totalAmountText = ""; totalAdjustMsg = ""; freeVariantName = ""; itemDropdownExpanded = false
                 } else {
                     itemNameText = codeScanned
                     itemDropdownExpanded = true

@@ -53,7 +53,8 @@ private data class EditableVariantRow(
     val stockText: String,
     val rateText: String,
     val wholeRate: Double = 0.0,
-    val remark: String? = null
+    val remark: String? = null,
+    val barcode: String = ""
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,8 +85,10 @@ fun ItemEditorScreen(
         )
     }
     var name by remember(existing?.id) { mutableStateOf(existing?.name ?: "") }
+    val draftItemId = remember(existing?.id) { existing?.id ?: AccountingEngine.nextId() }
     var code by remember(existing?.id) { mutableStateOf(existing?.code ?: "") }
     var showItemBarcodeScanner by remember { mutableStateOf(false) }
+    var scanningVariantIdx by remember { mutableStateOf<Int?>(null) }
     var hsn by remember(existing?.id) { mutableStateOf(existing?.hsn ?: "") }
     var description by remember(existing?.id) { mutableStateOf(existingMeta.description) }
     var batchTracking by remember(existing?.id) { mutableStateOf(existingMeta.batchTracking) }
@@ -137,7 +140,8 @@ fun ItemEditorScreen(
                             stockText = fmtItemNum(v.stock),
                             rateText = if (v.rate > 0.0) fmtItemNum(v.rate) else "",
                             wholeRate = v.wholeRate,
-                            remark = v.remark
+                            remark = v.remark,
+                            barcode = v.barcode.orEmpty()
                         )
                     )
                 }
@@ -155,7 +159,7 @@ fun ItemEditorScreen(
             Toast.makeText(context, "Item Name enter karein", Toast.LENGTH_SHORT).show()
             return null
         }
-        val itemId = existing?.id ?: AccountingEngine.nextId()
+        val itemId = draftItemId
         val parsedSaleR = if (saleRateText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(saleRateText)
         val parsedWholeR = if (wholeRateText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(wholeRateText)
         val parsedPurchR = if (purchRateText.isBlank()) 0.0 else AccountingEngine.parseFiniteDoubleOrNull(purchRateText)
@@ -205,7 +209,8 @@ fun ItemEditorScreen(
                     stock = authoritativeStock,
                     rate = AccountingEngine.parseFiniteDoubleOrNull(vr.rateText) ?: saleR,
                     wholeRate = vr.wholeRate,
-                    remark = vr.remark
+                    remark = vr.remark,
+                    barcode = vr.barcode.trim().ifBlank { null }
                 )
             }
         val totalStock = if (cleanVariants.isNotEmpty()) cleanVariants.sumOf { it.stock } else (AccountingEngine.parseFiniteDoubleOrNull(stockText) ?: 0.0)
@@ -436,13 +441,11 @@ fun ItemEditorScreen(
                                 IconButton(onClick = { showItemBarcodeScanner = true }) {
                                     Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan Barcode", tint = BrandBlue)
                                 }
-                                TextButton(onClick = {
-                                    val seedId = existing?.id ?: (System.currentTimeMillis() % 1_000_000_000L)
-                                    code = BarcodeLogic.generateInternalEan13(seedId)
-                                }) {
+                                TextButton(onClick = { code = BarcodeLogic.generateInternalEan13(draftItemId) }) {
                                     Text("Auto EAN", color = BrandBlue, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                                 }
                             }
+                            if (hasVariants) Text("Har size/variant ka alag EAN barcode set karne ke liye Variants tab kholein.", fontSize = 10.5.sp, color = TextMuted)
                             if (itemCfg.itemCategoryEnabled) {
                                 OutlinedTextField(
                                     value = categoryText,
@@ -791,13 +794,26 @@ fun ItemEditorScreen(
                                             color = SuccessGreen
                                         )
                                         if (existing != null) {
-                                            Text(
-                                                "Existing variant stock locked hai — badalne ke liye Item Details → Adjust Stock ya Opening Adj Voucher use karein.",
-                                                fontSize = 10.5.sp,
-                                                color = TextMuted
-                                            )
+                                            Text("Existing variant stock locked hai — badalne ke liye Item Details → Adjust Stock ya Opening Adj Voucher use karein.", fontSize = 10.5.sp, color = TextMuted)
                                         }
                                     }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Variant-wise Barcode / EAN-13", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextDark)
+                                    TextButton(contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), onClick = {
+                                        val used = HashSet<String>()
+                                        code.trim().takeIf { it.isNotEmpty() }?.let { used.add(it) }
+                                        variantRows.forEach { r -> r.barcode.trim().takeIf { it.isNotEmpty() }?.let { used.add(it) } }
+                                        var filled = 0
+                                        for (i in variantRows.indices) {
+                                            val vrItem = variantRows[i]
+                                            if (vrItem.name.trim().isNotEmpty() && vrItem.barcode.trim().isEmpty()) {
+                                                val gen = BarcodeLogic.generateVariantEan13(draftItemId, vrItem.name, used); used.add(gen)
+                                                variantRows[i] = vrItem.copy(barcode = gen); filled++
+                                            }
+                                        }
+                                        Toast.makeText(context, if (filled > 0) "$filled variant(s) ka Auto EAN ban gaya — Save dabayein" else "Sabhi variants me pehle se barcode hai", Toast.LENGTH_SHORT).show()
+                                    }) { Icon(Icons.Default.QrCode2, null, tint = BrandBlue, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Auto EAN (All)", color = BrandBlue, fontWeight = FontWeight.Bold, fontSize = 11.5.sp) }
                                 }
                                 variantRows.forEachIndexed { idx, vr ->
                                     Surface(
@@ -848,6 +864,20 @@ fun ItemEditorScreen(
                                                 ) {
                                                     Icon(Icons.Default.Delete, contentDescription = "Delete Variant", tint = SaleRed, modifier = Modifier.size(18.dp))
                                                 }
+                                            }
+                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                OutlinedTextField(value = vr.barcode, onValueChange = { variantRows[idx] = vr.copy(barcode = it) }, label = { Text("Barcode / EAN") }, placeholder = { Text("Auto / Scan", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.weight(1f))
+                                                IconButton(modifier = Modifier.size(38.dp), onClick = { scanningVariantIdx = idx }) { Icon(Icons.Default.QrCodeScanner, "Scan Variant Barcode", tint = BrandBlue, modifier = Modifier.size(19.dp)) }
+                                                TextButton(contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), onClick = {
+                                                    val vNm = vr.name.trim()
+                                                    if (vNm.isEmpty()) Toast.makeText(context, "Pehle variant name likhein", Toast.LENGTH_SHORT).show()
+                                                    else {
+                                                        val used = HashSet<String>()
+                                                        code.trim().takeIf { it.isNotEmpty() }?.let { used.add(it) }
+                                                        variantRows.forEachIndexed { j, r -> if (j != idx) r.barcode.trim().takeIf { it.isNotEmpty() }?.let { used.add(it) } }
+                                                        variantRows[idx] = vr.copy(barcode = BarcodeLogic.generateVariantEan13(draftItemId, vNm, used))
+                                                    }
+                                                }) { Text("EAN", color = BrandBlue, fontWeight = FontWeight.Bold, fontSize = 11.sp) }
                                             }
                                             if (existing != null && vr.name.isNotBlank()) {
                                                 val vBomCount = itemBoms.count { it.variantName.equals(vr.name.trim(), true) }
@@ -945,6 +975,11 @@ fun ItemEditorScreen(
         )
     }
 
+    scanningVariantIdx?.let { vIdx ->
+        val vrTarget = variantRows.getOrNull(vIdx)
+        if (vrTarget != null) BarcodeScannerSheet(title = "Scan Barcode (${vrTarget.name.ifBlank { "Variant" }})", onCodeScanned = { scanned -> variantRows[vIdx] = vrTarget.copy(barcode = scanned); scanningVariantIdx = null; Toast.makeText(context, "Variant barcode captured: $scanned", Toast.LENGTH_SHORT).show() }, onDismiss = { scanningVariantIdx = null })
+        else scanningVariantIdx = null
+    }
     if (showItemBarcodeScanner) {
         BarcodeScannerSheet(
             title = "Scan Item Barcode",

@@ -858,7 +858,8 @@ internal fun MainScreenDialogs(
         BarcodeLabelDialog(
             firm = activeFirm,
             items = items,
-            onDismiss = { st.showBarcodeLabelDialog = false }
+            onDismiss = { st.showBarcodeLabelDialog = false },
+            onPersistAutoCodes = { updated -> dao.insertItems(updated) }
         )
     }
 
