@@ -272,11 +272,52 @@ object JobWorkBalanceCalculator {
         challans: List<JobWorkChallanInput>,
         todayIso: String
     ): Itc04Summary {
-        var sentCnt = 0; var sentQty = 0.0; var sentVal = 0.0
-        var recCnt = 0; var recQty = 0.0; var recWaste = 0.0; var recVal = 0.0
+        var sentCnt = 0
+        var sentQty = 0.0
+        var sentVal = 0.0
+        var recCnt = 0
+        var recQty = 0.0
+        var recWaste = 0.0
+        var recVal = 0.0
         var totalChg = 0.0
         val receivedByIssue = HashMap<Long, Double>()
-        val unused =         return Itc04Summary(
+
+        challans.forEach { c ->
+            val expLines = JobWorkLinesCodec.expandChallanLines(c)
+            if (c.direction.equals("Receive", ignoreCase = true)) {
+                recCnt++
+                var settledOnChallan = 0.0
+                expLines.forEach { ln ->
+                    val q = ln.qty.coerceAtLeast(0.0)
+                    val w = ln.wastageQty.coerceAtLeast(0.0)
+                    recQty += q
+                    recWaste += w
+                    recVal += ln.itemValue.coerceAtLeast(0.0)
+                    totalChg += computeEffectiveCharges(q, ln.pieceRate, ln.jobCharges)
+                    settledOnChallan += q + w
+                }
+                if (c.linkedIssueId > 0L) {
+                    receivedByIssue[c.linkedIssueId] = (receivedByIssue[c.linkedIssueId] ?: 0.0) + settledOnChallan
+                }
+            } else {
+                sentCnt++
+                expLines.forEach { ln ->
+                    sentQty += ln.qty.coerceAtLeast(0.0)
+                    sentVal += ln.itemValue.coerceAtLeast(0.0)
+                }
+            }
+        }
+
+        val overdue = challans.filter { c ->
+            if (c.direction.equals("Receive", ignoreCase = true)) return@filter false
+            val issuedTotal = JobWorkLinesCodec.expandChallanLines(c).sumOf { it.qty.coerceAtLeast(0.0) }
+            val settled = receivedByIssue[c.id] ?: 0.0
+            if (settled >= issuedTotal - 0.005) return@filter false
+            val elapsed = FieldOpsDateMath.daysBetween(c.challanDate, todayIso) ?: return@filter false
+            elapsed > itc04LimitDays(c.assetType)
+        }
+
+        return Itc04Summary(
             sentCount = sentCnt,
             sentQty = r2(sentQty),
             sentValue = r2(sentVal),
