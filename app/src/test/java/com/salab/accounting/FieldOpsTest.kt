@@ -4,6 +4,8 @@ import com.salab.accounting.features.fieldops.BeatOrderSyncCodec
 import com.salab.accounting.features.fieldops.BeatOrderSyncItem
 import com.salab.accounting.features.fieldops.JobWorkBalanceCalculator
 import com.salab.accounting.features.fieldops.JobWorkChallanInput
+import com.salab.accounting.features.fieldops.JobWorkLineItem
+import com.salab.accounting.features.fieldops.JobWorkLinesCodec
 import com.salab.accounting.features.fieldops.RouteAssignmentInput
 import com.salab.accounting.features.fieldops.RouteCollectionAnalyzer
 import com.salab.accounting.features.fieldops.RoutePartyInput
@@ -97,5 +99,20 @@ class FieldOpsTest {
 
         val bad = BeatOrderSyncCodec.parseAndDedupePack("{\"format\":\"WRONG\"}", emptySet())
         assertFalse(bad.error.isEmpty())
+    }
+
+    @Test
+    fun jobWorkLinesCodec_roundTripsMultiItemVariantsAndBalances() {
+        val lines = listOf(JobWorkLineItem(10L, "Bloomer Box", "60", "6108", "Box", 20.0, 0.0, 4000.0, 15.0, 300.0), JobWorkLineItem(10L, "Bloomer Box", "65", "6108", "Box", 30.0, 0.0, 6000.0, 15.0, 450.0))
+        val encoded = JobWorkLinesCodec.encodeNoteWithLines("Karigar urgent", lines)
+        assertEquals("Karigar urgent", JobWorkLinesCodec.stripLinesTag(encoded))
+        val decoded = JobWorkLinesCodec.parseLines(encoded)
+        assertEquals(2, decoded.size)
+        val issue = JobWorkChallanInput(1L, "JWI-1", karigarName = "Ramesh", direction = "Issue", itemName = "Bloomer Box (+1 more)", qty = 50.0, challanDate = "2026-12-01", lines = decoded)
+        val receive = JobWorkChallanInput(2L, "JWR-1", karigarName = "Ramesh", direction = "Receive", itemName = "Bloomer Box (60)", qty = 18.0, wastageQty = 2.0, pieceRate = 15.0, jobCharges = 270.0, challanDate = "2026-12-10", linkedIssueId = 1L, lines = listOf(JobWorkLineItem(10L, "Bloomer Box", "60", "6108", "Box", 18.0, 2.0, 3600.0, 15.0, 270.0)))
+        val ledger = JobWorkBalanceCalculator.computeKarigarBalances(listOf(issue, receive), "2026-12-31")
+        assertEquals(0.0, ledger[0].itemBalances.first { it.variantName == "60" }.pendingQty, 0.01)
+        assertEquals(30.0, ledger[0].itemBalances.first { it.variantName == "65" }.pendingQty, 0.01)
+        assertTrue(JobWorkBalanceCalculator.buildItc04Csv(listOf(issue, receive)).contains("Variant / Size"))
     }
 }

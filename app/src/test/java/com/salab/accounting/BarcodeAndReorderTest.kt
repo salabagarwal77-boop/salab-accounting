@@ -1,6 +1,8 @@
 package com.salab.accounting
 
+import com.salab.accounting.features.barcode.BarcodeItemCandidate
 import com.salab.accounting.features.barcode.BarcodeLogic
+import com.salab.accounting.features.barcode.BarcodeVariantCandidate
 import com.salab.accounting.features.reorder.PurchaseHistoryLine
 import com.salab.accounting.features.reorder.ReorderEngine
 import com.salab.accounting.features.reorder.ReorderItemInput
@@ -92,5 +94,18 @@ class BarcodeAndReorderTest {
         assertEquals(8.0, groups[0].rows[1].suggestedQty, 0.01)
         val msg = ReorderEngine.buildSupplierOrderText("OM HOSIERY", groups[0])
         assertTrue(msg.contains("OM HOSIERY") && msg.contains("New Cotton Co") && msg.contains("Vest 85 — 8 Box"))
+    }
+
+    @Test
+    fun variantBarcode_generatesValidUniqueEan13AndResolvesWithPriority() {
+        val ean60 = BarcodeLogic.generateVariantEan13(500L, "60")
+        val ean65 = BarcodeLogic.generateVariantEan13(500L, "65")
+        assertTrue(ean60.startsWith("201") && ean60.length == 13)
+        assertTrue(BarcodeLogic.isValidEan13(ean60))
+        assertTrue(ean60 != ean65)
+        val candidates = listOf(BarcodeItemCandidate(500L, "2000000005007", listOf(BarcodeVariantCandidate("60", "8901112223334"), BarcodeVariantCandidate("65", ""))))
+        assertEquals("60", BarcodeLogic.resolveItemOrVariantBarcodeMatch("8901112223334", candidates)?.variantName)
+        assertEquals("", BarcodeLogic.resolveItemOrVariantBarcodeMatch("2000000005007", candidates)?.variantName)
+        assertEquals("65", BarcodeLogic.resolveItemOrVariantBarcodeMatch(ean65, candidates)?.variantName)
     }
 }
