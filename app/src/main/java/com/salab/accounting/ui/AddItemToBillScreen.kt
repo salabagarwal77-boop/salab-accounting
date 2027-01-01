@@ -1183,7 +1183,18 @@ fun AddItemToBillScreen(
                 if (hit != null && match != null) {
                     val vars = parseVariants(hit.variantsJson); val matchedVar = match.variantName.takeIf { it.isNotBlank() }?.let { vn -> vars.find { it.name.equals(vn, true) } }
                     matchedItem = hit; itemNameText = hit.name; unit = hit.unit.ifBlank { "Pcs" }
-                    val vRate = when { matchedVar != null && matchedVar.rate > 0.0 -> matchedVar.rate; matchedVar != null && matchedVar.wholeRate > 0.0 -> matchedVar.wholeRate; else -> defaultRateFor(hit) }
+                    val isSaleDoc = type.startsWith("Sale") || type == "Delivery Challan" || type == "Quotation" || type == "Proforma Invoice" || type == "Sale Order"
+                    val vRate = if (matchedVar != null && isSaleDoc) {
+                        val pref = if (isWholesaleDefault && matchedVar.wholeRate > 0.0) matchedVar.wholeRate else matchedVar.rate
+                        val alt = if (isWholesaleDefault && matchedVar.rate > 0.0) matchedVar.rate else matchedVar.wholeRate
+                        when {
+                            pref > 0.0 -> pref
+                            alt > 0.0 -> alt
+                            else -> defaultRateFor(hit)
+                        }
+                    } else {
+                        defaultRateFor(hit)
+                    }
                     rateText = fmtCleanNum(vRate); gstText = if (gstActive) fmtCleanNum(hit.gst) else "0"; hsnText = if (taxCfg.hsnSacEnabled && gstActive) hit.hsn else ""
                     val iMeta = AppPrefs.getItemMeta(context, hit.id); withTax = if (type.startsWith("Purchase")) iMeta.purchTaxIncl else iMeta.saleTaxIncl
                     if (iMeta.discOnSalePct > 0.0 && type.startsWith("Sale")) discPctText = fmtCleanNum(iMeta.discOnSalePct)
