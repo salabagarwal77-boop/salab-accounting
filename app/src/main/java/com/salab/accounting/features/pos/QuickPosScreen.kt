@@ -43,7 +43,10 @@ import com.salab.accounting.data.NativeExportUtils
 import com.salab.accounting.data.PartyEntity
 import com.salab.accounting.data.TxnEntity
 import com.salab.accounting.features.thermalprint.BluetoothPrinterPickerDialog
+import com.salab.accounting.features.barcode.BarcodeItemCandidate
+import com.salab.accounting.features.barcode.BarcodeLogic
 import com.salab.accounting.features.barcode.BarcodeScannerSheet
+import com.salab.accounting.features.barcode.BarcodeVariantCandidate
 import com.salab.accounting.features.thermalprint.EscPosBluetoothPrinter
 import com.salab.accounting.features.thermalprint.ThermalPrintPrefs
 import com.salab.accounting.features.thermalprint.ThermalPrintResult
@@ -145,7 +148,8 @@ fun QuickPosScreen(
             val qOk = q.isEmpty() ||
                 itm.name.lowercase(Locale.US).contains(q) ||
                 itm.code.lowercase(Locale.US).contains(q) ||
-                itm.hsn.lowercase(Locale.US).contains(q)
+                itm.hsn.lowercase(Locale.US).contains(q) ||
+                parseVariants(itm.variantsJson).any { v -> v.name.lowercase(Locale.US).contains(q) || v.barcode.orEmpty().lowercase(Locale.US).contains(q) }
             catOk && qOk
         }
     }
@@ -861,11 +865,14 @@ fun QuickPosScreen(
             title = "POS Barcode Scan",
             onCodeScanned = { codeScanned ->
                 showPosScanner = false
-                val hit = items.find { it.code.equals(codeScanned, ignoreCase = true) }
-                if (hit != null) {
-                    val vList = parseVariants(hit.variantsJson)
-                    if (vList.isNotEmpty()) variantPickItem = hit else addItemQuick(hit)
-                    Toast.makeText(context, "Added: ${hit.name}", Toast.LENGTH_SHORT).show()
+                val candidates = items.map { itm -> BarcodeItemCandidate(itm.id, itm.code, parseVariants(itm.variantsJson).map { v -> BarcodeVariantCandidate(v.name, v.barcode.orEmpty()) }) }
+                val match = BarcodeLogic.resolveItemOrVariantBarcodeMatch(codeScanned, candidates)
+                val hit = match?.let { m -> items.find { it.id == m.itemId } }
+                if (hit != null && match != null) {
+                    val vList = parseVariants(hit.variantsJson); val matchedVar = match.variantName.takeIf { it.isNotBlank() }?.let { vn -> vList.find { it.name.equals(vn, true) } }
+                    if (matchedVar != null) { addItemQuick(hit, variantName = matchedVar.name, customRate = QuickPosLogic.resolveDefaultRate(matchedVar.rate, matchedVar.wholeRate, hit.saleRate, hit.wholeRate)); Toast.makeText(context, "Added: ${hit.name} (${matchedVar.name})", Toast.LENGTH_SHORT).show() }
+                    else if (vList.isNotEmpty()) { variantPickItem = hit; Toast.makeText(context, "Select size: ${hit.name}", Toast.LENGTH_SHORT).show() }
+                    else { addItemQuick(hit); Toast.makeText(context, "Added: ${hit.name}", Toast.LENGTH_SHORT).show() }
                 } else {
                     searchQuery = codeScanned
                     Toast.makeText(context, "Code $codeScanned not found", Toast.LENGTH_SHORT).show()
