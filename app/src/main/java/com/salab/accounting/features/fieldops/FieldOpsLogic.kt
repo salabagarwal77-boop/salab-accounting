@@ -3,6 +3,7 @@ package com.salab.accounting.features.fieldops
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonSyntaxException
+import com.google.gson.reflect.TypeToken
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.round
@@ -59,43 +60,71 @@ object FieldOpsDateMath {
 
 // ---------- 2. JOB-WORK / KARIGAR BALANCE & ITC-04 CALCULATOR ----------
 
+data class JobWorkLineItem(
+    val itemId: Long = 0L, val itemName: String = "", val variantName: String = "", val hsn: String = "",
+    val unit: String = "Pcs", val qty: Double = 0.0, val wastageQty: Double = 0.0, val itemValue: Double = 0.0,
+    val pieceRate: Double = 0.0, val jobCharges: Double = 0.0
+)
+
+object JobWorkLinesCodec {
+    private const val TAG_KEY = "JW_LINES"
+    private val TAG_RE = Regex("\\[$TAG_KEY:([^\\]]*)]")
+    private val gson = Gson()
+    private val lineListType = object : TypeToken<List<JobWorkLineItem>>() {}.type
+    private val B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    private fun pureUrlB64Encode(data: ByteArray): String = buildString(((data.size + 2) / 3) * 4) {
+        var i = 0
+        while (i < data.size) {
+            val b0 = data[i].toInt() and 0xFF; val has1 = i + 1 < data.size; val has2 = i + 2 < data.size
+            val b1 = if (has1) data[i + 1].toInt() and 0xFF else 0; val b2 = if (has2) data[i + 2].toInt() and 0xFF else 0
+            append(B64_CHARS[(b0 ushr 2) and 0x3F]); append(B64_CHARS[((b0 shl 4) or (b1 ushr 4)) and 0x3F])
+            if (has1) append(B64_CHARS[((b1 shl 2) or (b2 ushr 6)) and 0x3F]); if (has2) append(B64_CHARS[b2 and 0x3F]); i += 3
+        }
+    }
+    private fun b64Val(ch: Char): Int = when (ch) { in 'A'..'Z' -> ch - 'A'; in 'a'..'z' -> ch - 'a' + 26; in '0'..'9' -> ch - '0' + 52; '-', '+' -> 62; '_', '/' -> 63; else -> -1 }
+    private fun pureUrlB64Decode(raw: String): ByteArray {
+        val s = raw.trim().trimEnd('='); val out = ArrayList<Byte>((s.length * 3) / 4); var i = 0
+        while (i < s.length) {
+            val v0 = b64Val(s[i]); val v1 = if (i + 1 < s.length) b64Val(s[i + 1]) else -1; if (v0 < 0 || v1 < 0) break
+            val has2 = i + 2 < s.length; val has3 = i + 3 < s.length; val v2 = if (has2) b64Val(s[i + 2]) else 0; val v3 = if (has3) b64Val(s[i + 3]) else 0
+            if ((has2 && v2 < 0) || (has3 && v3 < 0)) break; val triple = (v0 shl 18) or (v1 shl 12) or (v2 shl 6) or v3
+            out.add(((triple ushr 16) and 0xFF).toByte()); if (has2) out.add(((triple ushr 8) and 0xFF).toByte()); if (has3) out.add((triple and 0xFF).toByte()); i += 4
+        }
+        return out.toByteArray()
+    }
+    fun formatLineDisplayName(itemName: String, variantName: String): String {
+        val nm = itemName.trim(); val vn = variantName.trim()
+        return if (vn.isNotEmpty() && !nm.endsWith("($vn)", ignoreCase = true)) "$nm ($vn)" else nm
+    }
+    fun stripLinesTag(rawNote: String): String = rawNote.replace(TAG_RE, "").replace(Regex("\\s{2,}"), " ").trim()
+    fun encodeNoteWithLines(userNote: String, lines: List<JobWorkLineItem>): String {
+        val cleanNote = stripLinesTag(userNote); val cleanLines = lines.filter { it.itemName.trim().isNotEmpty() && it.qty > 0.0 }
+        if (cleanLines.isEmpty()) return cleanNote
+        val encoded = pureUrlB64Encode(gson.toJson(cleanLines).toByteArray(Charsets.UTF_8))
+        return if (cleanNote.isEmpty()) "[$TAG_KEY:$encoded]" else "$cleanNote [$TAG_KEY:$encoded]"
+    }
+    fun parseLines(rawNote: String): List<JobWorkLineItem> {
+        val b64 = TAG_RE.find(rawNote)?.groupValues?.get(1)?.trim().orEmpty()
+        if (b64.isEmpty()) return emptyList()
+        return try { (gson.fromJson<List<JobWorkLineItem>>(String(pureUrlB64Decode(b64), Charsets.UTF_8), lineListType) ?: emptyList()).filter { it.itemName.trim().isNotEmpty() && it.qty.isFinite() && it.qty > 0.0 } } catch (_: Exception) { emptyList() }
+    }
+    fun expandChallanLines(c: JobWorkChallanInput): List<JobWorkLineItem> =
+        if (c.lines.isNotEmpty()) c.lines else listOf(JobWorkLineItem(c.itemId, c.itemName, "", c.hsn, c.unit.ifBlank { "Pcs" }, c.qty, c.wastageQty, c.itemValue, c.pieceRate, c.jobCharges))
+}
+
 data class JobWorkChallanInput(
-    val id: Long,
-    val challanNo: String,
-    val karigarId: Long = 0L,
-    val karigarName: String,
-    val karigarGstin: String = "",
-    val direction: String, // "Issue" | "Receive"
-    val natureOfWork: String = "",
-    val itemId: Long = 0L,
-    val itemName: String,
-    val hsn: String = "",
-    val unit: String = "Pcs",
-    val qty: Double = 0.0,
-    val wastageQty: Double = 0.0,
-    val itemValue: Double = 0.0,
-    val pieceRate: Double = 0.0,
-    val jobCharges: Double = 0.0,
-    val challanDate: String = "",
-    val dueDate: String = "",
-    val assetType: String = "Inputs", // "Inputs" (365d) | "Capital Goods" (1095d)
-    val linkedIssueId: Long = 0L
+    val id: Long, val challanNo: String, val karigarId: Long = 0L, val karigarName: String, val karigarGstin: String = "",
+    val direction: String, val natureOfWork: String = "", val itemId: Long = 0L, val itemName: String, val hsn: String = "",
+    val unit: String = "Pcs", val qty: Double = 0.0, val wastageQty: Double = 0.0, val itemValue: Double = 0.0,
+    val pieceRate: Double = 0.0, val jobCharges: Double = 0.0, val challanDate: String = "", val dueDate: String = "",
+    val assetType: String = "Inputs", val linkedIssueId: Long = 0L, val lines: List<JobWorkLineItem> = emptyList()
 )
 
 data class KarigarItemBalance(
-    val karigarName: String,
-    val karigarGstin: String,
-    val itemName: String,
-    val unit: String,
-    val issuedQty: Double,
-    val receivedQty: Double,
-    val wastageQty: Double,
-    val pendingQty: Double,
-    val totalJobCharges: Double,
-    val pendingIssuedValue: Double,
-    val oldestOpenIssueDate: String,
-    val isItc04Overdue: Boolean,
-    val isDueSoon: Boolean
+    val karigarName: String, val karigarGstin: String, val itemName: String, val unit: String, val issuedQty: Double,
+    val receivedQty: Double, val wastageQty: Double, val pendingQty: Double, val totalJobCharges: Double,
+    val pendingIssuedValue: Double, val oldestOpenIssueDate: String, val isItc04Overdue: Boolean, val isDueSoon: Boolean,
+    val variantName: String = ""
 )
 
 data class KarigarLedgerSummary(
@@ -144,11 +173,12 @@ object JobWorkBalanceCalculator {
         challans: List<JobWorkChallanInput>,
         todayIso: String
     ): List<KarigarLedgerSummary> {
-        data class Key(val kNameLower: String, val itemLower: String, val unitLower: String)
+        data class Key(val kNameLower: String, val itemLower: String, val varLower: String, val unitLower: String)
         data class Acc(
             var kName: String,
             var kGstin: String,
             var itemName: String,
+            var variantName: String,
             var unit: String,
             var issuedQty: Double = 0.0,
             var receivedQty: Double = 0.0,
@@ -163,29 +193,30 @@ object JobWorkBalanceCalculator {
         val buckets = linkedMapOf<Key, Acc>()
         challans.forEach { c ->
             val kClean = c.karigarName.trim().ifBlank { "Unnamed Karigar" }
-            val iClean = c.itemName.trim().ifBlank { "Item" }
-            val uClean = c.unit.trim().ifBlank { "Pcs" }
-            val key = Key(kClean.lowercase(Locale.US), iClean.lowercase(Locale.US), uClean.lowercase(Locale.US))
-            val acc = buckets.getOrPut(key) { Acc(kClean, c.karigarGstin.trim(), iClean, uClean) }
-            if (acc.kGstin.isBlank() && c.karigarGstin.isNotBlank()) acc.kGstin = c.karigarGstin.trim()
-
             val isReceive = c.direction.equals("Receive", ignoreCase = true)
-            val q = c.qty.coerceAtLeast(0.0)
-            val w = c.wastageQty.coerceAtLeast(0.0)
-            val v = c.itemValue.coerceAtLeast(0.0)
-            val chg = computeEffectiveCharges(q, c.pieceRate, c.jobCharges)
-
-            if (isReceive) {
-                acc.receivedQty += q
-                acc.wastageQty += w
-                acc.receivedVal += v
-                acc.jobCharges += chg
-            } else {
-                acc.issuedQty += q
-                acc.issuedVal += v
-                if (c.challanDate.isNotBlank() && (acc.oldestIssueDate.isBlank() || c.challanDate < acc.oldestIssueDate)) {
-                    acc.oldestIssueDate = c.challanDate
-                    acc.limitDays = itc04LimitDays(c.assetType)
+            JobWorkLinesCodec.expandChallanLines(c).forEach { ln ->
+                val iClean = ln.itemName.trim().ifBlank { "Item" }
+                val vClean = ln.variantName.trim()
+                val uClean = ln.unit.trim().ifBlank { "Pcs" }
+                val key = Key(kClean.lowercase(Locale.US), iClean.lowercase(Locale.US), vClean.lowercase(Locale.US), uClean.lowercase(Locale.US))
+                val acc = buckets.getOrPut(key) { Acc(kClean, c.karigarGstin.trim(), iClean, vClean, uClean) }
+                if (acc.kGstin.isBlank() && c.karigarGstin.isNotBlank()) acc.kGstin = c.karigarGstin.trim()
+                val q = ln.qty.coerceAtLeast(0.0)
+                val w = ln.wastageQty.coerceAtLeast(0.0)
+                val v = ln.itemValue.coerceAtLeast(0.0)
+                val chg = computeEffectiveCharges(q, ln.pieceRate, ln.jobCharges)
+                if (isReceive) {
+                    acc.receivedQty += q
+                    acc.wastageQty += w
+                    acc.receivedVal += v
+                    acc.jobCharges += chg
+                } else {
+                    acc.issuedQty += q
+                    acc.issuedVal += v
+                    if (c.challanDate.isNotBlank() && (acc.oldestIssueDate.isBlank() || c.challanDate < acc.oldestIssueDate)) {
+                        acc.oldestIssueDate = c.challanDate
+                        acc.limitDays = itc04LimitDays(c.assetType)
+                    }
                 }
             }
         }
@@ -198,7 +229,6 @@ object JobWorkBalanceCalculator {
             } else null
             val overdue = elapsed != null && elapsed > a.limitDays
             val dueSoon = elapsed != null && !overdue && elapsed >= (a.limitDays - DUE_SOON_WINDOW_DAYS)
-
             KarigarItemBalance(
                 karigarName = a.kName,
                 karigarGstin = a.kGstin,
@@ -212,7 +242,8 @@ object JobWorkBalanceCalculator {
                 pendingIssuedValue = pendingVal,
                 oldestOpenIssueDate = if (pending > 0.005) a.oldestIssueDate else "",
                 isItc04Overdue = overdue,
-                isDueSoon = dueSoon
+                isDueSoon = dueSoon,
+                variantName = a.variantName
             )
         }
 
@@ -245,33 +276,7 @@ object JobWorkBalanceCalculator {
         var recCnt = 0; var recQty = 0.0; var recWaste = 0.0; var recVal = 0.0
         var totalChg = 0.0
         val receivedByIssue = HashMap<Long, Double>()
-
-        challans.forEach { c ->
-            if (c.direction.equals("Receive", ignoreCase = true)) {
-                recCnt++
-                recQty += c.qty.coerceAtLeast(0.0)
-                recWaste += c.wastageQty.coerceAtLeast(0.0)
-                recVal += c.itemValue.coerceAtLeast(0.0)
-                totalChg += computeEffectiveCharges(c.qty, c.pieceRate, c.jobCharges)
-                if (c.linkedIssueId > 0L) {
-                    receivedByIssue[c.linkedIssueId] = (receivedByIssue[c.linkedIssueId] ?: 0.0) + c.qty.coerceAtLeast(0.0) + c.wastageQty.coerceAtLeast(0.0)
-                }
-            } else {
-                sentCnt++
-                sentQty += c.qty.coerceAtLeast(0.0)
-                sentVal += c.itemValue.coerceAtLeast(0.0)
-            }
-        }
-
-        val overdue = challans.filter { c ->
-            if (c.direction.equals("Receive", ignoreCase = true)) return@filter false
-            val settled = receivedByIssue[c.id] ?: 0.0
-            if (settled >= c.qty - 0.005) return@filter false
-            val elapsed = FieldOpsDateMath.daysBetween(c.challanDate, todayIso) ?: return@filter false
-            elapsed > itc04LimitDays(c.assetType)
-        }
-
-        return Itc04Summary(
+        val unused =         return Itc04Summary(
             sentCount = sentCnt,
             sentQty = r2(sentQty),
             sentValue = r2(sentVal),
@@ -290,28 +295,14 @@ object JobWorkBalanceCalculator {
         } else raw
 
     fun buildItc04Csv(challans: List<JobWorkChallanInput>): String = buildString {
-        appendLine("Table,Challan No,Date,Karigar Name,GSTIN,Goods Type,Nature of Work,Item Name,HSN,UQC,Qty,Wastage Qty,Taxable Value,Piece Rate,Job Charges")
+        appendLine("Table,Challan No,Date,Karigar Name,GSTIN,Goods Type,Nature of Work,Item Name,Variant / Size,HSN,UQC,Qty,Wastage Qty,Taxable Value,Piece Rate,Job Charges")
         challans.sortedBy { it.challanDate }.forEach { c ->
             val tbl = if (c.direction.equals("Receive", ignoreCase = true)) "Table 5A (Received)" else "Table 4 (Sent)"
-            val chg = computeEffectiveCharges(c.qty, c.pieceRate, c.jobCharges)
-            val cols = listOf(
-                tbl,
-                c.challanNo,
-                c.challanDate,
-                c.karigarName,
-                c.karigarGstin,
-                c.assetType,
-                c.natureOfWork,
-                c.itemName,
-                c.hsn,
-                c.unit,
-                "%.2f".format(Locale.US, c.qty),
-                "%.2f".format(Locale.US, c.wastageQty),
-                "%.2f".format(Locale.US, c.itemValue),
-                "%.2f".format(Locale.US, c.pieceRate),
-                "%.2f".format(Locale.US, chg)
-            )
-            appendLine(cols.joinToString(",") { csvCell(it) })
+            JobWorkLinesCodec.expandChallanLines(c).forEach { ln ->
+                val chg = computeEffectiveCharges(ln.qty, ln.pieceRate, ln.jobCharges)
+                val cols = listOf(tbl, c.challanNo, c.challanDate, c.karigarName, c.karigarGstin, c.assetType, c.natureOfWork, ln.itemName, ln.variantName, ln.hsn, ln.unit, "%.2f".format(Locale.US, ln.qty), "%.2f".format(Locale.US, ln.wastageQty), "%.2f".format(Locale.US, ln.itemValue), "%.2f".format(Locale.US, ln.pieceRate), "%.2f".format(Locale.US, chg))
+                appendLine(cols.joinToString(",") { csvCell(it) })
+            }
         }
     }
 }
