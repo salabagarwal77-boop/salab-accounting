@@ -130,4 +130,55 @@ class GstPortalAndTdsTest {
         assertTrue(valRep.warnings.any { it.contains("GSTIN") })
         assertTrue(valRep.warnings.any { it.contains("Vehicle") })
     }
+
+    @Test
+    fun gstr1PortalJson_routesB2clCdnurDocIssueDedupesHsnAndFixesEInvoiceDiscount() {
+        val unregInter = GstPartyInput(3L, "Outstate Retail", gstin = "", addr = "Jaipur 302001", state = "08-Rajasthan")
+        val allParties = parties + unregInter
+        val txns = listOf(
+            GstTxnInput(
+                id = 301L, type = "Sale", no = "INV-1", date = "2026-12-05",
+                partyId = 3L, partyName = "Outstate Retail", isInterState = true,
+                total = 118000.0,
+                lines = listOf(
+                    GstLineInput(10L, "Floor Cleaner A", "Box", qty = 100.0, rate = 500.0, gstPct = 18.0, taxable = 50000.0, tax = 9000.0, total = 59000.0, hsn = "3402"),
+                    GstLineInput(11L, "Floor Cleaner B", "Box", qty = 100.0, rate = 500.0, gstPct = 18.0, taxable = 50000.0, tax = 9000.0, total = 59000.0, hsn = "3402")
+                )
+            ),
+            GstTxnInput(
+                id = 302L, type = "Sale Return", no = "CN-9", date = "2026-12-08",
+                partyId = 3L, partyName = "Outstate Retail", isInterState = true,
+                total = 118000.0,
+                lines = listOf(GstLineInput(10L, "Floor Cleaner A", "Box", qty = 200.0, rate = 500.0, gstPct = 18.0, taxable = 100000.0, tax = 18000.0, total = 118000.0, hsn = "3402"))
+            ),
+            GstTxnInput(
+                id = 303L, type = "Sale", no = "B2B-1", date = "2026-12-10",
+                partyId = 1L, partyName = "Delhi Wholesalers", isInterState = true,
+                billDiscAmt = 1000.0, total = 57820.0,
+                lines = listOf(GstLineInput(10L, "Floor Cleaner", "Box", qty = 100.0, rate = 500.0, gstPct = 18.0, taxable = 50000.0, tax = 9000.0, total = 59000.0, hsn = "3402"))
+            )
+        )
+        val g1 = gson.fromJson(GstPortalJsonEngine.buildGstr1PortalJson(firm, allParties, items, txns, "2026-12-31"), JsonObject::class.java)
+        assertEquals(1, g1.getAsJsonArray("b2cl").size())
+        assertEquals(1, g1.getAsJsonArray("cdnur").size())
+        assertEquals(2, g1.getAsJsonObject("doc_issue").getAsJsonArray("doc_det").size())
+        assertEquals(1, g1.getAsJsonObject("hsn").getAsJsonArray("data").size())
+
+        val eInv = gson.fromJson(GstPortalJsonEngine.buildEInvoiceJson(firm, allParties, items, listOf(txns[2])), JsonArray::class.java)
+        assertEquals(0.0, eInv[0].asJsonObject.getAsJsonObject("ValDtls").get("Discount").asDouble, 0.001)
+    }
+
+    @Test
+    fun complianceSummary_reversesPurchaseReturnRcmAndSaleReturnServiceCount() {
+        val txns = listOf(
+            GstTxnInput(id = 1L, type = "Purchase", no = "P1", date = "2026-12-01", partyId = 1L, total = 10000.0, reverseCharge = true, lines = listOf(GstLineInput(10L, "RM", "Box", 10.0, rate = 1000.0, gstPct = 0.0, taxable = 10000.0, tax = 0.0, total = 10000.0))),
+            GstTxnInput(id = 2L, type = "Purchase Return", no = "PR1", date = "2026-12-02", partyId = 1L, total = 3000.0, reverseCharge = true, lines = listOf(GstLineInput(10L, "RM", "Box", 3.0, rate = 1000.0, gstPct = 0.0, taxable = 3000.0, tax = 0.0, total = 3000.0))),
+            GstTxnInput(id = 3L, type = "Sale", no = "S1", date = "2026-12-03", partyId = 1L, total = 1180.0, lines = listOf(GstLineInput(20L, "Svc", "Nos", 1.0, rate = 1000.0, gstPct = 18.0, taxable = 1000.0, tax = 180.0, total = 1180.0, hsn = "9983"))),
+            GstTxnInput(id = 4L, type = "Sale Return", no = "SR1", date = "2026-12-04", partyId = 1L, total = 1180.0, lines = listOf(GstLineInput(20L, "Svc", "Nos", 1.0, rate = 1000.0, gstPct = 18.0, taxable = 1000.0, tax = 180.0, total = 1180.0, hsn = "9983")))
+        )
+        val sum = GstPortalJsonEngine.computeComplianceSummary(parties, items, txns)
+        assertEquals(7000.0, sum.rcmInwardTaxable, 0.01)
+        assertEquals(0, sum.serviceSacCount)
+        assertEquals(0.0, sum.serviceSacTaxable, 0.01)
+    }
 }

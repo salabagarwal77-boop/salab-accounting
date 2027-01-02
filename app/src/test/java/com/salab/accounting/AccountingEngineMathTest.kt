@@ -1695,4 +1695,39 @@ class AccountingEngineMathTest {
         // Same prefix series ("OE-10" on 26-Dec vs "OE-5" on 30-Dec) DOES conflict
         assertEquals("OE-5", AccountingEngine.checkSaleSequenceConflict(txns, "Sale", "OE-10", "2026-12-26", prefix = "OE-", fyStartDate = "2026-04-01")?.otherNo)
     }
+
+    @Test
+    fun part1And2_splitClamp_hundredPctDisc_dcPending_tbUnpaidOh_stripJw_auditFy() {
+        val overSplit = TxnEntity(
+            id = 9101L, firmId = 1L, type = "Sale", payMode = "Split", total = 500.0, paidAmt = 500.0, balDue = 0.0,
+            bankName = "HDFC", note = AccountingEngine.encodeSplitPayTag(400.0, 200.0, "HDFC")
+        )
+        assertEquals(200.0, AccountingEngine.bankImpactOf(overSplit, "HDFC"), 0.001)
+        assertEquals(300.0, AccountingEngine.cashImpactOf(overSplit), 0.001)
+
+        val discItem = ItemEntity(id = 9102L, firmId = 1L, name = "Promo Roll", purchRate = 0.0, stock = 5.0)
+        val fullDiscPurch = TxnEntity(
+            id = 9103L, firmId = 1L, type = "Purchase", no = "P-100", date = "2026-12-01", total = 0.0,
+            itemsJson = "[{\"itemId\":9102,\"name\":\"Promo Roll\",\"qty\":5,\"rate\":100,\"discountPct\":100,\"discountAmt\":500,\"taxable\":0,\"tax\":0,\"gst\":0,\"total\":0}]"
+        )
+        val rates = AccountingEngine.computeRawMaterialCostRates(listOf(discItem), listOf(fullDiscPurch), emptyList(), emptyMap(), emptyList())
+        assertEquals(0.0, rates[9102L]?.weightedAvgRate ?: 99.0, 0.001)
+
+        val dc = TxnEntity(id = 9104L, firmId = 1L, type = "Delivery Challan", no = "DC-1", date = "2026-12-01", partyId = 55L, total = 800.0, paidAmt = 0.0, balDue = 800.0)
+        val pend = AccountingEngine.computePendingBills(55L, true, listOf(dc), "2026-12-10")
+        assertEquals(1, pend.size)
+        assertEquals(800.0, pend[0].remainingDue, 0.01)
+
+        val prodNote = AccountingEngine.encodeProdFullNote("Batch", emptyList(), 250.0, "", "Cost Only", "", emptyList(), emptyList())
+        val prod = ProductionEntity(id = 9105L, firmId = 1L, bomId = 1L, fgId = 9102L, fgName = "Promo Roll", qtyProduced = 1.0, totalCost = 250.0, unitCost = 250.0, date = "2026-12-05", note = prodNote)
+        val tb = AccountingEngine.computeTrialBalance("2026-12-01", "2026-12-31", emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), listOf(prod))
+        assertEquals(0.0, tb.rawDiff, 0.01)
+
+        assertEquals("Urgent job", AccountingEngine.stripInternalTags("Urgent job [JW_LINES:W10=]"))
+
+        val oldQ = TxnEntity(id = 9106L, firmId = 1L, type = "Quotation", no = "1", date = "2025-12-01", total = 100.0)
+        val newQ = TxnEntity(id = 9107L, firmId = 1L, type = "Quotation", no = "1", date = "2026-05-01", total = 100.0)
+        val aud = AccountingEngine.auditFirm(emptyList(), emptyList(), listOf(oldQ, newQ), emptyList(), emptyList(), emptyList(), emptyList(), activeFyStartDate = "2026-04-01")
+        assertEquals(0, aud.duplicateInvNoCount)
+    }
 }

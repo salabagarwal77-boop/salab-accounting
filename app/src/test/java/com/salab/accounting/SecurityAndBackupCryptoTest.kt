@@ -85,4 +85,12 @@ class SecurityAndBackupCryptoTest {
         assertTrue(perms.effectiveLockDelete(AccessRole.STAFF))
         assertTrue(perms.effectiveLockSettingsAndBackup(AccessRole.STAFF))
     }
+
+    @Test
+    fun isEncryptedBackup_detectsEnvelopeViaHeaderFastPath() {
+        val largePlain = "{" + "\"firms\":[],\"pad\":\"" + "x".repeat(600_000) + "\"}"
+        assertFalse(BackupCrypto.isEncryptedBackup(largePlain))
+        val largeEnc = "{" + "\"format\":\"SALAB_ENC_V1\",\"kdf\":\"PBKDF2WithHmacSHA1\",\"ct\":\"" + "A".repeat(600_000) + "\"}"
+        assertTrue(BackupCrypto.isEncryptedBackup(largeEnc))
+    }
 }

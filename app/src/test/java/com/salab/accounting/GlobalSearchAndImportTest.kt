@@ -98,4 +98,31 @@ class GlobalSearchAndImportTest {
         assertEquals(0.0, iTpl.rowsToAdd[1].openingStock, 0.01)
         assertFalse(iTpl.rowsToAdd[0].code.isBlank())
     }
+
+    @Test
+    fun csvImport_validatesBadNumbersNormalizesStateTracksGstZeroAndDedupesBarcode() {
+        val partyCsv = """
+            Party Name,GSTIN,State,Opening Balance,Credit Limit
+            Delhi Buyer,07ABCDE1234F1Z5,,1000,0
+            Bad Limit,,Delhi,500,abc
+        """.trimIndent()
+        val pRes = CsvImportEngine.parsePartiesCsv(partyCsv, emptySet(), CsvImportDuplicateMode.UPDATE, "09-Uttar Pradesh")
+        assertEquals(1, pRes.rowsToAdd.size)
+        assertEquals("07-Delhi", pRes.rowsToAdd[0].state)
+        assertTrue(pRes.rowsToAdd[0].creditLimitProvided)
+        assertEquals(0.0, pRes.rowsToAdd[0].creditLimit, 0.001)
+        assertEquals(1, pRes.errors.size)
+
+        val itemCsv = """
+            Item Name,Barcode,GST%,Sale Rate,Purchase Rate
+            Exempt Cloth,BC-100,0,250,150
+            Dup Barcode,BC-100,5,300,200
+            Bad Gst,BC-200,150,100,50
+        """.trimIndent()
+        val iRes = CsvImportEngine.parseItemsCsv(itemCsv, emptySet(), emptySet(), CsvImportDuplicateMode.UPDATE)
+        assertEquals(1, iRes.rowsToAdd.size)
+        assertTrue(iRes.rowsToAdd[0].gstProvided)
+        assertEquals(0.0, iRes.rowsToAdd[0].gstPct, 0.001)
+        assertEquals(2, iRes.errors.size)
+    }
 }

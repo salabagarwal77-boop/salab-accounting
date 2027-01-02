@@ -133,4 +133,36 @@ class PosAndThermalPrintTest {
         assertEquals(135.5, QuickPosLogic.updateItemRate(updated, base[0].cartKey, -10.0)[0].unitRate, 0.001)
         assertEquals(135.5, QuickPosLogic.updateItemRate(updated, base[0].cartKey, Double.NaN)[0].unitRate, 0.001)
     }
+
+    @Test
+    fun quickPosLogic_splitOverpaymentClampsCashFirstThenUpiAndSupportsMrpTax() {
+        val cart = listOf(PosCartItem("1", 1L, "Soap", unitRate = 500.0, qty = 1.0, gstPct = 18.0, mrp = 590.0))
+        val splitOver = QuickPosLogic.computeCartSummary(
+            cart = cart, isInclusiveGst = true, gstActive = true,
+            billDiscAmt = 0.0, roundToNearestRupee = true,
+            payMode = PosPayMode.SPLIT, splitCash = 400.0, splitUpi = 200.0
+        )
+        assertEquals(500.0, splitOver.grandTotal, 0.01)
+        assertEquals(500.0, splitOver.paidAmt, 0.01)
+        assertEquals(100.0, splitOver.changeReturn, 0.01)
+        assertEquals(200.0, splitOver.appliedSplitUpi, 0.01)
+        assertEquals(300.0, splitOver.appliedSplitCash, 0.01)
+
+        val splitUpiOver = QuickPosLogic.computeCartSummary(
+            cart = cart, isInclusiveGst = true, gstActive = true,
+            billDiscAmt = 0.0, roundToNearestRupee = true,
+            payMode = PosPayMode.SPLIT, splitCash = 100.0, splitUpi = 600.0
+        )
+        assertEquals(500.0, splitUpiOver.appliedSplitUpi, 0.01)
+        assertEquals(0.0, splitUpiOver.appliedSplitCash, 0.01)
+        assertEquals(200.0, splitUpiOver.changeReturn, 0.01)
+
+        val mrpCalc = QuickPosLogic.computeLineAmounts(
+            qty = 1.0, rate = 500.0, gstPct = 18.0, discountPct = 0.0,
+            isInclusiveGst = true, gstActive = true, mrpUnit = 590.0, taxOnMrp = true
+        )
+        assertEquals(90.0, mrpCalc.tax, 0.01)
+        assertEquals(410.0, mrpCalc.taxable, 0.01)
+        assertEquals(500.0, mrpCalc.total, 0.01)
+    }
 }
