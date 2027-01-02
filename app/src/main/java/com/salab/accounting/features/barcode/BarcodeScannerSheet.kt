@@ -185,13 +185,13 @@ fun BarcodeScannerSheet(
                         )
                     }
                     Text(
-                        "Code-128B / EAN-13 barcode red line par seedha rakhein",
-                        color = Color.White.copy(alpha = 0.9f),
+                        camStatusMsg.ifBlank { "Code-128B / EAN-13 barcode red line par seedha rakhein" },
+                        color = if (camStatusMsg.isNotBlank()) Color(0xFFFCA5A5) else Color.White.copy(alpha = 0.9f),
                         fontSize = 11.5.sp,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 16.dp)
-                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                            .padding(bottom = 16.dp, start = 16.dp, end = 16.dp)
+                            .background(Color.Black.copy(alpha = if (camStatusMsg.isNotBlank()) 0.8f else 0.55f), RoundedCornerShape(8.dp))
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 } else {
@@ -296,26 +296,42 @@ private fun Camera2BarcodePreview(
 
     val holder = remember {
         object {
+            @Volatile var isClosed: Boolean = false
             var thread: HandlerThread? = null
             var bgHandler: Handler? = null
             var camera: CameraDevice? = null
             var session: CameraCaptureSession? = null
             var reader: ImageReader? = null
+            var previewSurface: Surface? = null
             var previewReq: CaptureRequest.Builder? = null
             var textureView: TextureView? = null
+            var sensorOrientation: Int = 90
         }
     }
 
+    fun reportErrorMain(msg: String) {
+        mainHandler.post { onError(msg) }
+    }
+
     fun closeCamera() {
-        try { holder.session?.close() } catch (_: Exception) {}
-        try { holder.camera?.close() } catch (_: Exception) {}
-        try { holder.reader?.close() } catch (_: Exception) {}
-        try { holder.thread?.quitSafely() } catch (_: Exception) {}
-        holder.session = null
-        holder.camera = null
-        holder.reader = null
-        holder.thread = null
-        holder.bgHandler = null
+        synchronized(holder) {
+            if (holder.isClosed && holder.thread == null && holder.camera == null && holder.previewSurface == null) {
+                return
+            }
+            holder.isClosed = true
+            try { holder.session?.close() } catch (_: Exception) {}
+            try { holder.camera?.close() } catch (_: Exception) {}
+            try { holder.reader?.close() } catch (_: Exception) {}
+            try { holder.previewSurface?.release() } catch (_: Exception) {}
+            try { holder.thread?.quitSafely() } catch (_: Exception) {}
+            holder.session = null
+            holder.camera = null
+            holder.reader = null
+            holder.previewSurface = null
+            holder.previewReq = null
+            holder.thread = null
+            holder.bgHandler = null
+        }
     }
 
     LaunchedEffect(torchOn) {
@@ -344,10 +360,15 @@ private fun Camera2BarcodePreview(
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                         try {
+                            synchronized(holder) {
+                                holder.isClosed = false
+                            }
                             val t = HandlerThread("SalabBarcodeCam").apply { start() }
                             val bg = Handler(t.looper)
-                            holder.thread = t
-                            holder.bgHandler = bg
+                            synchronized(holder) {
+                                holder.thread = t
+                                holder.bgHandler = bg
+                            }
 
                             val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
                             val camId = cm.cameraIdList.firstOrNull { id ->
@@ -355,14 +376,23 @@ private fun Camera2BarcodePreview(
                                     .get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
                             } ?: cm.cameraIdList.firstOrNull()
                             if (camId == null) {
-                                onError("Back camera available nahi hai.")
+                                reportErrorMain("Back camera available nahi hai.")
+                                closeCamera()
                                 return
+                            }
+                            val sensorOrient = cm.getCameraCharacteristics(camId)
+                                .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+                            synchronized(holder) {
+                                holder.sensorOrientation = sensorOrient
                             }
 
                             st.setDefaultBufferSize(1280, 720)
                             val previewSurface = Surface(st)
                             val ir = ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 2)
-                            holder.reader = ir
+                            synchronized(holder) {
+                                holder.previewSurface = previewSurface
+                                holder.reader = ir
+                            }
 
                             ir.setOnImageAvailableListener({ reader ->
                                 val img = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
@@ -376,22 +406,48 @@ private fun Camera2BarcodePreview(
                                         val pxStride = plane.pixelStride
                                         val imgW = img.width
                                         val imgH = img.height
-                                        // Sample 5 horizontal rows across center band (supports upright portrait/landscape scan)
-                                        val offsets = intArrayOf(0, -14, 14, -28, 28)
+                                        val limit = buf.limit()
+                                        val offsetsPrimary = intArrayOf(0, -14, 14, -28, 28)
+                                        val offsetsFallback = intArrayOf(0, -24, 24)
                                         val rowArr = IntArray(imgW)
-                                        for (dy in offsets) {
-                                            val ry = (imgH / 2 + dy).coerceIn(0, imgH - 1)
-                                            for (x in 0 until imgW) {
-                                                val idx = ry * rowStride + x * pxStride
-                                                if (idx < buf.limit()) {
-                                                    rowArr[x] = buf.get(idx).toInt() and 0xFF
+                                        val colArr = IntArray(imgH)
+
+                                        fun scanHorizontalRows(offs: IntArray): String? {
+                                            for (dy in offs) {
+                                                val ry = (imgH / 2 + dy).coerceIn(0, imgH - 1)
+                                                val rowBase = ry * rowStride
+                                                for (x in 0 until imgW) {
+                                                    val idx = rowBase + x * pxStride
+                                                    if (idx < limit) rowArr[x] = buf.get(idx).toInt() and 0xFF
                                                 }
+                                                val dec = BarcodeLogic.decodeLuminanceRow(rowArr)
+                                                if (!dec.isNullOrBlank()) return dec
                                             }
-                                            val decoded = BarcodeLogic.decodeLuminanceRow(rowArr)
-                                            if (!decoded.isNullOrBlank()) {
-                                                mainHandler.post { onDecoded(decoded) }
-                                                break
+                                            return null
+                                        }
+
+                                        fun scanVerticalCols(offs: IntArray): String? {
+                                            for (dx in offs) {
+                                                val cx = (imgW / 2 + dx).coerceIn(0, imgW - 1)
+                                                val colBase = cx * pxStride
+                                                for (y in 0 until imgH) {
+                                                    val idx = y * rowStride + colBase
+                                                    if (idx < limit) colArr[y] = buf.get(idx).toInt() and 0xFF
+                                                }
+                                                val dec = BarcodeLogic.decodeLuminanceRow(colArr)
+                                                if (!dec.isNullOrBlank()) return dec
                                             }
+                                            return null
+                                        }
+
+                                        // Most Android back cameras have sensorOrientation=90/270, so screen-horizontal red line is a sensor column.
+                                        val decoded = if (holder.sensorOrientation % 180 != 0) {
+                                            scanVerticalCols(offsetsPrimary) ?: scanHorizontalRows(offsetsFallback)
+                                        } else {
+                                            scanHorizontalRows(offsetsPrimary) ?: scanVerticalCols(offsetsFallback)
+                                        }
+                                        if (!decoded.isNullOrBlank()) {
+                                            mainHandler.post { onDecoded(decoded) }
                                         }
                                     }
                                 } catch (_: Exception) {
@@ -402,7 +458,19 @@ private fun Camera2BarcodePreview(
 
                             cm.openCamera(camId, object : CameraDevice.StateCallback() {
                                 override fun onOpened(cam: CameraDevice) {
-                                    holder.camera = cam
+                                    val alreadyClosed = synchronized(holder) {
+                                        if (holder.isClosed) {
+                                            true
+                                        } else {
+                                            holder.camera = cam
+                                            false
+                                        }
+                                    }
+                                    if (alreadyClosed) {
+                                        try { cam.close() } catch (_: Exception) {}
+                                        return
+                                    }
+                                    mainHandler.post { onError("") }
                                     try {
                                         val req = cam.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                                             addTarget(previewSurface)
@@ -413,36 +481,58 @@ private fun Camera2BarcodePreview(
                                                 if (activeTorch.value) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF
                                             )
                                         }
-                                        holder.previewReq = req
+                                        synchronized(holder) {
+                                            if (holder.isClosed) return
+                                            holder.previewReq = req
+                                        }
                                         @Suppress("DEPRECATION")
                                         cam.createCaptureSession(
                                             listOf(previewSurface, ir.surface),
                                             object : CameraCaptureSession.StateCallback() {
                                                 override fun onConfigured(session: CameraCaptureSession) {
-                                                    holder.session = session
+                                                    val closedNow = synchronized(holder) {
+                                                        if (holder.isClosed) {
+                                                            true
+                                                        } else {
+                                                            holder.session = session
+                                                            false
+                                                        }
+                                                    }
+                                                    if (closedNow) {
+                                                        try { session.close() } catch (_: Exception) {}
+                                                        return
+                                                    }
                                                     try {
                                                         session.setRepeatingRequest(req.build(), null, bg)
                                                     } catch (_: Exception) {}
                                                 }
                                                 override fun onConfigureFailed(session: CameraCaptureSession) {
-                                                    onError("Camera session configure failed.")
+                                                    reportErrorMain("Camera session configure failed.")
                                                 }
                                             },
                                             bg
                                         )
                                     } catch (e: Exception) {
-                                        onError("Camera start error: ${e.message}")
+                                        reportErrorMain("Camera start error: ${e.message}")
                                     }
                                 }
 
-                                override fun onDisconnected(cam: CameraDevice) { cam.close() }
+                                override fun onDisconnected(cam: CameraDevice) {
+                                    try { cam.close() } catch (_: Exception) {}
+                                    synchronized(holder) {
+                                        if (holder.camera == cam) holder.camera = null
+                                    }
+                                }
                                 override fun onError(cam: CameraDevice, error: Int) {
-                                    cam.close()
-                                    onError("Camera busy (code $error)")
+                                    try { cam.close() } catch (_: Exception) {}
+                                    synchronized(holder) {
+                                        if (holder.camera == cam) holder.camera = null
+                                    }
+                                    reportErrorMain("Camera busy (code $error)")
                                 }
                             }, bg)
                         } catch (e: Exception) {
-                            onError("Camera init error: ${e.message}")
+                            reportErrorMain("Camera init error: ${e.message}")
                         }
                     }
 
