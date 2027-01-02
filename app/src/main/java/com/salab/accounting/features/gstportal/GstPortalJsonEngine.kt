@@ -116,6 +116,7 @@ object GstPortalJsonEngine {
     private val prettyGson = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create()
     private val GSTIN_RE = Regex("^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
     private val PIN_RE = Regex("\\b([1-9][0-9]{5})\\b")
+    private val DOC_NO_STEM_RE = Regex("^(.*?)(\\d+)\\s*$")
 
     private fun r2(v: Double): Double = if (v.isFinite()) round(v * 100.0) / 100.0 else 0.0
 
@@ -423,38 +424,55 @@ object GstPortalJsonEngine {
                     "csamt" to 0.0
                 )
             }
+        fun buildDocIssueDocs(rawNos: List<String>): List<Map<String, Any>> {
+            if (rawNos.isEmpty()) return emptyList()
+            data class ParsedDocNo(val raw: String, val stemKey: String, val seq: Long?)
+            val parsed = rawNos.map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .map { no ->
+                    val m = DOC_NO_STEM_RE.find(no)
+                    val seq = m?.groupValues?.get(2)?.toLongOrNull()
+                    if (m != null && seq != null) {
+                        ParsedDocNo(no, m.groupValues[1].trim().lowercase(Locale.US), seq)
+                    } else {
+                        ParsedDocNo(no, "raw::${no.lowercase(Locale.US)}", null)
+                    }
+                }
+            return parsed.groupBy { it.stemKey }
+                .entries
+                .sortedBy { it.key }
+                .mapIndexed { idx, (_, group) ->
+                    val sorted = group.sortedWith(
+                        compareBy<ParsedDocNo> { it.seq ?: Long.MAX_VALUE }.thenBy { it.raw }
+                    )
+                    linkedMapOf<String, Any>(
+                        "num" to (idx + 1),
+                        "from" to sorted.first().raw,
+                        "to" to sorted.last().raw,
+                        "totnum" to sorted.size,
+                        "cancel" to 0,
+                        "net_issue" to sorted.size
+                    )
+                }
+        }
+
         val docDet = mutableListOf<Map<String, Any>>()
-        if (saleInvNos.isNotEmpty()) {
+        val saleDocs = buildDocIssueDocs(saleInvNos)
+        if (saleDocs.isNotEmpty()) {
             docDet.add(
                 linkedMapOf<String, Any>(
                     "doc_num" to 1,
-                    "docs" to listOf(
-                        linkedMapOf<String, Any>(
-                            "num" to 1,
-                            "from" to saleInvNos.first(),
-                            "to" to saleInvNos.last(),
-                            "totnum" to saleInvNos.size,
-                            "cancel" to 0,
-                            "net_issue" to saleInvNos.size
-                        )
-                    )
+                    "docs" to saleDocs
                 )
             )
         }
-        if (creditNoteNos.isNotEmpty()) {
+        val cnDocs = buildDocIssueDocs(creditNoteNos)
+        if (cnDocs.isNotEmpty()) {
             docDet.add(
                 linkedMapOf<String, Any>(
                     "doc_num" to 5,
-                    "docs" to listOf(
-                        linkedMapOf<String, Any>(
-                            "num" to 1,
-                            "from" to creditNoteNos.first(),
-                            "to" to creditNoteNos.last(),
-                            "totnum" to creditNoteNos.size,
-                            "cancel" to 0,
-                            "net_issue" to creditNoteNos.size
-                        )
-                    )
+                    "docs" to cnDocs
                 )
             )
         }
