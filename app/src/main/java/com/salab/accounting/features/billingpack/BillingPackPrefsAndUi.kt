@@ -102,6 +102,15 @@ object BillingPackPrefs {
         saveAllTemplates(context, getAllTemplates(context).filterNot { it.id == id })
     }
 
+    fun deleteTemplatesForFirm(context: Context, firmId: Long) {
+        saveAllTemplates(context, getAllTemplates(context).filterNot { it.firmId == firmId })
+    }
+
+    fun setTemplatesForFirm(context: Context, firmId: Long, firmTemplates: List<RecurringBillTemplate>) {
+        val others = getAllTemplates(context).filterNot { it.firmId == firmId }
+        saveAllTemplates(context, firmTemplates + others)
+    }
+
     fun advanceTemplateCycle(context: Context, id: Long, generatedDateIso: String = "") {
         val cur = getAllTemplates(context).map { tpl ->
             if (tpl.id == id) {
