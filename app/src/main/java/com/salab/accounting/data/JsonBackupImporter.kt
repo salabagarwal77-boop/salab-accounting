@@ -472,7 +472,8 @@ object JsonBackupImporter {
                 )
             )
         }
-        val attBackupObj = if (context != null && root.has("txnAttachments") && root.get("txnAttachments").isJsonObject) {
+        val attCtx = context
+        val attBackupObj = if (attCtx != null && root.has("txnAttachments") && root.get("txnAttachments").isJsonObject) {
             root.getAsJsonObject("txnAttachments")
         } else null
         val restoredAttNameMap = linkedMapOf<String, String>()
@@ -480,7 +481,7 @@ object JsonBackupImporter {
             var updNote = if (t.note.contains("[BILL_ALLOC:")) {
                 AccountingEngine.remapBillAllocTag(t.note, txnIdMap)
             } else t.note
-            if (attBackupObj != null && updNote.contains("[ATT:")) {
+            if (attCtx != null && attBackupObj != null && updNote.contains("[ATT:")) {
                 val origNames = TxnAttachmentCodec.parseAttachmentNames(updNote)
                 if (origNames.isNotEmpty()) {
                     val mappedNames = origNames.map { origName ->
@@ -496,7 +497,7 @@ object JsonBackupImporter {
                                 }
                                 val finalName = if (TxnAttachmentCodec.isValidAttachmentFileName(candidate)) candidate else origName
                                 restoredAttNameMap["${t.firmId}::$origName"] = finalName
-                                pendingSideEffects.add { TxnAttachmentStore.saveFileFromBase64(context, finalName, b64) }
+                                pendingSideEffects.add { TxnAttachmentStore.saveFileFromBase64(attCtx, finalName, b64) }
                                 finalName
                             } else origName
                         } else origName
