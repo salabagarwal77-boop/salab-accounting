@@ -411,7 +411,7 @@ object GstPortalJsonEngine {
                 linkedMapOf<String, Any>(
                     "num" to (idx + 1),
                     "hsn_sc" to k.code,
-                    "desc" to k.desc,
+                    "desc" to a.desc,
                     "uqc" to k.uqc,
                     "qty" to r2(a.qty),
                     "rt" to k.rt,
