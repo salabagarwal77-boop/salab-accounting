@@ -104,6 +104,13 @@
 -keep class com.salab.accounting.ui.ReportDef { <fields>; <init>(...); }
 -keep class com.salab.accounting.ui.ReportFilterState { <fields>; <init>(...); }
 
+# Feature-module Gson-serialized models (extra charges [CHGS], recurring templates, Job-Work [JW_LINES], Beat Order sync)
+-keep class com.salab.accounting.features.billingpack.BillExtraCharge { <fields>; <init>(...); }
+-keep class com.salab.accounting.features.billingpack.RecurringBillTemplate { <fields>; <init>(...); }
+-keep class com.salab.accounting.features.fieldops.JobWorkLineItem { <fields>; <init>(...); }
+-keep class com.salab.accounting.features.fieldops.BeatSyncEnvelope { <fields>; <init>(...); }
+-keep class com.salab.accounting.features.fieldops.BeatOrderSyncItem { <fields>; <init>(...); }
+
 # ---------- 5. Pure-JVM Kotlin Coroutines & Java Crypto / Zip Safety ----------
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
