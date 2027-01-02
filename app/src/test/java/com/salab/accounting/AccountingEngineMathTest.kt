@@ -13,6 +13,7 @@ import com.salab.accounting.data.AssetEntity
 import com.salab.accounting.data.ItemEntity
 import com.salab.accounting.data.LoanEntity
 import com.salab.accounting.data.PartyEntity
+import com.salab.accounting.data.ProductionEntity
 import com.salab.accounting.data.TxnEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
