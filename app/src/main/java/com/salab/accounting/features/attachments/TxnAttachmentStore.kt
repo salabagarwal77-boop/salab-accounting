@@ -13,6 +13,7 @@ import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.max
 import kotlin.math.min
+import com.salab.accounting.features.security.BackupCrypto
 
 object AttachmentPrefs {
     private const val PREF_NAME = "salab_attachment_prefs"
@@ -193,6 +194,29 @@ object TxnAttachmentStore {
     fun fileSizeBytes(context: Context, fileName: String): Long {
         val file = fileFor(context, fileName) ?: return 0L
         return if (file.exists() && file.isFile) file.length() else 0L
+    }
+
+    fun encodeFileBase64(context: Context, fileName: String, maxBytes: Long = 4L * 1024L * 1024L): String? {
+        return try {
+            val file = fileFor(context, fileName) ?: return null
+            if (!file.exists() || !file.isFile || file.length() <= 0L || file.length() > maxBytes) return null
+            BackupCrypto.encodeBase64(file.readBytes())
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun saveFileFromBase64(context: Context, fileName: String, b64: String): Boolean {
+        return try {
+            val file = fileFor(context, fileName) ?: return false
+            if (b64.isBlank()) return false
+            val bytes = BackupCrypto.decodeBase64(b64)
+            if (bytes.isEmpty()) return false
+            file.writeBytes(bytes)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun deleteFile(context: Context, fileName: String): Boolean {
