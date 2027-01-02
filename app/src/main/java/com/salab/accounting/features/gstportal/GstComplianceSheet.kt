@@ -90,6 +90,7 @@ object GstPortalExporter {
         val meta = parseTxnMeta(t.note, fallbackState)
         val trans = parseTransportDetails(t.transport)
         val partyGstinTag = AccountingEngine.parsePartyGstinTag(t.note)
+        val bd = AccountingEngine.effectiveBillTaxBreakdown(t)
         val billLines = AccountingEngine.safeParseBillLines(t.itemsJson).map { bl ->
             GstLineInput(
                 itemId = bl.itemId,
@@ -118,7 +119,7 @@ object GstPortalExporter {
             isInterState = t.isInterState,
             reverseCharge = meta.reverseCharge,
             total = t.total,
-            extraCharge = t.extraCharge,
+            extraCharge = bd.extraCharge,
             roundOff = t.roundOff,
             billDiscAmt = meta.billDiscAmt,
             tcsPct = meta.tcsPct,
@@ -129,7 +130,9 @@ object GstPortalExporter {
             transporterName = trans.transportName,
             vehicleNo = trans.vehicle,
             deliveryLocation = trans.deliveryLocation,
-            lines = billLines
+            lines = billLines,
+            billTaxExtra = bd.billTaxExtra,
+            extraChargeTax = AccountingEngine.round2((bd.netTax - bd.billTaxExtra - (bd.grossLinesTax * bd.discFactor)).coerceAtLeast(0.0))
         )
     }
 

@@ -70,7 +70,9 @@ data class GstTxnInput(
     val transporterName: String = "",
     val vehicleNo: String = "",
     val deliveryLocation: String = "",
-    val lines: List<GstLineInput> = emptyList()
+    val lines: List<GstLineInput> = emptyList(),
+    val billTaxExtra: Double = 0.0,
+    val extraChargeTax: Double = 0.0
 )
 
 data class GstComplianceSummary(
@@ -209,22 +211,49 @@ object GstPortalJsonEngine {
         parties: List<GstPartyInput>,
         items: List<GstItemInput>,
         txns: List<GstTxnInput>,
-        filingPeriodIso: String
+        filingPeriodIso: String,
+        b2clThreshold: Double = 100000.0 // Verify current GST portal B2CL threshold before filing.
     ): String {
         val partyById = parties.associateBy { it.id }
         val itemById = items.associateBy { it.id }
         val firmGstin = normalizeGstin(firm.gstin)
-        val firmStateCode = extractStateCode(firmGstin.ifBlank { firm.state }, "09")
+        val firmStateCode = extractStateCode(firmGstin.ifBlank { firm.state }, "").ifBlank { "09" }
         val fp = formatFilingPeriodMmYyyy(filingPeriodIso)
 
         val b2bByCtin = linkedMapOf<String, MutableList<Map<String, Any>>>()
+        val b2clByPos = linkedMapOf<String, MutableList<Map<String, Any>>>()
         data class B2csKey(val splyTy: String, val pos: String, val rate: Double)
         data class B2csAcc(var txval: Double = 0.0, var iamt: Double = 0.0, var camt: Double = 0.0, var samt: Double = 0.0)
         val b2csMap = linkedMapOf<B2csKey, B2csAcc>()
         val cdnrByCtin = linkedMapOf<String, MutableList<Map<String, Any>>>()
-        data class HsnKey(val code: String, val desc: String, val uqc: String, val rt: Double)
-        data class HsnAcc(var qty: Double = 0.0, var txval: Double = 0.0, var iamt: Double = 0.0, var camt: Double = 0.0, var samt: Double = 0.0, var total: Double = 0.0)
+        val cdnurList = mutableListOf<Map<String, Any>>()
+        data class HsnKey(val code: String, val uqc: String, val rt: Double)
+        data class HsnAcc(var desc: String = "", var qty: Double = 0.0, var txval: Double = 0.0, var iamt: Double = 0.0, var camt: Double = 0.0, var samt: Double = 0.0, var total: Double = 0.0)
         val hsnMap = linkedMapOf<HsnKey, HsnAcc>()
+        val saleInvNos = mutableListOf<String>()
+        val creditNoteNos = mutableListOf<String>()
+
+        fun buildItmsList(byRate: Map<Double, Pair<Double, Double>>, splyTy: String, useAbs: Boolean): List<Map<String, Any>> =
+            byRate.entries.sortedBy { it.key }.mapIndexed { idx, (rt, pair) ->
+                val rawTx = if (useAbs) abs(pair.first) else pair.first
+                val rawTax = if (useAbs) abs(pair.second) else pair.second
+                val det = linkedMapOf<String, Any>(
+                    "rt" to rt,
+                    "txval" to r2(rawTx),
+                    "csamt" to 0.0
+                )
+                if (splyTy == "INTER") {
+                    det["iamt"] = r2(rawTax)
+                } else {
+                    val (cg, sg) = splitCgstSgst(rawTax)
+                    det["camt"] = cg
+                    det["samt"] = sg
+                }
+                linkedMapOf<String, Any>(
+                    "num" to ((idx + 1) * 100 + rt.toInt()),
+                    "itm_det" to det
+                )
+            }
 
         txns.filter { it.type == "Sale" || it.type == "Sale Return" }.forEach { t ->
             val pGstin = resolvePartyGstin(t, partyById)
@@ -236,29 +265,30 @@ object GstPortalJsonEngine {
             val splyTy = if (t.isInterState || pos != firmStateCode) "INTER" else "INTRA"
             val factor = discFactorForTxn(t)
             val sign = if (t.type == "Sale Return") -1.0 else 1.0
+            if (t.type == "Sale") saleInvNos.add(t.no.ifBlank { "INV-${t.id}" }.take(16))
+            else creditNoteNos.add(t.no.ifBlank { "CN-${t.id}" }.take(16))
 
-            // Group invoice line items by GST rate
-            data class RateAcc(var txval: Double = 0.0, var tax: Double = 0.0)
-            val byRate = linkedMapOf<Double, RateAcc>()
+            val byRate = linkedMapOf<Double, Pair<Double, Double>>()
             if (t.lines.isEmpty()) {
-                val base = r2((t.total - t.extraCharge - t.roundOff).coerceAtLeast(0.0))
-                byRate[0.0] = RateAcc(txval = base, tax = 0.0)
+                val base = r2((t.total - t.extraCharge - t.roundOff - t.tcsAmt + t.tdsAmt - t.extraChargeTax - t.billTaxExtra).coerceAtLeast(0.0))
+                val extraTaxTotal = r2(t.extraChargeTax + t.billTaxExtra)
+                val infRate = if (base > 0.005 && extraTaxTotal > 0.005) r2((extraTaxTotal / base) * 100.0) else 0.0
+                byRate[infRate] = base to extraTaxTotal
             } else {
                 t.lines.forEach { l ->
                     val rate = r2(l.gstPct.coerceAtLeast(0.0))
                     val txbl = l.taxable * factor
                     val tax = l.tax * factor
-                    val rAcc = byRate.getOrPut(rate) { RateAcc() }
-                    rAcc.txval += txbl
-                    rAcc.tax += tax
+                    val prev = byRate[rate] ?: (0.0 to 0.0)
+                    byRate[rate] = (prev.first + txbl) to (prev.second + tax)
 
-                    // HSN accumulator (net of Sale Returns)
                     val itm = itemById[l.itemId]
-                    val hsnCode = l.hsn.ifBlank { itm?.hsn.orEmpty() }.trim().ifBlank { if (isServiceLine(l, itemById)) "99" else "0000" }
                     val isSvc = isServiceLine(l, itemById)
+                    val hsnCode = l.hsn.ifBlank { itm?.hsn.orEmpty() }.trim().ifBlank { if (isSvc) "99" else "0000" }
                     val uqc = if (isSvc) "NA" else mapUqc(l.unit.ifBlank { itm?.unit.orEmpty() })
-                    val hKey = HsnKey(hsnCode, (itm?.name ?: l.name).take(30), uqc, rate)
-                    val hAcc = hsnMap.getOrPut(hKey) { HsnAcc() }
+                    val hKey = HsnKey(hsnCode, uqc, rate)
+                    val hAcc = hsnMap.getOrPut(hKey) { HsnAcc(desc = (itm?.name ?: l.name).take(30)) }
+                    if (hAcc.desc.isBlank()) hAcc.desc = (itm?.name ?: l.name).take(30)
                     hAcc.qty += sign * (l.qty + l.freeQty.coerceAtLeast(0.0))
                     hAcc.txval += sign * txbl
                     if (splyTy == "INTER") {
@@ -270,81 +300,78 @@ object GstPortalJsonEngine {
                     }
                     hAcc.total += sign * (txbl + tax)
                 }
+                val addonTax = r2(t.extraChargeTax + t.billTaxExtra)
+                if (addonTax > 0.005) {
+                    val targetRate = if (t.extraCharge > 0.005 && t.extraChargeTax > 0.005) {
+                        r2((t.extraChargeTax / t.extraCharge) * 100.0)
+                    } else {
+                        byRate.keys.maxOrNull() ?: 0.0
+                    }
+                    val prev = byRate[targetRate] ?: (0.0 to 0.0)
+                    val addonTxbl = if (t.extraCharge > 0.005 && t.extraChargeTax > 0.005) t.extraCharge else 0.0
+                    byRate[targetRate] = (prev.first + addonTxbl) to (prev.second + addonTax)
+                }
             }
 
-            if (t.type == "Sale" && isB2b) {
-                val itms = byRate.entries.sortedBy { it.key }.mapIndexed { idx, (rt, acc) ->
-                    val txval = r2(acc.txval)
-                    val det = linkedMapOf<String, Any>(
-                        "rt" to rt,
-                        "txval" to txval,
-                        "csamt" to 0.0
+            when {
+                t.type == "Sale" && isB2b -> {
+                    val invObj = linkedMapOf<String, Any>(
+                        "inum" to t.no.ifBlank { "INV-${t.id}" }.take(16),
+                        "idt" to formatDateDdMmYyyyDash(t.date),
+                        "val" to r2(t.total),
+                        "pos" to pos,
+                        "rchrg" to if (t.reverseCharge) "Y" else "N",
+                        "inv_typ" to "R",
+                        "itms" to buildItmsList(byRate, splyTy, useAbs = false)
                     )
-                    if (splyTy == "INTER") {
-                        det["iamt"] = r2(acc.tax)
-                    } else {
-                        val (cg, sg) = splitCgstSgst(acc.tax)
-                        det["camt"] = cg
-                        det["samt"] = sg
-                    }
-                    linkedMapOf<String, Any>(
-                        "num" to ((idx + 1) * 100 + rt.toInt()),
-                        "itm_det" to det
-                    )
+                    b2bByCtin.getOrPut(pGstin) { mutableListOf() }.add(invObj)
                 }
-                val invObj = linkedMapOf<String, Any>(
-                    "inum" to t.no.ifBlank { "INV-${t.id}" }.take(16),
-                    "idt" to formatDateDdMmYyyyDash(t.date),
-                    "val" to r2(t.total),
-                    "pos" to pos,
-                    "rchrg" to if (t.reverseCharge) "Y" else "N",
-                    "inv_typ" to "R",
-                    "itms" to itms
-                )
-                b2bByCtin.getOrPut(pGstin) { mutableListOf() }.add(invObj)
-            } else if (t.type == "Sale Return" && isB2b) {
-                val itms = byRate.entries.sortedBy { it.key }.mapIndexed { idx, (rt, acc) ->
-                    val txval = r2(abs(acc.txval))
-                    val det = linkedMapOf<String, Any>(
-                        "rt" to rt,
-                        "txval" to txval,
-                        "csamt" to 0.0
+                t.type == "Sale Return" && isB2b -> {
+                    val ntObj = linkedMapOf<String, Any>(
+                        "ntty" to "C",
+                        "nt_num" to t.no.ifBlank { "CN-${t.id}" }.take(16),
+                        "nt_dt" to formatDateDdMmYyyyDash(t.date),
+                        "pos" to pos,
+                        "rchrg" to if (t.reverseCharge) "Y" else "N",
+                        "inv_typ" to "R",
+                        "val" to r2(abs(t.total)),
+                        "itms" to buildItmsList(byRate, splyTy, useAbs = true)
                     )
-                    if (splyTy == "INTER") {
-                        det["iamt"] = r2(abs(acc.tax))
-                    } else {
-                        val (cg, sg) = splitCgstSgst(abs(acc.tax))
-                        det["camt"] = cg
-                        det["samt"] = sg
-                    }
-                    linkedMapOf<String, Any>(
-                        "num" to ((idx + 1) * 100 + rt.toInt()),
-                        "itm_det" to det
-                    )
+                    cdnrByCtin.getOrPut(pGstin) { mutableListOf() }.add(ntObj)
                 }
-                val ntObj = linkedMapOf<String, Any>(
-                    "ntty" to "C",
-                    "nt_num" to t.no.ifBlank { "CN-${t.id}" }.take(16),
-                    "nt_dt" to formatDateDdMmYyyyDash(t.date),
-                    "pos" to pos,
-                    "rchrg" to if (t.reverseCharge) "Y" else "N",
-                    "inv_typ" to "R",
-                    "val" to r2(abs(t.total)),
-                    "itms" to itms
-                )
-                cdnrByCtin.getOrPut(pGstin) { mutableListOf() }.add(ntObj)
-            } else {
-                // B2CS (unregistered sales net of B2C returns)
-                byRate.forEach { (rt, acc) ->
-                    val bKey = B2csKey(splyTy, pos, rt)
-                    val bAcc = b2csMap.getOrPut(bKey) { B2csAcc() }
-                    bAcc.txval += sign * acc.txval
-                    if (splyTy == "INTER") {
-                        bAcc.iamt += sign * acc.tax
-                    } else {
-                        val (cg, sg) = splitCgstSgst(acc.tax)
-                        bAcc.camt += sign * cg
-                        bAcc.samt += sign * sg
+                t.type == "Sale" && !isB2b && splyTy == "INTER" && t.total > b2clThreshold -> {
+                    val invObj = linkedMapOf<String, Any>(
+                        "inum" to t.no.ifBlank { "INV-${t.id}" }.take(16),
+                        "idt" to formatDateDdMmYyyyDash(t.date),
+                        "val" to r2(t.total),
+                        "itms" to buildItmsList(byRate, "INTER", useAbs = false)
+                    )
+                    b2clByPos.getOrPut(pos) { mutableListOf() }.add(invObj)
+                }
+                t.type == "Sale Return" && !isB2b && splyTy == "INTER" && abs(t.total) > b2clThreshold -> {
+                    val ntObj = linkedMapOf<String, Any>(
+                        "typ" to "B2CL",
+                        "ntty" to "C",
+                        "nt_num" to t.no.ifBlank { "CN-${t.id}" }.take(16),
+                        "nt_dt" to formatDateDdMmYyyyDash(t.date),
+                        "pos" to pos,
+                        "val" to r2(abs(t.total)),
+                        "itms" to buildItmsList(byRate, "INTER", useAbs = true)
+                    )
+                    cdnurList.add(ntObj)
+                }
+                else -> {
+                    byRate.forEach { (rt, pair) ->
+                        val bKey = B2csKey(splyTy, pos, rt)
+                        val bAcc = b2csMap.getOrPut(bKey) { B2csAcc() }
+                        bAcc.txval += sign * pair.first
+                        if (splyTy == "INTER") {
+                            bAcc.iamt += sign * pair.second
+                        } else {
+                            val (cg, sg) = splitCgstSgst(pair.second)
+                            bAcc.camt += sign * cg
+                            bAcc.samt += sign * sg
+                        }
                     }
                 }
             }
@@ -352,6 +379,9 @@ object GstPortalJsonEngine {
 
         val b2bArr = b2bByCtin.entries.map { (ctin, invList) ->
             linkedMapOf<String, Any>("ctin" to ctin, "inv" to invList)
+        }
+        val b2clArr = b2clByPos.entries.map { (pos, invList) ->
+            linkedMapOf<String, Any>("pos" to pos, "inv" to invList)
         }
         val b2csArr = b2csMap.entries
             .filter { abs(it.value.txval) > 0.005 || abs(it.value.iamt + it.value.camt + it.value.samt) > 0.005 }
@@ -393,14 +423,52 @@ object GstPortalJsonEngine {
                     "csamt" to 0.0
                 )
             }
+        val docDet = mutableListOf<Map<String, Any>>()
+        if (saleInvNos.isNotEmpty()) {
+            docDet.add(
+                linkedMapOf<String, Any>(
+                    "doc_num" to 1,
+                    "docs" to listOf(
+                        linkedMapOf<String, Any>(
+                            "num" to 1,
+                            "from" to saleInvNos.first(),
+                            "to" to saleInvNos.last(),
+                            "totnum" to saleInvNos.size,
+                            "cancel" to 0,
+                            "net_issue" to saleInvNos.size
+                        )
+                    )
+                )
+            )
+        }
+        if (creditNoteNos.isNotEmpty()) {
+            docDet.add(
+                linkedMapOf<String, Any>(
+                    "doc_num" to 5,
+                    "docs" to listOf(
+                        linkedMapOf<String, Any>(
+                            "num" to 1,
+                            "from" to creditNoteNos.first(),
+                            "to" to creditNoteNos.last(),
+                            "totnum" to creditNoteNos.size,
+                            "cancel" to 0,
+                            "net_issue" to creditNoteNos.size
+                        )
+                    )
+                )
+            )
+        }
 
         val root = linkedMapOf<String, Any>(
             "gstin" to firmGstin,
             "fp" to fp,
             "b2b" to b2bArr,
+            "b2cl" to b2clArr,
             "b2cs" to b2csArr,
             "cdnr" to cdnrArr,
-            "hsn" to linkedMapOf("data" to hsnData)
+            "cdnur" to cdnurList,
+            "hsn" to linkedMapOf("data" to hsnData),
+            "doc_issue" to linkedMapOf("doc_det" to docDet)
         )
         return prettyGson.toJson(root)
     }
@@ -633,21 +701,26 @@ object GstPortalJsonEngine {
                         "Pos" to pos,
                         "Addr1" to (party?.addr.orEmpty()).replace("\n", " ").take(100),
                         "Loc" to (party?.state?.substringAfter("-", party.state).orEmpty()).take(50),
-                        "Pin" to extractPinCode(party?.addr.orEmpty(), 0),
+                        "Pin" to extractPinCode(party?.addr.orEmpty(), extractPinCode(party?.shipAddr.orEmpty(), 0)),
                         "Stcd" to extractStateCode(buyerGstin.ifBlank { pos }, pos)
                     ),
                     "ItemList" to itemList,
-                    "ValDtls" to linkedMapOf(
-                        "AssVal" to r2(assValSum),
-                        "CgstVal" to r2(cgstSum),
-                        "SgstVal" to r2(sgstSum),
-                        "IgstVal" to r2(igstSum),
-                        "CesVal" to 0.0,
-                        "Discount" to r2(t.billDiscAmt),
-                        "OthChrg" to r2(t.extraCharge),
-                        "RndOffAmt" to r2(t.roundOff),
-                        "TotInvVal" to r2(t.total)
-                    )
+                    "ValDtls" to run {
+                        val addonTax = r2(t.extraChargeTax + t.billTaxExtra)
+                        val effIgst = if (isInter) r2(igstSum + addonTax) else r2(igstSum)
+                        val (acg, asg) = if (!isInter && addonTax > 0.005) splitCgstSgst(addonTax) else (0.0 to 0.0)
+                        linkedMapOf(
+                            "AssVal" to r2(assValSum),
+                            "CgstVal" to r2(cgstSum + acg),
+                            "SgstVal" to r2(sgstSum + asg),
+                            "IgstVal" to effIgst,
+                            "CesVal" to 0.0,
+                            "Discount" to 0.0,
+                            "OthChrg" to r2(t.extraCharge + t.tcsAmt - t.tdsAmt),
+                            "RndOffAmt" to r2(t.roundOff),
+                            "TotInvVal" to r2(t.total)
+                        )
+                    }
                 )
             }
         return prettyGson.toJson(docs)
@@ -679,7 +752,11 @@ object GstPortalJsonEngine {
             val pGstin = resolvePartyGstin(t, partyById)
             val isB2b = isValidGstin(pGstin)
             val factor = discFactorForTxn(t)
-            val txblSum = if (t.lines.isNotEmpty()) t.lines.sumOf { it.taxable } * factor else t.total
+            val txblSum = if (t.lines.isNotEmpty()) {
+                t.lines.sumOf { it.taxable } * factor
+            } else {
+                (t.total - t.extraCharge - t.roundOff - t.tcsAmt + t.tdsAmt - t.extraChargeTax - t.billTaxExtra).coerceAtLeast(0.0)
+            }
             val signRet = if (t.type == "Sale Return" || t.type == "Purchase Return") -1.0 else 1.0
 
             when (t.type) {
@@ -699,6 +776,7 @@ object GstPortalJsonEngine {
                     if (isB2b) { cdnrCount++; cdnrVal += abs(t.total) }
                     t.lines.forEach { l ->
                         if (isServiceLine(l, itemById)) {
+                            if (svcCount > 0) svcCount--
                             svcTaxable -= l.taxable * factor
                             svcTax -= l.tax * factor
                         }
@@ -706,6 +784,9 @@ object GstPortalJsonEngine {
                 }
                 "Purchase", "Expense" -> {
                     if (t.reverseCharge) { rcmInCount++; rcmInTaxable += txblSum }
+                }
+                "Purchase Return" -> {
+                    if (t.reverseCharge) { rcmInTaxable -= txblSum }
                 }
                 "Delivery Challan" -> {
                     if (t.total >= ewayThreshold || t.ewayBillNo.isNotBlank()) { ewayCount++; ewayVal += t.total }
@@ -768,6 +849,9 @@ object GstPortalJsonEngine {
         if (!isValidGstin(firm.gstin)) {
             warnings.add("Firm ka valid 15-digit GSTIN set nahi hai — portal upload se pehle Firm Settings update karein.")
         }
+        if (extractStateCode(firm.gstin.ifBlank { firm.state }, "").isBlank()) {
+            warnings.add("Firm state code set nahi hai — default 09 fallback avoid karne ke liye Firm Settings me State select karein.")
+        }
         var missingHsnDocs = 0
         var invalidB2bGstin = 0
         var missingVehicleEway = 0
@@ -783,7 +867,8 @@ object GstPortalJsonEngine {
             }
             if (t.type == "Sale" && isValidGstin(pGstin)) {
                 b2bCount++
-                if (extractPinCode(party?.addr.orEmpty(), 0) == 0) missingPinB2b++
+                val pinFound = extractPinCode(party?.addr.orEmpty(), extractPinCode(party?.shipAddr.orEmpty(), 0))
+                if (pinFound == 0) missingPinB2b++
             }
             if (t.lines.any { l -> l.hsn.ifBlank { itemById[l.itemId]?.hsn.orEmpty() }.isBlank() }) {
                 missingHsnDocs++
@@ -795,6 +880,7 @@ object GstPortalJsonEngine {
         }
         if (invalidB2bGstin > 0) warnings.add("$invalidB2bGstin bill(s) me invalid party GSTIN hai (B2CS me count hoga).")
         if (missingHsnDocs > 0) warnings.add("$missingHsnDocs bill(s) ke items me HSN/SAC code khali hai.")
+        if (b2bCount > 0 && extractPinCode(firm.addr, 0) == 0) warnings.add("Firm address me 6-digit PIN code missing hai (e-Invoice / e-Way ke liye zaroori).")
         if (missingPinB2b > 0) warnings.add("$missingPinB2b B2B bill(s) me buyer address ka 6-digit PIN missing hai (e-Invoice ke liye zaroori).")
         if (missingVehicleEway > 0) warnings.add("$missingVehicleEway e-Way eligible bill(s) me Vehicle No./Transporter nahi hai.")
 
