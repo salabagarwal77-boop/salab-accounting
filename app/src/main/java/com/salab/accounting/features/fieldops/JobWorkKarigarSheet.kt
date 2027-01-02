@@ -875,6 +875,13 @@ fun JobWorkKarigarSheet(
             todayIso = today,
             canDelete = !lockDelete && editingChallan != null,
             onSave = { entity ->
+                val prevDate = editingChallan?.challanDate.orEmpty()
+                if (AppPrefs.isDateLocked(context, firm.id, entity.challanDate) ||
+                    (prevDate.isNotBlank() && AppPrefs.isDateLocked(context, firm.id, prevDate))
+                ) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Save blocked.", Toast.LENGTH_LONG).show()
+                    return@JobWorkChallanDialog
+                }
                 showEditor = false
                 editingChallan = null
                 prefillReceiveFrom = null
@@ -884,6 +891,10 @@ fun JobWorkKarigarSheet(
                 }
             },
             onDelete = { entity ->
+                if (AppPrefs.isDateLocked(context, firm.id, entity.challanDate)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Delete blocked.", Toast.LENGTH_LONG).show()
+                    return@JobWorkChallanDialog
+                }
                 showEditor = false
                 editingChallan = null
                 prefillReceiveFrom = null

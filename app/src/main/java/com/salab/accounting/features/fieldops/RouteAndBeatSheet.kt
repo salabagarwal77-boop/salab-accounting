@@ -151,6 +151,7 @@ fun RouteAndBeatSheet(
     onSaveBeatOrdersBatch: suspend (List<BeatOrderEntity>) -> Unit,
     onDeleteBeatOrder: suspend (BeatOrderEntity) -> Unit,
     onOpenAsSaleOrder: (TxnEntity, PartyEntity?) -> Unit,
+    onOpenBeatOrderAsSaleOrder: ((BeatOrderEntity, TxnEntity, PartyEntity?) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -215,8 +216,15 @@ fun RouteAndBeatSheet(
                             note = o.note
                         )
                     }
-                    withContext(Dispatchers.IO) { onSaveBeatOrdersBatch(toSave) }
-                    Toast.makeText(context, "${toSave.size} beat order(s) synced (${res.duplicateCount} skipped)!", Toast.LENGTH_LONG).show()
+                    val unlocked = toSave.filterNot { AppPrefs.isDateLocked(context, firm.id, it.orderDate) }
+                    val lockedCnt = toSave.size - unlocked.size
+                    if (unlocked.isEmpty()) {
+                        Toast.makeText(context, "Sabhi orders locked date (<= ${AppPrefs.getFirmLockDate(context, firm.id)}) me hain.", Toast.LENGTH_LONG).show()
+                    } else {
+                        withContext(Dispatchers.IO) { onSaveBeatOrdersBatch(unlocked) }
+                        val extra = if (lockedCnt > 0) ", $lockedCnt locked skip" else ""
+                        Toast.makeText(context, "${unlocked.size} beat order(s) synced (${res.duplicateCount} dup$extra)!", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }
@@ -468,15 +476,20 @@ fun RouteAndBeatSheet(
                                                             note = "Beat Order ${bo.orderNo} ${bo.salesmanName}".trim(),
                                                             itemsJson = Gson().toJson(lines)
                                                         )
-                                                        scope.launch {
-                                                            withContext(Dispatchers.IO) { onSaveBeatOrder(bo.copy(status = "Converted")) }
+                                                        if (onOpenBeatOrderAsSaleOrder != null) {
+                                                            onOpenBeatOrderAsSaleOrder(bo, draft, p)
+                                                        } else {
                                                             onOpenAsSaleOrder(draft, p)
                                                         }
                                                     }) { Text("Sale Order", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
                                                 }
                                                 if (!lockDelete) {
                                                     IconButton(onClick = {
-                                                        scope.launch { withContext(Dispatchers.IO) { onDeleteBeatOrder(bo) } }
+                                                        if (AppPrefs.isDateLocked(context, firm.id, bo.orderDate)) {
+                                                            Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Delete blocked.", Toast.LENGTH_LONG).show()
+                                                        } else {
+                                                            scope.launch { withContext(Dispatchers.IO) { onDeleteBeatOrder(bo) } }
+                                                        }
                                                     }, modifier = Modifier.size(34.dp)) {
                                                         Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SaleRed, modifier = Modifier.size(18.dp))
                                                     }
@@ -522,6 +535,10 @@ fun RouteAndBeatSheet(
             nextSeq = beatOrders.size + 1,
             todayIso = today,
             onSave = { bo ->
+                if (AppPrefs.isDateLocked(context, firm.id, bo.orderDate)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Save blocked.", Toast.LENGTH_LONG).show()
+                    return@BeatOrderEntryDialog
+                }
                 showBeatDialog = false
                 scope.launch {
                     withContext(Dispatchers.IO) { onSaveBeatOrder(bo) }
