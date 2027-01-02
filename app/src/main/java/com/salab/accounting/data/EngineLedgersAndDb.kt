@@ -19,6 +19,9 @@ import kotlin.math.abs
 import kotlin.math.round
 import com.salab.accounting.data.AccountingEngine.BillTaxBreakdown
 import com.salab.accounting.data.AccountingEngine.GodownXferLink
+import com.salab.accounting.data.AccountingEngine.SplitPayment
+import com.salab.accounting.features.billingpack.ExtraChargesCodec
+import com.salab.accounting.features.fieldops.JobWorkLinesCodec
 
 internal fun AccountingEngine.safeParseBillLinesImpl(itemsJson: String): List<BillLine> {
     if (itemsJson.isBlank() || itemsJson == "[]") return emptyList()
@@ -117,7 +120,18 @@ internal fun AccountingEngine.txnTouchesPartyImpl(t: TxnEntity, party: PartyEnti
     return false
 }
 
+private fun AccountingEngine.effectiveSplitForTxn(t: TxnEntity): SplitPayment? {
+    val sp = parseSplitPayment(t.note) ?: return null
+    val cap = if (t.type in SINGLE_PAYMENT_TYPES) t.total.coerceAtLeast(0.0) else t.paidAmt.coerceAtLeast(0.0)
+    val sum = sp.cashAmt + sp.bankAmt
+    if (sum <= cap + 0.005) return sp
+    val clampedBank = round2(sp.bankAmt.coerceIn(0.0, cap))
+    val clampedCash = round2((cap - clampedBank).coerceAtLeast(0.0))
+    return sp.copy(cashAmt = clampedCash, bankAmt = clampedBank)
+}
+
 internal fun AccountingEngine.cashImpactOfImpl(t: TxnEntity): Double {
+    val sp = if (t.payMode == "Split") effectiveSplitForTxn(t) else null
     return when (t.type) {
         "Cash Adjust" -> if (isNegativeAdjust(t)) -t.total else t.total
         "Bank Transfer" -> {
@@ -132,32 +146,32 @@ internal fun AccountingEngine.cashImpactOfImpl(t: TxnEntity): Double {
         }
         "Sale", "Delivery Challan" -> when (t.payMode) {
             "Cash" -> t.paidAmt
-            "Split" -> parseSplitPayment(t.note)?.cashAmt ?: 0.0
+            "Split" -> sp?.cashAmt ?: 0.0
             else -> 0.0
         }
         "Payment-In", "Other Income", "Loan Receipt", "Asset Sale" -> when (t.payMode) {
             "Cash" -> t.total
-            "Split" -> parseSplitPayment(t.note)?.cashAmt ?: 0.0
+            "Split" -> sp?.cashAmt ?: 0.0
             else -> 0.0
         }
         "Purchase" -> when (t.payMode) {
             "Cash" -> -t.paidAmt
-            "Split" -> -(parseSplitPayment(t.note)?.cashAmt ?: 0.0)
+            "Split" -> -(sp?.cashAmt ?: 0.0)
             else -> 0.0
         }
         "Payment-Out", "Expense", "Loan EMI", "Asset Purchase", "Mfg Overhead" -> when (t.payMode) {
             "Cash" -> -t.total
-            "Split" -> -(parseSplitPayment(t.note)?.cashAmt ?: 0.0)
+            "Split" -> -(sp?.cashAmt ?: 0.0)
             else -> 0.0
         }
         "Sale Return" -> when (t.payMode) {
             "Cash" -> -t.paidAmt
-            "Split" -> -(parseSplitPayment(t.note)?.cashAmt ?: 0.0)
+            "Split" -> -(sp?.cashAmt ?: 0.0)
             else -> 0.0
         }
         "Purchase Return" -> when (t.payMode) {
             "Cash" -> t.paidAmt
-            "Split" -> parseSplitPayment(t.note)?.cashAmt ?: 0.0
+            "Split" -> sp?.cashAmt ?: 0.0
             else -> 0.0
         }
         else -> 0.0
@@ -166,7 +180,7 @@ internal fun AccountingEngine.cashImpactOfImpl(t: TxnEntity): Double {
 
 internal fun AccountingEngine.bankImpactOfImpl(t: TxnEntity, bankName: String): Double {
     if (bankName.isBlank()) return 0.0
-    val sp = if (t.payMode == "Split") parseSplitPayment(t.note) else null
+    val sp = if (t.payMode == "Split") effectiveSplitForTxn(t) else null
     fun bankMatch(expectedName: String): Boolean = expectedName.equals(bankName, true)
     return when (t.type) {
         "Bank Adjust" -> {
@@ -240,7 +254,7 @@ internal fun AccountingEngine.isUnassignedBankTxnImpl(t: TxnEntity, knownBankNam
 
 internal fun AccountingEngine.unassignedBankImpactOfImpl(t: TxnEntity, knownBankNamesLower: Set<String>): Double {
     if (!isUnassignedBankTxn(t, knownBankNamesLower)) return 0.0
-    val sp = if (t.payMode == "Split") parseSplitPayment(t.note) else null
+    val sp = if (t.payMode == "Split") effectiveSplitForTxn(t) else null
     return when (t.type) {
         "Bank Adjust" -> if (isNegativeAdjust(t)) -t.total else t.total
         "Sale", "Delivery Challan" -> sp?.bankAmt ?: t.paidAmt
@@ -286,9 +300,33 @@ internal fun AccountingEngine.effectiveBillTaxBreakdownImpl(txn: TxnEntity): Bil
     val factor = if (grossTotal > 0.0) (afterDisc / grossTotal).coerceIn(0.0, 1.0) else 1.0
     val netTaxable = round2(grossTaxable * factor)
     val billTaxExtra = if (meta.billTaxPct > 0.0) round2(netTaxable * (meta.billTaxPct / 100.0)) else 0.0
-    val netTax = round2((grossTax * factor) + billTaxExtra)
     val tcsAmt = round2(meta.tcsAmt.coerceAtLeast(0.0))
     val tdsAmt = round2(meta.tdsAmt.coerceAtLeast(0.0))
+    val baseLineTax = round2((grossTax * factor) + billTaxExtra)
+    var effExtraCharge = round2(txn.extraCharge)
+    var extraChargeTax = 0.0
+    val parsedCharges = ExtraChargesCodec.parseCharges(txn.note)
+    if (parsedCharges.isNotEmpty()) {
+        val chgBase = ExtraChargesCodec.totalBase(parsedCharges)
+        val chgTax = ExtraChargesCodec.totalTax(parsedCharges)
+        val chgWithTax = ExtraChargesCodec.totalWithTax(parsedCharges)
+        if (chgTax > 0.005) {
+            when {
+                abs(txn.extraCharge - chgWithTax) <= 0.05 -> {
+                    effExtraCharge = chgBase
+                    extraChargeTax = chgTax
+                }
+                abs(txn.extraCharge - chgBase) <= 0.05 -> {
+                    val expectedWithTax = round2((netTaxable + baseLineTax + chgBase + chgTax + txn.roundOff + tcsAmt - tdsAmt).coerceAtLeast(0.0))
+                    val expectedWithoutTax = round2((netTaxable + baseLineTax + chgBase + txn.roundOff + tcsAmt - tdsAmt).coerceAtLeast(0.0))
+                    if (abs(expectedWithTax - txn.total) <= 0.05 && abs(expectedWithTax - txn.total) < abs(expectedWithoutTax - txn.total)) {
+                        extraChargeTax = chgTax
+                    }
+                }
+            }
+        }
+    }
+    val netTax = round2(baseLineTax + extraChargeTax)
     val (cgstAmt, sgstAmt) = if (!txn.isInterState) splitCgstSgst(netTax) else (0.0 to 0.0)
     val igstAmt = if (txn.isInterState) netTax else 0.0
     return BillTaxBreakdown(
@@ -302,7 +340,7 @@ internal fun AccountingEngine.effectiveBillTaxBreakdownImpl(txn: TxnEntity): Bil
         igst = igstAmt,
         cgst = cgstAmt,
         sgst = sgstAmt,
-        extraCharge = round2(txn.extraCharge),
+        extraCharge = effExtraCharge,
         roundOff = round2(txn.roundOff),
         grandTotal = round2(txn.total),
         billTaxExtra = billTaxExtra,
@@ -1025,7 +1063,7 @@ internal suspend fun AccountingEngine.payLoanEmiSplitImpl(
             balDue = 0.0,
             payMode = payMode,
             bankName = if (payMode == "Bank / UPI") bankName else "",
-            note = "${noteText.trim().ifBlank { "EMI (Prin ₹%.0f + Int ₹%.0f)".format(principalAmt, interestAmt) }} [LOAN_ID:${loan.id}] [LOAN_PRIN:${"%.2f".format(java.util.Locale.US, principalAmt)}] [LOAN_INT:${"%.2f".format(java.util.Locale.US, interestAmt)}]".trim()
+            note = "${noteText.trim().ifBlank { "EMI (Prin ₹${"%.0f".format(Locale.US, principalAmt)} + Int ₹${"%.0f".format(Locale.US, interestAmt)})" }} [LOAN_ID:${loan.id}] [LOAN_PRIN:${"%.2f".format(Locale.US, principalAmt)}] [LOAN_INT:${"%.2f".format(Locale.US, interestAmt)}]".trim()
         )
     )
     db.withTransaction {
@@ -1105,7 +1143,7 @@ internal suspend fun AccountingEngine.sellAssetImpl(
             balDue = 0.0,
             payMode = payMode,
             bankName = if (payMode == "Bank / UPI") bankName else "",
-            note = "Asset Sold (Book ₹%.0f) [ASSET_ID:${asset.id}] [ASSET_OP:SALE] [ASSET_BV:${"%.2f".format(java.util.Locale.US, asset.value)}] ${encodeAssetSnapTag(asset)}".format(asset.value)
+            note = "Asset Sold (Book ₹${"%.0f".format(Locale.US, asset.value)}) [ASSET_ID:${asset.id}] [ASSET_OP:SALE] [ASSET_BV:${"%.2f".format(Locale.US, asset.value)}] ${encodeAssetSnapTag(asset)}"
         )
     )
     db.withTransaction {
@@ -1166,9 +1204,50 @@ internal suspend fun AccountingEngine.savePartyWithRenameSyncImpl(db: AppDatabas
                 }
                 if (changed) dao.insertTxn(upd)
             }
+            val oldTrim = oldName.trim()
             dao.getChequesForFirm(party.firmId).forEach { c ->
-                if (c.partyName.trim().equals(oldName.trim(), true)) {
+                if (c.partyName.trim().equals(oldTrim, true)) {
                     dao.insertCheque(c.copy(partyName = party.name))
+                }
+            }
+            dao.getJobWorkChallansForFirm(party.firmId).forEach { ch ->
+                if ((ch.karigarId == party.id || ch.karigarName.trim().equals(oldTrim, true)) && ch.karigarName != party.name) {
+                    dao.insertJobWorkChallan(ch.copy(karigarId = party.id, karigarName = party.name))
+                }
+            }
+            dao.getRouteAssignmentsForFirm(party.firmId).forEach { ra ->
+                if ((ra.partyId == party.id || ra.partyName.trim().equals(oldTrim, true)) && ra.partyName != party.name) {
+                    dao.insertRouteAssignment(ra.copy(partyId = party.id, partyName = party.name))
+                }
+            }
+            dao.getBeatOrdersForFirm(party.firmId).forEach { bo ->
+                if ((bo.partyId == party.id || bo.partyName.trim().equals(oldTrim, true)) && bo.partyName != party.name) {
+                    dao.insertBeatOrder(bo.copy(partyId = party.id, partyName = party.name))
+                }
+            }
+            dao.getRentalLedgersForFirm(party.firmId).forEach { rl ->
+                if ((rl.partyId == party.id || rl.partyName.trim().equals(oldTrim, true)) && rl.partyName != party.name) {
+                    dao.insertRentalLedger(rl.copy(partyId = party.id, partyName = party.name))
+                }
+            }
+            dao.getProjectSitesForFirm(party.firmId).forEach { ps ->
+                if (ps.clientName.trim().equals(oldTrim, true) && ps.clientName != party.name) {
+                    dao.insertProjectSite(ps.copy(clientName = party.name))
+                }
+            }
+            dao.getProjectEntriesForFirm(party.firmId).forEach { pe ->
+                if (pe.partyName.trim().equals(oldTrim, true) && pe.partyName != party.name) {
+                    dao.insertProjectEntry(pe.copy(partyName = party.name))
+                }
+            }
+            dao.getItemBatchesForFirm(party.firmId).forEach { b ->
+                if (b.supplierName.trim().equals(oldTrim, true) && b.supplierName != party.name) {
+                    dao.insertItemBatch(b.copy(supplierName = party.name))
+                }
+            }
+            dao.getItemSerialsForFirm(party.firmId).forEach { sr ->
+                if (sr.partyName.trim().equals(oldTrim, true) && sr.partyName != party.name) {
+                    dao.insertItemSerial(sr.copy(partyName = party.name))
                 }
             }
         }
@@ -1298,6 +1377,57 @@ internal suspend fun AccountingEngine.saveItemWithRenameSyncImpl(db: AppDatabase
                     }
                 }
                 if (changed) dao.insertProduction(updProd)
+            }
+            dao.getItemBatchesForFirm(item.firmId).forEach { b ->
+                if (b.itemId == item.id && b.itemName != item.name) {
+                    dao.insertItemBatch(b.copy(itemName = item.name))
+                }
+            }
+            dao.getItemSerialsForFirm(item.firmId).forEach { sr ->
+                if (sr.itemId == item.id && sr.itemName != item.name) {
+                    dao.insertItemSerial(sr.copy(itemName = item.name))
+                }
+            }
+            dao.getMfgYieldLogsForFirm(item.firmId).forEach { yl ->
+                if (yl.fgId == item.id && yl.fgName != item.name) {
+                    dao.insertMfgYieldLog(yl.copy(fgName = item.name))
+                }
+            }
+            dao.getRentalLedgersForFirm(item.firmId).forEach { rl ->
+                if (rl.itemId == item.id && rl.itemName != item.name) {
+                    dao.insertRentalLedger(rl.copy(itemName = item.name))
+                }
+            }
+            dao.getJobWorkChallansForFirm(item.firmId).forEach { ch ->
+                val parsed = JobWorkLinesCodec.parseLines(ch.note)
+                var changed = false
+                var updNote = ch.note
+                var updName = ch.itemName
+                if (parsed.isNotEmpty()) {
+                    var lineChanged = false
+                    val updLines = parsed.map { ln ->
+                        if (ln.itemId == item.id && ln.itemName != item.name) {
+                            lineChanged = true
+                            ln.copy(itemName = item.name)
+                        } else ln
+                    }
+                    if (lineChanged) {
+                        updNote = JobWorkLinesCodec.encodeNoteWithLines(JobWorkLinesCodec.stripLinesTag(ch.note), updLines)
+                        val first = updLines.first()
+                        updName = if (updLines.size == 1) {
+                            JobWorkLinesCodec.formatLineDisplayName(first.itemName, first.variantName)
+                        } else {
+                            "${first.itemName} (+${updLines.size - 1} more)"
+                        }
+                        changed = true
+                    }
+                } else if (ch.itemId == item.id && ch.itemName != item.name) {
+                    updName = item.name
+                    changed = true
+                }
+                if (changed) {
+                    dao.insertJobWorkChallan(ch.copy(itemName = updName, note = updNote))
+                }
             }
         }
     }

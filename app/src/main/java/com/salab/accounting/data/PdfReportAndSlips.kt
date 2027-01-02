@@ -509,9 +509,9 @@ internal fun NativeExportUtils.generatePartyLedgerPdfImpl(context: Context, firm
         "-",
         if (openingBal >= 0) "Opening Receivable" else "Opening Payable",
         "-",
-        if (openingBal > 0) "%.2f".format(openingBal) else "-",
-        if (openingBal < 0) "%.2f".format(-openingBal) else "-",
-        "%.2f".format(runBal)
+        if (openingBal > 0) "%.2f".format(Locale.US, openingBal) else "-",
+        if (openingBal < 0) "%.2f".format(Locale.US, -openingBal) else "-",
+        "%.2f".format(Locale.US, runBal)
     ))
     sorted.forEach { t ->
         val (dr, cr) = AccountingEngine.partyDebitCreditOf(t, party.id, party.name)
@@ -529,9 +529,9 @@ internal fun NativeExportUtils.generatePartyLedgerPdfImpl(context: Context, firm
             t.date,
             desc,
             AccountingEngine.formatPayModeDisplay(t, "₹", includeBankName = false),
-            if (dr > 0) "%.2f".format(dr) else "-",
-            if (cr > 0) "%.2f".format(cr) else "-",
-            "%.2f".format(runBal)
+            if (dr > 0) "%.2f".format(Locale.US, dr) else "-",
+            if (cr > 0) "%.2f".format(Locale.US, cr) else "-",
+            "%.2f".format(Locale.US, runBal)
         ))
     }
     val balLabel = if (party.bal >= 0) "Receivable" else "Payable"
@@ -572,13 +572,13 @@ internal fun NativeExportUtils.generatePartyLedgerPdfImpl(context: Context, firm
         dateRangeLabel = "All Transactions",
         filterSummary = "Ph: ${party.phone.ifBlank { "-" }} | GSTIN: ${party.gstin.ifBlank { "-" }}",
         kpis = listOf(
-            ReportKpi("Total Debit", "Rs. %.2f".format(totalDr), "#1565C0"),
-            ReportKpi("Total Credit", "Rs. %.2f".format(totalCr), "#15803D"),
-            ReportKpi("Closing ($balLabel)", "Rs. %.2f".format(kotlin.math.abs(runBal)), if (runBal >= 0) "#15803D" else "#EA580C")
+            ReportKpi("Total Debit", "Rs. %.2f".format(Locale.US, totalDr), "#1565C0"),
+            ReportKpi("Total Credit", "Rs. %.2f".format(Locale.US, totalCr), "#15803D"),
+            ReportKpi("Closing ($balLabel)", "Rs. %.2f".format(Locale.US, kotlin.math.abs(runBal)), if (runBal >= 0) "#15803D" else "#EA580C")
         ),
         headers = listOf("Date", "Type / No", "Mode", "Debit", "Credit", "Balance"),
         rows = rows,
-        totalsRow = listOf("Closing", "${sorted.size} entries", "", "%.2f".format(totalDr), "%.2f".format(totalCr), "%.2f".format(runBal)),
+        totalsRow = listOf("Closing", "${sorted.size} entries", "", "%.2f".format(Locale.US, totalDr), "%.2f".format(Locale.US, totalCr), "%.2f".format(Locale.US, runBal)),
         colWeights = listOf(1.1f, 2.2f, 0.9f, 1.0f, 1.0f, 1.1f),
         numericCols = setOf(3, 4, 5),
         summaryTitle = if (pendingBills.isNotEmpty()) "Pending Bills & Ageing Summary (${if (isRecv) "Receivable" else "Payable"} • As on $todayStr)" else "",

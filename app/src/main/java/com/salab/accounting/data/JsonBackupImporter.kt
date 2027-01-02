@@ -18,6 +18,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
+import com.salab.accounting.features.attachments.TxnAttachmentCodec
+import com.salab.accounting.features.attachments.TxnAttachmentStore
+import com.salab.accounting.features.barcode.BarcodeLogic
+import com.salab.accounting.features.billingpack.BillingPackPrefs
+import com.salab.accounting.features.billingpack.RecurringBillTemplate
+import com.salab.accounting.features.fieldops.JobWorkLinesCodec
+import com.salab.accounting.ui.parseVariants
+import com.salab.accounting.ui.variantsToJson
 
 object JsonBackupImporter {
     data class ImportSummary(
@@ -186,7 +194,7 @@ object JsonBackupImporter {
         val idGen = AtomicLong(idSeed)
         fun nextId(): Long = idGen.incrementAndGet()
 
-        val dateTag = SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date())
+        val dateTag = SimpleDateFormat("dd MMM", Locale.US).format(Date())
         val firmIdMap = mutableMapOf<Long, Long>()
         val printingBankNameByNewFirm = mutableMapOf<Long, String>()
         val mediaObj = if (root.has("firmMedia") && root.get("firmMedia").isJsonObject) root.getAsJsonObject("firmMedia") else null
@@ -313,13 +321,35 @@ object JsonBackupImporter {
             val oldIid = o.optLong("id")
             val newIid = nextId()
             if (oldIid != 0L) itemIdMap[oldIid] = newIid
+            val rawCode = o.optString("code")
+            val rawVarsJson = o.get("variants")?.toString() ?: o.optString("variantsJson", "[]")
+            val stableCode = if (rawCode.isBlank() && oldIid != 0L) {
+                BarcodeLogic.generateInternalEan13(oldIid)
+            } else rawCode
+            val stableVarsJson = if (oldIid != 0L && rawVarsJson.isNotBlank() && rawVarsJson.trim() != "[]") {
+                val parsedVars = parseVariants(rawVarsJson)
+                if (parsedVars.any { it.barcode.isNullOrBlank() && it.name.isNotBlank() }) {
+                    val usedCodes = HashSet<String>()
+                    stableCode.trim().takeIf { it.isNotEmpty() }?.let { usedCodes.add(it) }
+                    parsedVars.forEach { v -> v.barcode?.trim()?.takeIf { it.isNotEmpty() }?.let { usedCodes.add(it) } }
+                    variantsToJson(
+                        parsedVars.map { v ->
+                            if (v.barcode.isNullOrBlank() && v.name.isNotBlank()) {
+                                val gen = BarcodeLogic.generateVariantEan13(oldIid, v.name, usedCodes)
+                                usedCodes.add(gen)
+                                v.copy(barcode = gen)
+                            } else v
+                        }
+                    )
+                } else rawVarsJson
+            } else rawVarsJson
             items.add(
                 ItemEntity(
                     id = newIid,
                     firmId = mapFirm(o.optLong("firmId")),
                     name = o.optString("name"),
                     type = o.optString("type", "Goods"),
-                    code = o.optString("code"),
+                    code = stableCode,
                     hsn = o.optString("hsn"),
                     gst = o.optDouble("gst", 0.0),
                     unit = o.optString("unit", "Pcs"),
@@ -330,7 +360,7 @@ object JsonBackupImporter {
                     purchRate = o.optDouble("purchRate", 0.0),
                     stock = o.optDouble("stock", 0.0),
                     minStock = o.optDouble("minStock", 0.0),
-                    variantsJson = o.get("variants")?.toString() ?: o.optString("variantsJson", "[]"),
+                    variantsJson = stableVarsJson,
                     godownStocksJson = o.optString("godownStocksJson", "{}")
                 )
             )
@@ -442,10 +472,39 @@ object JsonBackupImporter {
                 )
             )
         }
+        val attBackupObj = if (context != null && root.has("txnAttachments") && root.get("txnAttachments").isJsonObject) {
+            root.getAsJsonObject("txnAttachments")
+        } else null
+        val restoredAttNameMap = linkedMapOf<String, String>()
         val finalTxns = txns.map { t ->
-            if (t.note.contains("[BILL_ALLOC:")) {
-                t.copy(note = AccountingEngine.remapBillAllocTag(t.note, txnIdMap))
-            } else t
+            var updNote = if (t.note.contains("[BILL_ALLOC:")) {
+                AccountingEngine.remapBillAllocTag(t.note, txnIdMap)
+            } else t.note
+            if (attBackupObj != null && updNote.contains("[ATT:")) {
+                val origNames = TxnAttachmentCodec.parseAttachmentNames(updNote)
+                if (origNames.isNotEmpty()) {
+                    val mappedNames = origNames.map { origName ->
+                        val existingMapped = restoredAttNameMap["${t.firmId}::$origName"]
+                        if (existingMapped != null) {
+                            existingMapped
+                        } else if (attBackupObj.has(origName) && attBackupObj.get(origName).isJsonPrimitive) {
+                            val b64 = try { attBackupObj.get(origName).asString } catch (_: Exception) { "" }
+                            if (b64.isNotBlank()) {
+                                val safeBase = origName.replace(Regex("[^A-Za-z0-9._-]+"), "_")
+                                val candidate = ("r${t.firmId}_$safeBase").takeLast(80).let {
+                                    if (it.startsWith(".")) "r$it" else it
+                                }
+                                val finalName = if (TxnAttachmentCodec.isValidAttachmentFileName(candidate)) candidate else origName
+                                restoredAttNameMap["${t.firmId}::$origName"] = finalName
+                                pendingSideEffects.add { TxnAttachmentStore.saveFileFromBase64(context, finalName, b64) }
+                                finalName
+                            } else origName
+                        } else origName
+                    }
+                    updNote = TxnAttachmentCodec.encodeAttachmentTag(updNote, mappedNames)
+                }
+            }
+            if (updNote != t.note) t.copy(note = updNote) else t
         }
         if (finalTxns.isNotEmpty()) dao.insertTxns(finalTxns)
 
@@ -707,7 +766,17 @@ object JsonBackupImporter {
                     dueDate = o.optString("dueDate"),
                     assetType = o.optString("assetType", "Inputs"),
                     linkedIssueId = if (oldLinked != 0L) (jobWorkIdMap[oldLinked] ?: 0L) else 0L,
-                    note = o.optString("note")
+                    note = run {
+                        val rawJwNote = o.optString("note")
+                        val parsedLines = JobWorkLinesCodec.parseLines(rawJwNote)
+                        if (parsedLines.isNotEmpty()) {
+                            val remappedLines = parsedLines.map { ln ->
+                                val mappedId = if (ln.itemId != 0L) (itemIdMap[ln.itemId] ?: 0L) else 0L
+                                ln.copy(itemId = mappedId)
+                            }
+                            JobWorkLinesCodec.encodeNoteWithLines(JobWorkLinesCodec.stripLinesTag(rawJwNote), remappedLines)
+                        } else rawJwNote
+                    }
                 )
             )
         }
@@ -749,7 +818,7 @@ object JsonBackupImporter {
                     partyId = if (oldParty != 0L) (partyIdMap[oldParty] ?: 0L) else 0L,
                     partyName = o.optString("partyName"),
                     itemsSummary = o.optString("itemsSummary"),
-                    itemsJson = o.optString("itemsJson", "[]"),
+                    itemsJson = remapItemIdsInJson(o.optString("itemsJson", "[]")),
                     totalAmount = o.optDouble("totalAmount", 0.0),
                     collectedAmt = o.optDouble("collectedAmt", 0.0),
                     payMode = o.optString("payMode", "Cash"),
@@ -1013,6 +1082,39 @@ object JsonBackupImporter {
                             }
                         } catch (_: Exception) {}
                     }
+                    if (root.has("modulePrefs") && root.get("modulePrefs").isJsonObject) {
+                        val allowedPrefFiles = setOf(
+                            "salab_feature_hub_prefs", "salab_quick_pos_prefs", "salab_field_ops_prefs",
+                            "salab_tracking_prefs", "salab_projects_rental_prefs", "salab_gst_portal_prefs",
+                            "salab_whatsapp_prefs", "salab_upi_qr_prefs", "salab_bt_thermal_prefs",
+                            "salab_attachment_prefs", "salab_reorder_prefs", "salab_import_prefs",
+                            "salab_global_search_prefs", "salab_staff_mode_prefs", "salab_billing_pack_prefs",
+                            "salab_drive_backup_prefs"
+                        )
+                        root.getAsJsonObject("modulePrefs").entrySet().forEach { (prefName, prefVal) ->
+                            if (prefName !in allowedPrefFiles || !prefVal.isJsonObject) return@forEach
+                            try {
+                                val ed = context.getSharedPreferences(prefName, Context.MODE_PRIVATE).edit()
+                                prefVal.asJsonObject.entrySet().forEach { (k, el) ->
+                                    if (prefName == "salab_billing_pack_prefs" && k == "recurring_templates_json") return@forEach
+                                    if (prefName == "salab_drive_backup_prefs" && k in setOf("saf_folder_uri", "saf_folder_label", "saf_last_sync_ts")) return@forEach
+                                    if (!el.isJsonObject) return@forEach
+                                    val entry = el.asJsonObject
+                                    val t = entry.optString("t")
+                                    val v = entry.get("v") ?: return@forEach
+                                    if (v.isJsonNull) return@forEach
+                                    when (t) {
+                                        "B" -> ed.putBoolean(k, v.asBoolean)
+                                        "I" -> ed.putInt(k, v.asInt)
+                                        "L" -> ed.putLong(k, v.asLong)
+                                        "F" -> ed.putFloat(k, v.asFloat)
+                                        "S" -> ed.putString(k, v.asString)
+                                    }
+                                }
+                                ed.apply()
+                            } catch (_: Exception) {}
+                        }
+                    }
                 }
                 val rcObj = if (root.has("rateCardHiddenItems") && root.get("rateCardHiddenItems").isJsonObject) root.getAsJsonObject("rateCardHiddenItems") else null
             val lockObj = if (root.has("firmLockDates") && root.get("firmLockDates").isJsonObject) root.getAsJsonObject("firmLockDates") else null
@@ -1106,6 +1208,40 @@ object JsonBackupImporter {
                         } catch (_: Exception) { null }
                     }
                     if (mappedTrash.isNotEmpty()) AppPrefs.setTrashEntries(context, newFid, mappedTrash)
+                }
+                val recObjMap = if (root.has("recurringTemplates") && root.get("recurringTemplates").isJsonObject) root.getAsJsonObject("recurringTemplates") else null
+                if (recObjMap != null && recObjMap.has(fKey) && recObjMap.get(fKey).isJsonArray) {
+                    val mappedTemplates = recObjMap.getAsJsonArray(fKey).mapNotNull { el ->
+                        if (!el.isJsonObject) return@mapNotNull null
+                        try {
+                            val tpl = gRestore.fromJson(el, RecurringBillTemplate::class.java)
+                            val remappedSrc = try {
+                                val sObj = JsonParser.parseString(tpl.sourceTxnJson).asJsonObject
+                                sObj.addProperty("id", nextId())
+                                sObj.addProperty("firmId", newFid)
+                                val oldP = sObj.optLong("partyId", 0L)
+                                if (oldP != 0L) sObj.addProperty("partyId", partyIdMap[oldP] ?: 0L)
+                                sObj.addProperty("itemsJson", remapItemIdsInJson(sObj.optString("itemsJson", "[]")))
+                                val nRm = AccountingEngine.remapTxnNoteTags(
+                                    rawNote = sObj.optString("note"),
+                                    partyIdMap = partyIdMap,
+                                    itemIdMap = itemIdMap,
+                                    chequeIdMap = chequeIdMap,
+                                    loanIdMap = loanIdMap,
+                                    assetIdMap = assetIdMap,
+                                    prodIdMap = prodIdMap
+                                )
+                                sObj.addProperty("note", AccountingEngine.remapBillAllocTag(nRm, txnIdMap))
+                                gRestore.toJson(sObj)
+                            } catch (_: Exception) {
+                                tpl.sourceTxnJson
+                            }
+                            tpl.copy(id = nextId(), firmId = newFid, sourceTxnJson = remappedSrc)
+                        } catch (_: Exception) { null }
+                    }
+                    if (mappedTemplates.isNotEmpty()) {
+                        BillingPackPrefs.setTemplatesForFirm(context, newFid, mappedTemplates)
+                    }
                 }
             }
             }
@@ -1352,9 +1488,19 @@ object JsonBackupImporter {
         val fid = firm.id
         val partyIds = mutableListOf<Long>()
         val itemIds = mutableListOf<Long>()
+        val firmAttNames = LinkedHashSet<String>()
+        val otherFirmAttNames = LinkedHashSet<String>()
         val deleteDb: suspend () -> Unit = {
             partyIds.addAll(dao.getPartiesForFirm(fid).map { it.id })
             itemIds.addAll(dao.getItemsForFirm(fid).map { it.id })
+            dao.getTxnsForFirm(fid).forEach { t ->
+                firmAttNames.addAll(TxnAttachmentCodec.parseAttachmentNames(t.note))
+            }
+            dao.getAllFirms().filter { it.id != fid }.forEach { other ->
+                dao.getTxnsForFirm(other.id).forEach { t ->
+                    otherFirmAttNames.addAll(TxnAttachmentCodec.parseAttachmentNames(t.note))
+                }
+            }
             dao.deletePartiesByFirm(fid)
             dao.deleteItemsByFirm(fid)
             dao.deleteTxnsByFirm(fid)
@@ -1380,6 +1526,10 @@ object JsonBackupImporter {
         partyIds.forEach { AppPrefs.clearPartyMeta(context, it) }
         itemIds.forEach { AppPrefs.clearItemMeta(context, it) }
         FirmMediaStore.deleteAllMediaForFirm(context, fid)
+        BillingPackPrefs.deleteTemplatesForFirm(context, fid)
+        firmAttNames.filterNot { it in otherFirmAttNames }.forEach { fname ->
+            TxnAttachmentStore.deleteFile(context, fname)
+        }
         AppPrefs.clearFirmPrefs(context, fid)
     }
 

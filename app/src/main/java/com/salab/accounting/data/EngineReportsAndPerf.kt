@@ -284,6 +284,20 @@ internal fun AccountingEngine.computeTrialBalanceImpl(
         }
     }
     val mfgOh = rangedProds.sumOf { parseProdOverhead(it) }
+    val unpaidMfgOh = round2(
+        rangedProds.sumOf { p ->
+            val totOh = parseProdOverhead(p)
+            val snapExtras = parseProdExtrasSnapshot(p)
+            val paidOh = if (snapExtras.isNotEmpty()) {
+                buildMfgOverheadPostings(snapExtras, parseProdPayMode(p), parseProdBankName(p)).sumOf { it.amount }
+            } else if (parseProdPayMode(p) in setOf("Cash", "Bank / UPI")) {
+                totOh
+            } else {
+                0.0
+            }
+            (totOh - paidOh).coerceAtLeast(0.0)
+        }
+    )
 
     val entries = mutableListOf<Triple<String, Double, Double>>()
     entries.add(Triple("Sundry Debtors", recv, 0.0))
@@ -303,6 +317,7 @@ internal fun AccountingEngine.computeTrialBalanceImpl(
     if (purchRetTxbl > 0.0) entries.add(Triple("Purchase Returns (Taxable)", 0.0, purchRetTxbl))
     if (abs(purchFreight) > 0.01) entries.add(Triple("Freight/Pack Direct Cost", purchFreight.coerceAtLeast(0.0), (-purchFreight).coerceAtLeast(0.0)))
     if (mfgOh > 0.0) entries.add(Triple("BOM Mfg Overhead", mfgOh, 0.0))
+    if (unpaidMfgOh > 0.01) entries.add(Triple("Accrued Mfg Overhead (Unpaid)", 0.0, unpaidMfgOh))
     if (unbilledDc > 0.0) entries.add(Triple("Unbilled Delivery Challans", 0.0, unbilledDc))
     entries.add(Triple("Operating Expenses", opExp, 0.0))
     if (loanInt > 0.0) entries.add(Triple("Loan Interest Expense", loanInt, 0.0))
@@ -362,7 +377,8 @@ internal fun AccountingEngine.auditFirmImpl(
     banks: List<BankEntity>,
     loans: List<LoanEntity>,
     assets: List<AssetEntity>,
-    prods: List<ProductionEntity>
+    prods: List<ProductionEntity>,
+    activeFyStartDate: String = ""
 ): FirmAuditReport {
     val bankNamesLower = banks.map { it.name.trim().lowercase() }.toSet()
     val negStockList = items.filter { it.stock < -0.001 }
@@ -380,7 +396,7 @@ internal fun AccountingEngine.auditFirmImpl(
         val negVs = parseVariants(itm.variantsJson).filter { it.stock < -0.001 }.map { "${it.name}: ${round2(it.stock)}" }
         if (negVs.isNotEmpty()) itm to negVs else null
     }
-    val unassignedOnlyTxns = txns.filter { isUnassignedBankTxn(it) }
+    val unassignedOnlyTxns = txns.filter { isUnassignedBankTxn(it, bankNamesLower) }
     val unassignedNet = txns.sumOf { unassignedBankImpactOf(it, bankNamesLower) }
     val orphanedBanks = txns.count { t ->
         when (t.payMode) {
@@ -396,8 +412,13 @@ internal fun AccountingEngine.auditFirmImpl(
     val badPayRows = txns.count { t ->
         t.type in SINGLE_PAYMENT_TYPES && (abs(t.paidAmt - t.total) > 0.01 || abs(t.balDue) > 0.01)
     }
-    val dupInv = txns.filter { it.type in INVOICE_TYPES && it.no.isNotBlank() }
-        .groupBy { it.type to it.no.trim().lowercase() }
+    val cleanFyStart = activeFyStartDate.trim()
+    val dupInv = txns.filter {
+        it.type in INVOICE_TYPES &&
+            it.no.isNotBlank() &&
+            (cleanFyStart.isBlank() || it.date.isBlank() || it.date >= cleanFyStart)
+    }
+        .groupBy { it.type to it.no.trim().lowercase(Locale.US) }
         .count { it.value.size > 1 }
     val gstRoundOffDrift = txns.count { t ->
         if (t.type !in setOf("Sale", "Purchase", "Sale Return", "Purchase Return")) false
@@ -415,7 +436,7 @@ internal fun AccountingEngine.auditFirmImpl(
     val pay = parties.filter { it.bal < 0 }.sumOf { abs(it.bal) }
     val cashBal = txns.sumOf { cashImpactOf(it) }
     val banksBal = banks.sumOf { b -> b.opening + txns.sumOf { bankImpactOf(it, b.name) } } + unassignedNet
-    val stockVal = items.sumOf { it.stock * itemCostRate(it) }
+    val stockVal = tb.closingStockMemo
     val outGst = txns.filter { it.type == "Sale" || it.type == "Sale Return" }
         .sumOf { (if (it.type == "Sale Return") -1.0 else 1.0) * effectiveBillTaxBreakdown(it).netTax }
     val inGst = txns.filter { it.type == "Purchase" || it.type == "Purchase Return" }

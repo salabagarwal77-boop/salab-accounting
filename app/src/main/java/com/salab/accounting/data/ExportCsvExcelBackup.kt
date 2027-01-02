@@ -43,6 +43,10 @@ import java.util.zip.ZipOutputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToLong
+import com.salab.accounting.features.attachments.TxnAttachmentCodec
+import com.salab.accounting.features.attachments.TxnAttachmentStore
+import com.salab.accounting.features.billingpack.BillingPackPrefs
+import com.salab.accounting.features.billingpack.RecurringBillTemplate
 
 
 // ---------- REAL OPENXML .XLSX EXPORTER (NO EXTERNAL LIBS) ----------
@@ -529,6 +533,8 @@ private suspend fun NativeExportUtils.buildMultiFirmBackupBundle(
         val firmMedia = linkedMapOf<String, Map<String, String>>()
         val partyMetaMap = linkedMapOf<String, PartyExtraMeta>()
         val itemMetaMap = linkedMapOf<String, ItemExtraMeta>()
+        val recurringByFirm = linkedMapOf<String, List<RecurringBillTemplate>>()
+        val attachmentB64Map = linkedMapOf<String, String>()
 
         selectedFirms.forEach { f ->
             val fParties = dao.getPartiesForFirm(f.id)
@@ -537,7 +543,18 @@ private suspend fun NativeExportUtils.buildMultiFirmBackupBundle(
             itemsAll.addAll(fItems)
             fParties.forEach { p -> partyMetaMap[p.id.toString()] = AppPrefs.getPartyMeta(context, p.id) }
             fItems.forEach { itm -> itemMetaMap[itm.id.toString()] = AppPrefs.getItemMeta(context, itm.id) }
-            txnsAll.addAll(dao.getTxnsForFirm(f.id))
+            val fTxns = dao.getTxnsForFirm(f.id)
+            txnsAll.addAll(fTxns)
+            recurringByFirm[f.id.toString()] = BillingPackPrefs.getTemplatesForFirm(context, f.id)
+            fTxns.forEach { t ->
+                TxnAttachmentCodec.parseAttachmentNames(t.note).forEach { fname ->
+                    if (!attachmentB64Map.containsKey(fname)) {
+                        TxnAttachmentStore.encodeFileBase64(context, fname)?.let { b64 ->
+                            attachmentB64Map[fname] = b64
+                        }
+                    }
+                }
+            }
             bomsAll.addAll(dao.getBomsForFirm(f.id))
             val fBanks = dao.getBanksForFirm(f.id)
             banksAll.addAll(fBanks)
@@ -609,7 +626,10 @@ private suspend fun NativeExportUtils.buildMultiFirmBackupBundle(
             "firmActiveFy" to selectedFirms.associate { f -> f.id.toString() to AppPrefs.getFirmActiveFy(context, f.id) },
             "trash" to selectedFirms.associate { f -> f.id.toString() to AppPrefs.getTrashEntries(context, f.id) },
             "partyMeta" to partyMetaMap,
-            "itemMeta" to itemMetaMap
+            "itemMeta" to itemMetaMap,
+            "recurringTemplates" to recurringByFirm,
+            "txnAttachments" to attachmentB64Map,
+            "modulePrefs" to buildSafeModulePrefsSnapshot(context)
         )
     val json = sharedPrettyGson.toJson(payload)
     return MultiFirmBackupBundle(
@@ -954,4 +974,50 @@ internal fun NativeExportUtils.exportJsonBackupImpl(
     } catch (e: Exception) {
         showToastSafe(context, "Backup error: ${e.message}", Toast.LENGTH_LONG)
     }
+}
+
+private val SAFE_MODULE_PREF_FILES = listOf(
+    "salab_feature_hub_prefs",
+    "salab_quick_pos_prefs",
+    "salab_field_ops_prefs",
+    "salab_tracking_prefs",
+    "salab_projects_rental_prefs",
+    "salab_gst_portal_prefs",
+    "salab_whatsapp_prefs",
+    "salab_upi_qr_prefs",
+    "salab_bt_thermal_prefs",
+    "salab_attachment_prefs",
+    "salab_reorder_prefs",
+    "salab_import_prefs",
+    "salab_global_search_prefs",
+    "salab_staff_mode_prefs",
+    "salab_billing_pack_prefs",
+    "salab_drive_backup_prefs"
+)
+
+private val EXCLUDED_MODULE_PREF_KEYS = mapOf(
+    "salab_billing_pack_prefs" to setOf("recurring_templates_json"),
+    "salab_drive_backup_prefs" to setOf("saf_folder_uri", "saf_folder_label", "saf_last_sync_ts")
+)
+
+private fun buildSafeModulePrefsSnapshot(context: Context): Map<String, Map<String, Map<String, Any>>> {
+    val out = linkedMapOf<String, Map<String, Map<String, Any>>>()
+    SAFE_MODULE_PREF_FILES.forEach { prefName ->
+        val skipKeys = EXCLUDED_MODULE_PREF_KEYS[prefName].orEmpty()
+        val entries = linkedMapOf<String, Map<String, Any>>()
+        context.getSharedPreferences(prefName, Context.MODE_PRIVATE).all.forEach { (k, v) ->
+            if (k in skipKeys || v == null) return@forEach
+            val typed = when (v) {
+                is Boolean -> mapOf("t" to "B", "v" to v)
+                is Int -> mapOf("t" to "I", "v" to v)
+                is Long -> mapOf("t" to "L", "v" to v)
+                is Float -> if (v.isFinite()) mapOf("t" to "F", "v" to v) else null
+                is String -> mapOf("t" to "S", "v" to v)
+                else -> null
+            }
+            if (typed != null) entries[k] = typed
+        }
+        if (entries.isNotEmpty()) out[prefName] = entries
+    }
+    return out
 }

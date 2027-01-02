@@ -68,7 +68,12 @@ internal fun AccountingEngine.computeRawMaterialCostRatesImpl(
                     val freeBase = l.freeQty.coerceAtLeast(0.0) * unitFactor
                     val inQty = qBase + freeBase
                     if (inQty <= 0.0001) return@forEach
-                    val effTaxable = if (l.taxable > 0.0) l.taxable * bd.discFactor else (l.rate * qBase * bd.discFactor)
+                    val isFullLineDisc = l.discountPct >= 99.99 || (l.qty * l.rate > 0.0 && l.discountAmt >= (l.qty * l.rate) - 0.01)
+                    val effTaxable = when {
+                        l.taxable > 0.0 -> l.taxable * bd.discFactor
+                        isFullLineDisc -> 0.0
+                        else -> l.rate * qBase * bd.discFactor
+                    }
                     val unitRate = if (inQty > 0.0001) round2(effTaxable / inQty) else 0.0
                     if (unitRate > 0.0) {
                         val prevKey = latestPurchaseKey[l.itemId]
@@ -95,7 +100,12 @@ internal fun AccountingEngine.computeRawMaterialCostRatesImpl(
                     val unitFactor = if (l.qty > 0.0) qBase / l.qty else 1.0
                     val outQty = qBase + l.freeQty.coerceAtLeast(0.0) * unitFactor
                     if (outQty <= 0.0001) return@forEach
-                    val effTaxable = if (l.taxable > 0.0) l.taxable * bd.discFactor else (l.rate * qBase * bd.discFactor)
+                    val isFullLineDisc = l.discountPct >= 99.99 || (l.qty * l.rate > 0.0 && l.discountAmt >= (l.qty * l.rate) - 0.01)
+                    val effTaxable = when {
+                        l.taxable > 0.0 -> l.taxable * bd.discFactor
+                        isFullLineDisc -> 0.0
+                        else -> l.rate * qBase * bd.discFactor
+                    }
                     addEv(
                         l.itemId,
                         StockCostEvent(dt, 3, t.id, "PURCH_RET", outQty, effTaxable.coerceAtLeast(0.0)),
@@ -674,6 +684,31 @@ internal suspend fun AccountingEngine.saveSizeMatrixWithAuditImpl(
                 runningStock += delta
             }
         }
+        oldVars.forEach { ov ->
+            val stillPresent = newVariants.any { it.name.equals(ov.name, true) }
+            if (!stillPresent && abs(ov.stock) > 0.0001) {
+                val remDelta = -ov.stock
+                val remLabel = if (remDelta >= 0.0) "+$remDelta" else "$remDelta"
+                val baseNote = "Size Matrix Removed " + encodeStockAdjTag(originalItem.id, ov.name, remDelta)
+                val finalNote = if (effGdn.isNotBlank()) encodeGodownTag(baseNote, effGdn) else baseNote
+                val adjTxn = TxnEntity(
+                    id = nextId(),
+                    firmId = firmId,
+                    type = "Stock Adjust",
+                    no = "SZ",
+                    date = date,
+                    partyName = "${originalItem.name} (${ov.name}) ($remLabel)",
+                    total = abs(remDelta) * itemCostRate(originalItem),
+                    payMode = "Stock",
+                    note = finalNote
+                )
+                dao.insertTxn(adjTxn)
+                if (effGdn.isNotBlank()) {
+                    runningGdnJson = applyGodownStockDeltaJson(runningGdnJson, runningStock, effGdn, remDelta, defaultGdn)
+                }
+                runningStock += remDelta
+            }
+        }
         val updatedTotal = newVariants.sumOf { it.stock }
         val json = if (oldVars.isNotEmpty() || newVariants.size > 1 || newVariants.firstOrNull()?.name != "Standard")
             variantsToJson(newVariants) else originalItem.variantsJson
@@ -1192,6 +1227,7 @@ internal suspend fun AccountingEngine.saveItemWithVariantAuditImpl(
                     val stillPresent = newVars.any { it.name.equals(renamedTo ?: ov.name, true) }
                     if (!stillPresent && abs(ov.stock) > 0.0001) {
                         val remDelta = -ov.stock
+                        val remLabel = if (remDelta >= 0.0) "+$remDelta" else "$remDelta"
                         val baseNote = "Variant Removed " + encodeStockAdjTag(syncedItem.id, ov.name, remDelta)
                         val finalNote = if (effGdn.isNotBlank()) encodeGodownTag(baseNote, effGdn) else baseNote
                         dao.insertTxn(
@@ -1201,7 +1237,7 @@ internal suspend fun AccountingEngine.saveItemWithVariantAuditImpl(
                                 type = "Stock Adjust",
                                 no = "DEL",
                                 date = date,
-                                partyName = "${syncedItem.name} (${ov.name}) (-${ov.stock})",
+                                partyName = "${syncedItem.name} (${ov.name}) ($remLabel)",
                                 total = abs(ov.stock) * itemCostRate(syncedItem),
                                 payMode = "Stock",
                                 note = finalNote

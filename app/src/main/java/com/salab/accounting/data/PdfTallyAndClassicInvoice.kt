@@ -159,10 +159,10 @@ internal fun NativeExportUtils.generateTallyGridInvoicePdf(
             }
         }
     }
-    if (!isComp && taxCfg.gstEnabled && taxBd.billTaxExtra > 0.009) extraTblRows.add("Bill Tax (${"%.1f".format(meta.billTaxPct)}%)" to taxBd.billTaxExtra)
+    if (!isComp && taxCfg.gstEnabled && taxBd.billTaxExtra > 0.009) extraTblRows.add("Bill Tax (${"%.1f".format(Locale.US, meta.billTaxPct)}%)" to taxBd.billTaxExtra)
     if (kotlin.math.abs(txn.extraCharge) > 0.009) extraTblRows.add(meta.extraChargeLabel.ifBlank { "Packing / Freight" } to txn.extraCharge)
-    if (meta.tcsAmt > 0.009) extraTblRows.add("TCS (${"%.2f".format(meta.tcsPct)}%)" to meta.tcsAmt)
-    if (meta.tdsAmt > 0.009) extraTblRows.add("TDS (${"%.2f".format(meta.tdsPct)}%)" to -meta.tdsAmt)
+    if (meta.tcsAmt > 0.009) extraTblRows.add("TCS (${"%.2f".format(Locale.US, meta.tcsPct)}%)" to meta.tcsAmt)
+    if (meta.tdsAmt > 0.009) extraTblRows.add("TDS (${"%.2f".format(Locale.US, meta.tdsPct)}%)" to -meta.tdsAmt)
     if (kotlin.math.abs(txn.roundOff) > 0.009) extraTblRows.add("Round Off" to txn.roundOff)
 
     data class TRow(val sl: Int, val line: BillLine, val nameL: List<String>, val descL: List<String>, val h: Float)
@@ -1032,13 +1032,13 @@ internal fun NativeExportUtils.generateClassicInvoicePdf(
         y += 11.5f * m.s
 
         canvas.drawText(wrapTextToWidth("Payment Mode: ${AccountingEngine.formatPayModeDisplay(txn, "Rs.")}", m.textP, (rightX - leftX) * 0.56f, maxLines = 1).firstOrNull().orEmpty(), leftX, y, m.textP)
-        canvas.drawText("${if (discFactor < 0.9999) "Net Taxable (Post Disc)" else "Taxable Value"}: Rs. %.2f".format(totalTaxable), rightX, y, m.textRightP)
+        canvas.drawText("${if (discFactor < 0.9999) "Net Taxable (Post Disc)" else "Taxable Value"}: Rs. %.2f".format(Locale.US, totalTaxable), rightX, y, m.textRightP)
         y += 11.2f * m.s
 
         val classicLineGst = (totalTax - taxBd.billTaxExtra).coerceAtLeast(0.0)
         if (!isComp && taxCfg.gstEnabled) {
             if (txn.isInterState) {
-                canvas.drawText("IGST: Rs. %.2f".format(classicLineGst), rightX, y, m.textRightP)
+                canvas.drawText("IGST: Rs. %.2f".format(Locale.US, classicLineGst), rightX, y, m.textRightP)
             } else {
                 val (clCgst, clSgst) = AccountingEngine.splitCgstSgst(classicLineGst)
                 canvas.drawText("CGST: Rs. %.2f  |  SGST: Rs. %.2f".format(Locale.US, clCgst, clSgst), rightX, y, m.textRightP)
@@ -1046,41 +1046,41 @@ internal fun NativeExportUtils.generateClassicInvoicePdf(
             y += 11.2f * m.s
         }
         if (meta.billDiscAmt > 0.0) {
-            canvas.drawText("Bill Discount (%.1f%%): -Rs. %.2f".format(meta.billDiscPct, meta.billDiscAmt), rightX, y, m.textRightP)
+            canvas.drawText("Bill Discount (%.1f%%): -Rs. %.2f".format(Locale.US, meta.billDiscPct, meta.billDiscAmt), rightX, y, m.textRightP)
             y += 11f * m.s
         }
         if (!isComp && taxCfg.gstEnabled && taxBd.billTaxExtra > 0.009) {
-            canvas.drawText("Bill Tax (%.1f%%): Rs. %.2f".format(meta.billTaxPct, taxBd.billTaxExtra), rightX, y, m.textRightP)
+            canvas.drawText("Bill Tax (%.1f%%): Rs. %.2f".format(Locale.US, meta.billTaxPct, taxBd.billTaxExtra), rightX, y, m.textRightP)
             y += 11f * m.s
         }
         if (txn.extraCharge != 0.0) {
-            canvas.drawText("${meta.extraChargeLabel.ifBlank { "Packing / Freight" }}: Rs. %.2f".format(txn.extraCharge), rightX, y, m.textRightP)
+            canvas.drawText("${meta.extraChargeLabel.ifBlank { "Packing / Freight" }}: Rs. %.2f".format(Locale.US, txn.extraCharge), rightX, y, m.textRightP)
             y += 11f * m.s
         }
         if (meta.tcsAmt > 0.009) {
-            canvas.drawText("TCS (%.2f%%): Rs. %.2f".format(meta.tcsPct, meta.tcsAmt), rightX, y, m.textRightP)
+            canvas.drawText("TCS (%.2f%%): Rs. %.2f".format(Locale.US, meta.tcsPct, meta.tcsAmt), rightX, y, m.textRightP)
             y += 11f * m.s
         }
         if (meta.tdsAmt > 0.009) {
-            canvas.drawText("TDS (%.2f%%): -Rs. %.2f".format(meta.tdsPct, meta.tdsAmt), rightX, y, m.textRightP)
+            canvas.drawText("TDS (%.2f%%): -Rs. %.2f".format(Locale.US, meta.tdsPct, meta.tdsAmt), rightX, y, m.textRightP)
             y += 11f * m.s
         }
         if (txn.roundOff != 0.0) {
-            canvas.drawText("Round Off: Rs. %.2f".format(txn.roundOff), rightX, y, m.textRightP)
+            canvas.drawText("Round Off: Rs. %.2f".format(Locale.US, txn.roundOff), rightX, y, m.textRightP)
             y += 11f * m.s
         }
 
-        canvas.drawText("Grand Total: Rs. %.2f".format(txn.total), rightX, y + 1f * m.s, m.boldRightP)
+        canvas.drawText("Grand Total: Rs. %.2f".format(Locale.US, txn.total), rightX, y + 1f * m.s, m.boldRightP)
         y += 12.5f * m.s
         val payLineParts = buildList {
-            if (ps.showReceivedAmount) add("Paid: Rs. %.2f".format(txn.paidAmt))
-            if (ps.showBalanceAmount) add("Due: Rs. %.2f".format(txn.balDue))
-            if (ps.showPartyCurrentBalance && party != null) add("Cur Bal: Rs. %.2f %s".format(kotlin.math.abs(party.bal), if (party.bal >= 0) "Dr" else "Cr"))
+            if (ps.showReceivedAmount) add("Paid: Rs. %.2f".format(Locale.US, txn.paidAmt))
+            if (ps.showBalanceAmount) add("Due: Rs. %.2f".format(Locale.US, txn.balDue))
+            if (ps.showPartyCurrentBalance && party != null) add("Cur Bal: Rs. %.2f %s".format(Locale.US, kotlin.math.abs(party.bal), if (party.bal >= 0) "Dr" else "Cr"))
         }.joinToString("   |   ")
         val cSaved = lines.sumOf { it.discountAmt } + meta.billDiscAmt
         val drawSaved = ps.showYouSaved && cSaved > 0.01
         if (payLineParts.isNotBlank()) canvas.drawText(payLineParts, rightX, y, m.textRightP)
-        if (drawSaved) canvas.drawText("You Saved: Rs. %.2f".format(cSaved), leftX, y, m.boldP)
+        if (drawSaved) canvas.drawText("You Saved: Rs. %.2f".format(Locale.US, cSaved), leftX, y, m.boldP)
         if (payLineParts.isNotBlank() || drawSaved) y += 12f * m.s
 
         val wordsLine = "Amount in Words: ${amountToIndianWords(txn.total)}"
@@ -1105,16 +1105,16 @@ internal fun NativeExportUtils.generateClassicInvoicePdf(
             hsnRows.forEach { hRow ->
                 val grpTax = hRow.tax
                 canvas.drawText(hRow.label.take(14), leftX + 4f, y, m.smallP)
-                canvas.drawText(if (hRow.taxable != null) "%.2f".format(hRow.taxable) else "-", 200f, y, m.smallRightP)
+                canvas.drawText(if (hRow.taxable != null) "%.2f".format(Locale.US, hRow.taxable) else "-", 200f, y, m.smallRightP)
                 canvas.drawText(if (hRow.ratePct != null) AccountingEngine.formatGstPct(hRow.ratePct) else "-", 268f, y, m.smallRightP)
                 if (txn.isInterState) {
-                    canvas.drawText("%.2f".format(grpTax), 390f, y, m.smallRightP)
+                    canvas.drawText("%.2f".format(Locale.US, grpTax), 390f, y, m.smallRightP)
                 } else {
                     val (grpCgst, grpSgst) = AccountingEngine.splitCgstSgst(grpTax)
                     canvas.drawText("%.2f".format(Locale.US, grpCgst), 345f, y, m.smallRightP)
                     canvas.drawText("%.2f".format(Locale.US, grpSgst), 435f, y, m.smallRightP)
                 }
-                canvas.drawText("%.2f".format(grpTax), rightX - 4f, y, m.smallRightP)
+                canvas.drawText("%.2f".format(Locale.US, grpTax), rightX - 4f, y, m.smallRightP)
                 y += 10.2f * m.s
             }
             y += 3f * m.s
@@ -1211,10 +1211,10 @@ internal fun NativeExportUtils.generateClassicInvoicePdf(
             }
             canvas.drawText(l.hsn.ifBlank { "-" }.take(10), colHsnLeft, rowY, m.smallP)
             canvas.drawText("${l.qty} ${l.unit}", colQtyRight, rowY, m.textRightP)
-            canvas.drawText("%.2f".format(l.rate), colRateRight, rowY, m.textRightP)
+            canvas.drawText("%.2f".format(Locale.US, l.rate), colRateRight, rowY, m.textRightP)
             canvas.drawText(if (l.discountPct > 0) AccountingEngine.formatGstPct(l.discountPct) else "-", colDiscRight, rowY, m.textRightP)
             canvas.drawText(AccountingEngine.formatGstPct(l.gst), colGstRight, rowY, m.textRightP)
-            canvas.drawText("%.2f".format(l.total), colTotalRight, rowY, m.textRightP)
+            canvas.drawText("%.2f".format(Locale.US, l.total), colTotalRight, rowY, m.textRightP)
 
             rowY += pl.nameLines.size * m.itemLineH
             pl.descLines.forEach { dl ->
@@ -1416,42 +1416,42 @@ internal fun NativeExportUtils.generateThermalReceiptPdfImpl(context: Context, f
     if (!hideAmt && taxCfg.gstEnabled && !isComp && thLineGst > 0.005) {
         if (txn.isInterState) {
             canvas.drawText("IGST", 10f, y, leftText)
-            canvas.drawText("%.2f".format(thLineGst), width - 10f, y, rightText)
+            canvas.drawText("%.2f".format(Locale.US, thLineGst), width - 10f, y, rightText)
             y += 11f
         } else {
             canvas.drawText("CGST + SGST", 10f, y, leftText)
-            canvas.drawText("%.2f".format(thLineGst), width - 10f, y, rightText)
+            canvas.drawText("%.2f".format(Locale.US, thLineGst), width - 10f, y, rightText)
             y += 11f
         }
     }
     if (!hideAmt && meta.billDiscAmt > 0.0) {
         canvas.drawText("Bill Disc", 10f, y, leftText)
-        canvas.drawText("-%.2f".format(meta.billDiscAmt), width - 10f, y, rightText)
+        canvas.drawText("-%.2f".format(Locale.US, meta.billDiscAmt), width - 10f, y, rightText)
         y += 11f
     }
     if (!hideAmt && taxCfg.gstEnabled && !isComp && thTaxBd.billTaxExtra > 0.009) {
         canvas.drawText("Bill Tax (${AccountingEngine.formatGstPct(meta.billTaxPct)})", 10f, y, leftText)
-        canvas.drawText("%.2f".format(thTaxBd.billTaxExtra), width - 10f, y, rightText)
+        canvas.drawText("%.2f".format(Locale.US, thTaxBd.billTaxExtra), width - 10f, y, rightText)
         y += 11f
     }
     if (!hideAmt && txn.extraCharge != 0.0) {
         canvas.drawText(meta.extraChargeLabel.ifBlank { "Freight/Pack" }.take(16), 10f, y, leftText)
-        canvas.drawText("%.2f".format(txn.extraCharge), width - 10f, y, rightText)
+        canvas.drawText("%.2f".format(Locale.US, txn.extraCharge), width - 10f, y, rightText)
         y += 11f
     }
     if (!hideAmt && meta.tcsAmt > 0.009) {
-        canvas.drawText("TCS (${"%.2f".format(meta.tcsPct)}%)", 10f, y, leftText)
-        canvas.drawText("%.2f".format(meta.tcsAmt), width - 10f, y, rightText)
+        canvas.drawText("TCS (${"%.2f".format(Locale.US, meta.tcsPct)}%)", 10f, y, leftText)
+        canvas.drawText("%.2f".format(Locale.US, meta.tcsAmt), width - 10f, y, rightText)
         y += 11f
     }
     if (!hideAmt && meta.tdsAmt > 0.009) {
-        canvas.drawText("TDS (${"%.2f".format(meta.tdsPct)}%)", 10f, y, leftText)
-        canvas.drawText("-%.2f".format(meta.tdsAmt), width - 10f, y, rightText)
+        canvas.drawText("TDS (${"%.2f".format(Locale.US, meta.tdsPct)}%)", 10f, y, leftText)
+        canvas.drawText("-%.2f".format(Locale.US, meta.tdsAmt), width - 10f, y, rightText)
         y += 11f
     }
     if (!hideAmt && txn.roundOff != 0.0) {
         canvas.drawText("Round Off", 10f, y, leftText)
-        canvas.drawText("%.2f".format(txn.roundOff), width - 10f, y, rightText)
+        canvas.drawText("%.2f".format(Locale.US, txn.roundOff), width - 10f, y, rightText)
         y += 11f
     }
 

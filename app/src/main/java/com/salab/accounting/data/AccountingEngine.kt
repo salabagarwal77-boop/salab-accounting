@@ -995,8 +995,9 @@ object AccountingEngine {
         banks: List<BankEntity>,
         loans: List<LoanEntity>,
         assets: List<AssetEntity>,
-        prods: List<ProductionEntity>
-    ): FirmAuditReport = this.auditFirmImpl(parties, items, txns, banks, loans, assets, prods)
+        prods: List<ProductionEntity>,
+        activeFyStartDate: String = ""
+    ): FirmAuditReport = this.auditFirmImpl(parties, items, txns, banks, loans, assets, prods, activeFyStartDate)
 
     suspend fun autoFixSafeIssues(db: AppDatabase, firmId: Long, defaultBankName: String?): Int = this.autoFixSafeIssuesImpl(db, firmId, defaultBankName)
 

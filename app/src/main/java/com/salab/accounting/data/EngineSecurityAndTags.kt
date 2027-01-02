@@ -334,7 +334,7 @@ internal fun AccountingEngine.encodeTagImpl(existingNote: String, key: String, v
 }
 
 internal fun AccountingEngine.stripInternalTagsImpl(note: String): String = note
-    .replace(Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|ASSET_SNAP|GDN|GDN_XFER|STK_ADJ|OP_ADJ|XFER|DIR|BXFER|SPLIT_PAY|CONV_FROM|CONV_TO|PGSTIN|USED|MFG_OH|PROD_ID|VAR|PAY|BANK|MATS|EX|BNAME|PONO|PODT|TIME|RCM|AF1|AF2|ECL|PDISC|TXNTX|TCS|TDS|BILL_ALLOC|ATT|CHGS):[^\\]]*]"), "")
+    .replace(Regex("\\[(CHQ_ID|LOAN_ID|LOAN_PRIN|LOAN_INT|ASSET_ID|ASSET_OP|ASSET_BV|ASSET_SNAP|GDN|GDN_XFER|STK_ADJ|OP_ADJ|XFER|DIR|BXFER|SPLIT_PAY|CONV_FROM|CONV_TO|PGSTIN|USED|MFG_OH|PROD_ID|VAR|PAY|BANK|MATS|EX|BNAME|PONO|PODT|TIME|RCM|AF1|AF2|ECL|PDISC|TXNTX|TCS|TDS|BILL_ALLOC|ATT|CHGS|JW_LINES):[^\\]]*]"), "")
     .replace(Regex("\\s{2,}"), " ")
     .trim()
 
@@ -372,13 +372,19 @@ internal fun AccountingEngine.daysBetweenIsoImpl(fromIso: String, toIso: String)
 }
 
 internal fun AccountingEngine.computePendingBillsImpl(partyId: Long, isReceivable: Boolean, txns: List<TxnEntity>, asOnIso: String): List<PendingBillRow> {
-    val billType = if (isReceivable) "Sale" else "Purchase"
     val payType = if (isReceivable) "Payment-In" else "Payment-Out"
     val retType = if (isReceivable) "Sale Return" else "Purchase Return"
     val partyTxns = txns.filter { it.partyId == partyId }
 
     val bills = partyTxns
-        .filter { it.type == billType && it.balDue > 0.005 }
+        .filter {
+            val isBillType = if (isReceivable) {
+                it.type == "Sale" || it.type == "Delivery Challan"
+            } else {
+                it.type == "Purchase"
+            }
+            isBillType && it.balDue > 0.005
+        }
         .sortedWith(compareBy<TxnEntity> { it.date }.thenBy { it.id })
     if (bills.isEmpty()) return emptyList()
 
