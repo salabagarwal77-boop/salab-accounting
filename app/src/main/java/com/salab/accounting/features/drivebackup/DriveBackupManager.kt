@@ -108,18 +108,86 @@ object DriveBackupPrefs {
     fun getLastSyncLabel(context: Context): String {
         val ts = getLastSyncTs(context)
         if (ts <= 0L) return "Abhi tak sync nahi hua"
-        val dt = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(ts))
+        val dt = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date(ts))
         return "Last sync: $dt"
     }
 
-    fun getAutoEncryptPassword(context: Context): String =
-        secPrefs(context).getString(KEY_AUTO_ENCRYPT_PW, "") ?: ""
+    private const val KS_ALIAS = "salab_backup_pw_key_v1"
+    private const val KS_PREFIX = "KS1:"
+
+    private fun getOrCreateKeystoreKey(): javax.crypto.SecretKey? {
+        return try {
+            val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val existing = ks.getKey(KS_ALIAS, null) as? javax.crypto.SecretKey
+            if (existing != null) return existing
+            val kg = javax.crypto.KeyGenerator.getInstance(
+                android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
+                "AndroidKeyStore"
+            )
+            kg.init(
+                android.security.keystore.KeyGenParameterSpec.Builder(
+                    KS_ALIAS,
+                    android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+                        android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+            )
+            kg.generateKey()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun encryptPwWithKeystore(plain: String): String {
+        val key = getOrCreateKeystoreKey() ?: return plain
+        return try {
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+            val ivB64 = BackupCrypto.encodeBase64(cipher.iv)
+            val ctB64 = BackupCrypto.encodeBase64(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)))
+            "$KS_PREFIX$ivB64:$ctB64"
+        } catch (_: Exception) {
+            plain
+        }
+    }
+
+    private fun decryptPwWithKeystore(stored: String): String {
+        if (!stored.startsWith(KS_PREFIX)) return stored
+        val parts = stored.removePrefix(KS_PREFIX).split(":")
+        if (parts.size != 2) return ""
+        val key = getOrCreateKeystoreKey() ?: return ""
+        return try {
+            val iv = BackupCrypto.decodeBase64(parts[0])
+            val ct = BackupCrypto.decodeBase64(parts[1])
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun getAutoEncryptPassword(context: Context): String {
+        val raw = secPrefs(context).getString(KEY_AUTO_ENCRYPT_PW, "") ?: ""
+        if (raw.isBlank()) return ""
+        if (!raw.startsWith(KS_PREFIX)) {
+            val enc = encryptPwWithKeystore(raw)
+            if (enc.startsWith(KS_PREFIX)) {
+                secPrefs(context).edit().putString(KEY_AUTO_ENCRYPT_PW, enc).apply()
+            }
+            return raw
+        }
+        return decryptPwWithKeystore(raw)
+    }
 
     fun setAutoEncryptPassword(context: Context, password: String) {
         if (password.isBlank()) {
             secPrefs(context).edit().remove(KEY_AUTO_ENCRYPT_PW).apply()
         } else {
-            secPrefs(context).edit().putString(KEY_AUTO_ENCRYPT_PW, password).apply()
+            secPrefs(context).edit().putString(KEY_AUTO_ENCRYPT_PW, encryptPwWithKeystore(password)).apply()
         }
     }
 
@@ -152,13 +220,16 @@ object DriveBackupHelper {
         }
     }
 
-    fun writeBytesToSafFolder(
+    data class SafSyncResult(val ok: Boolean, val error: String = "")
+
+    fun writeBytesToSafFolderWithDetails(
         context: Context,
         treeUriStr: String,
         fileName: String,
         mimeType: String,
-        bytes: ByteArray
-    ): Boolean {
+        bytes: ByteArray,
+        keepLatestAutoCount: Int = 7
+    ): SafSyncResult {
         return try {
             val treeUri = Uri.parse(treeUriStr)
             val docId = DocumentsContract.getTreeDocumentId(treeUri)
@@ -168,16 +239,55 @@ object DriveBackupHelper {
                 parentUri,
                 mimeType,
                 fileName
-            ) ?: return false
-            context.contentResolver.openOutputStream(createdUri, "w")?.use { out ->
+            ) ?: return SafSyncResult(false, "Folder me file create nahi ho saki (write permission check karein).")
+            val stream = context.contentResolver.openOutputStream(createdUri, "w")
+                ?: return SafSyncResult(false, "Output stream open nahi hua.")
+            stream.use { out ->
                 out.write(bytes)
                 out.flush()
-            } ?: return false
-            true
-        } catch (_: Exception) {
-            false
+            }
+            pruneOldSafAutoBackups(context, treeUri, docId, keepLatestAutoCount)
+            SafSyncResult(true)
+        } catch (e: Exception) {
+            SafSyncResult(false, e.message ?: "SAF write error")
         }
     }
+
+    private fun pruneOldSafAutoBackups(context: Context, treeUri: Uri, parentDocId: String, keepLatest: Int) {
+        try {
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+            val proj = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED
+            )
+            val autoDocs = mutableListOf<Triple<String, String, Long>>()
+            context.contentResolver.query(childrenUri, proj, null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0) ?: continue
+                    val name = c.getString(1) ?: continue
+                    val mod = c.getLong(2)
+                    if (name.startsWith("Salab_Auto_") && (name.endsWith(".json") || name.endsWith(".salabenc"))) {
+                        autoDocs.add(Triple(id, name, mod))
+                    }
+                }
+            }
+            autoDocs.sortedByDescending { it.third }.drop(keepLatest.coerceAtLeast(3)).forEach { (oldId, _, _) ->
+                try {
+                    val oldUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, oldId)
+                    DocumentsContract.deleteDocument(context.contentResolver, oldUri)
+                } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun writeBytesToSafFolder(
+        context: Context,
+        treeUriStr: String,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray
+    ): Boolean = writeBytesToSafFolderWithDetails(context, treeUriStr, fileName, mimeType, bytes).ok
 
     fun shareEncryptedFile(
         context: Context,
@@ -212,33 +322,42 @@ object DriveBackupHelper {
         return runFolderSyncNow(context, buildBackupJson)
     }
 
+    suspend fun runFolderSyncNowDetailed(
+        context: Context,
+        buildBackupJson: suspend () -> String?
+    ): SafSyncResult {
+        return try {
+            val folderUri = DriveBackupPrefs.getFolderUri(context)
+            if (folderUri.isBlank()) return SafSyncResult(false, "Sync folder selected nahi hai.")
+            val plainJson = buildBackupJson() ?: return SafSyncResult(false, "Backup JSON generate nahi hua.")
+            val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+            val savedPw = DriveBackupPrefs.getAutoEncryptPassword(context)
+            val (fileName, mime, bytes) = if (savedPw.length >= BackupCrypto.MIN_PASSWORD_LEN) {
+                val enc = BackupCrypto.encryptJson(plainJson, savedPw)
+                Triple(
+                    BackupCrypto.buildEncryptedFileName("Salab_Auto", ts),
+                    "application/octet-stream",
+                    enc.toByteArray(Charsets.UTF_8)
+                )
+            } else {
+                Triple(
+                    "Salab_Auto_$ts.json",
+                    "application/json",
+                    plainJson.toByteArray(Charsets.UTF_8)
+                )
+            }
+            val res = writeBytesToSafFolderWithDetails(context, folderUri, fileName, mime, bytes)
+            if (res.ok) DriveBackupPrefs.markSyncNow(context)
+            res
+        } catch (e: Exception) {
+            SafSyncResult(false, e.message ?: "Sync error")
+        }
+    }
+
     suspend fun runFolderSyncNow(
         context: Context,
         buildBackupJson: suspend () -> String?
-    ): Boolean {
-        val folderUri = DriveBackupPrefs.getFolderUri(context)
-        if (folderUri.isBlank()) return false
-        val plainJson = buildBackupJson() ?: return false
-        val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-        val savedPw = DriveBackupPrefs.getAutoEncryptPassword(context)
-        val (fileName, mime, bytes) = if (savedPw.length >= BackupCrypto.MIN_PASSWORD_LEN) {
-            val enc = BackupCrypto.encryptJson(plainJson, savedPw)
-            Triple(
-                BackupCrypto.buildEncryptedFileName("Salab_Auto", ts),
-                "application/octet-stream",
-                enc.toByteArray(Charsets.UTF_8)
-            )
-        } else {
-            Triple(
-                "Salab_Auto_$ts.json",
-                "application/json",
-                plainJson.toByteArray(Charsets.UTF_8)
-            )
-        }
-        val ok = writeBytesToSafFolder(context, folderUri, fileName, mime, bytes)
-        if (ok) DriveBackupPrefs.markSyncNow(context)
-        return ok
-    }
+    ): Boolean = runFolderSyncNowDetailed(context, buildBackupJson).ok
 }
 
 @Composable
@@ -540,16 +659,16 @@ fun DriveBackupDialog(
                         onClick = {
                             busy = true
                             scope.launch {
-                                val ok = withContext(Dispatchers.IO) {
-                                    DriveBackupHelper.runFolderSyncNow(context, buildBackupJson)
+                                val res = withContext(Dispatchers.IO) {
+                                    DriveBackupHelper.runFolderSyncNowDetailed(context, buildBackupJson)
                                 }
                                 busy = false
-                                if (ok) {
+                                if (res.ok) {
                                     lastSyncLbl = DriveBackupPrefs.getLastSyncLabel(context)
                                     onSyncCompleted()
                                     Toast.makeText(context, "Folder sync complete!", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    Toast.makeText(context, "Folder sync failed — folder permission check karein.", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, "Folder sync failed: ${res.error}", Toast.LENGTH_LONG).show()
                                 }
                             }
                         },
