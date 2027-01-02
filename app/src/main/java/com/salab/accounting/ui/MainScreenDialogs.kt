@@ -615,6 +615,7 @@ internal fun MainScreenDialogs(
         CalculatorDialog(onDismiss = { st.showCalculator = false })
     }
     if (st.showVerifyData) {
+        val verifyFyStart = activeFirm?.let { AccountingEngine.fyStartDateFromLabel(AppPrefs.getFirmActiveFy(context, it.id)) }.orEmpty()
         VerifyDataDialog(
             parties = parties,
             items = items,
@@ -623,6 +624,7 @@ internal fun MainScreenDialogs(
             loans = loans,
             assets = assets,
             productions = productions,
+            activeFyStartDate = verifyFyStart,
             onOpenItem = { target ->
                 st.showVerifyData = false
                 st.viewingItem = target
@@ -1090,7 +1092,7 @@ internal fun MainScreenDialogs(
             item = item,
             onDismiss = { st.matrixItem = null },
             onSaveVariants = { newVars ->
-                val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                val dt = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                 val fid = st.activeFirmId
                 if (fid != null) {
                     if (AppPrefs.isDateLocked(context, fid, dt)) {
@@ -1131,7 +1133,7 @@ internal fun MainScreenDialogs(
             godowns = godowns,
             onDismiss = { st.adjustingItem = null; st.adjustingVariantName = "" },
             onAdjustVariantGodown = { vName, signedDelta, reason, gdnName ->
-                val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                val dt = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                 val fid = st.activeFirmId
                 if (fid != null && kotlin.math.abs(signedDelta) > 0.0001) {
                     if (AppPrefs.isDateLocked(context, fid, dt)) {
@@ -1159,7 +1161,7 @@ internal fun MainScreenDialogs(
                 }
             },
             onAdjust = { updated ->
-                val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                val dt = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                 val delta = updated.stock - item.stock
                 val fid = st.activeFirmId
                 val vName = st.adjustingVariantName

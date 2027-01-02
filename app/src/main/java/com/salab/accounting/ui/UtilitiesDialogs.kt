@@ -72,8 +72,8 @@ fun BusinessDashboardSheet(
 ) {
     val dashCtx = LocalContext.current
     val curSym = remember { AppPrefs.currencySymbol(dashCtx) }
-    val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) }
-    val curMonth = remember { SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date()) }
+    val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+    val curMonth = remember { SimpleDateFormat("yyyy-MM", Locale.US).format(Date()) }
 
     val todaySale = txns.filter { it.type == "Sale" && it.date == today }.sumOf { it.total }
     val monthSale = txns.filter { it.type == "Sale" && it.date.startsWith(curMonth) }.sumOf { it.total }
@@ -482,12 +482,13 @@ fun VerifyDataDialog(
     loans: List<LoanEntity> = emptyList(),
     assets: List<AssetEntity> = emptyList(),
     productions: List<ProductionEntity> = emptyList(),
+    activeFyStartDate: String = "",
     onOpenItem: ((ItemEntity) -> Unit)? = null,
     onAutoFix: (defaultBankName: String?) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val audit = remember(parties, items, txns, banks, loans, assets, productions) {
-        AccountingEngine.auditFirm(parties, items, txns, banks, loans, assets, productions)
+    val audit = remember(parties, items, txns, banks, loans, assets, productions, activeFyStartDate) {
+        AccountingEngine.auditFirm(parties, items, txns, banks, loans, assets, productions, activeFyStartDate)
     }
     var assignBankName by remember { mutableStateOf(banks.firstOrNull()?.name ?: "") }
     LaunchedEffect(banks) {

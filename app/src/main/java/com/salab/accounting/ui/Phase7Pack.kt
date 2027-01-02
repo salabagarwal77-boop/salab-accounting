@@ -135,7 +135,7 @@ fun DeskCrudManagerSheet(
     val context = LocalContext.current
     val db = remember { AppDatabase.get(context) }
     val scope = rememberCoroutineScope()
-    val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+    val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
     var section by remember(initialSection) { mutableStateOf(initialSection) }
     var showAddDialog by remember(initialSection, openAddOnStart) { mutableStateOf(openAddOnStart) }

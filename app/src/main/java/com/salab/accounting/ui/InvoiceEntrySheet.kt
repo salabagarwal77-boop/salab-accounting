@@ -180,6 +180,7 @@ fun InvoiceEntrySheet(
     onDeleteTxn: ((TxnEntity) -> Unit)? = null,
     onConvertTxn: ((TxnEntity, String) -> Unit)? = null,
     onSave: (txn: TxnEntity, partyUpdate: PartyEntity?, itemUpdates: List<ItemEntity>) -> Unit,
+    onSaveWithCallback: ((txn: TxnEntity, partyUpdate: PartyEntity?, itemUpdates: List<ItemEntity>, onSaved: (TxnEntity) -> Unit) -> Unit)? = null,
     hideProfit: Boolean = false,
     lockDelete: Boolean = false,
     prefillTxn: TxnEntity? = null,
@@ -194,7 +195,7 @@ fun InvoiceEntrySheet(
     val taxCfg = remember { AppPrefs.getTaxGstSettings(context) }
     val gstActive = taxCfg.gstEnabled && !taxCfg.compositeScheme
     val firmPrefixes = remember(firm.id) { AppPrefs.getFirmPrefixes(context, firm.id) }
-    val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+    val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     val nowTimeStr = remember(editingTxn?.id) { SimpleDateFormat("hh:mm a", Locale.US).format(Date()) }
 
     val seedTxn = editingTxn ?: prefillTxn
@@ -426,15 +427,21 @@ fun InvoiceEntrySheet(
     val netTaxableForBillTax = AccountingEngine.round2(grossTaxableForBillTax * discFactorForBillTax)
     val billTaxExtra = AccountingEngine.round2(netTaxableForBillTax * (billTaxPctVal / 100.0))
     val extraCharge = if (itemizedCharges.isNotEmpty()) {
-        if (gstActive) ExtraChargesCodec.totalWithTax(itemizedCharges) else ExtraChargesCodec.totalBase(itemizedCharges)
+        ExtraChargesCodec.totalBase(itemizedCharges)
     } else {
         AccountingEngine.round2(AccountingEngine.parseFiniteDoubleOrNull(extraChargeText) ?: 0.0)
     }
+    val extraChargeTax = if (gstActive && itemizedCharges.isNotEmpty()) {
+        ExtraChargesCodec.totalTax(itemizedCharges)
+    } else {
+        0.0
+    }
     val tcsPctVal = if (tcsTdsEligibleType && (taxCfg.tcsEnabled || initialMeta.tcsPct > 0.0)) (AccountingEngine.parseFiniteDoubleOrNull(tcsPctText) ?: 0.0).coerceIn(0.0, 50.0) else 0.0
     val tdsPctVal = if (tcsTdsEligibleType && (taxCfg.tdsEnabled || initialMeta.tdsPct > 0.0)) (AccountingEngine.parseFiniteDoubleOrNull(tdsPctText) ?: 0.0).coerceIn(0.0, 50.0) else 0.0
-    val tcsAmtVal = AccountingEngine.round2((afterDisc + billTaxExtra) * (tcsPctVal / 100.0))
-    val tdsAmtVal = AccountingEngine.round2((afterDisc + billTaxExtra) * (tdsPctVal / 100.0))
-    val rawGrandTotal = AccountingEngine.round2((afterDisc + billTaxExtra + extraCharge + tcsAmtVal - tdsAmtVal).coerceAtLeast(0.0))
+    val taxableBillPlusCharges = afterDisc + billTaxExtra + extraCharge + extraChargeTax
+    val tcsAmtVal = AccountingEngine.round2(taxableBillPlusCharges * (tcsPctVal / 100.0))
+    val tdsAmtVal = AccountingEngine.round2(taxableBillPlusCharges * (tdsPctVal / 100.0))
+    val rawGrandTotal = AccountingEngine.round2((taxableBillPlusCharges + tcsAmtVal - tdsAmtVal).coerceAtLeast(0.0))
     val roundUnit = txnSettings.roundOffTo.coerceAtLeast(1).toDouble()
     val roundedTotal = if (autoRoundOff) {
         AccountingEngine.round2(
@@ -459,7 +466,7 @@ fun InvoiceEntrySheet(
     )
     val balDue = AccountingEngine.round2((roundedTotal - paidAmt).coerceAtLeast(0.0))
 
-    fun buildCurrentTxnEntity(): TxnEntity {
+    fun buildCurrentTxnEntity(overrideInvNo: String? = null): TxnEntity {
         val p = selectedParty
         val encodedNote = encodeTxnNote(
             TxnMeta(
@@ -479,7 +486,7 @@ fun InvoiceEntrySheet(
                 extraChargeLabel = when {
                     itemizedCharges.isNotEmpty() -> {
                         val s = ExtraChargesCodec.summaryLabel(itemizedCharges)
-                        if (gstActive && ExtraChargesCodec.totalTax(itemizedCharges) > 0.005) "$s (incl. GST)" else s
+                        if (gstActive && extraChargeTax > 0.005) "$s (+GST)" else s
                     }
                     extraCharge != 0.0 -> txnSettings.additionalChargeLabel
                     else -> ""
@@ -504,7 +511,7 @@ fun InvoiceEntrySheet(
             id = editingTxn?.id ?: AccountingEngine.nextId(),
             firmId = firm.id,
             type = type,
-            no = invNo.trim(),
+            no = (overrideInvNo ?: invNo).trim(),
             date = billDate.ifBlank { today },
             partyId = p?.id ?: 0L,
             partyName = p?.name ?: "",
@@ -561,24 +568,71 @@ fun InvoiceEntrySheet(
         )
     }
 
-    fun commitSave(afterShareMode: String? = null) {
-        val txnToSave = buildCurrentTxnEntity()
+    fun commitSave(afterShareMode: String? = null, overrideInvNo: String? = null) {
+        val txnToSave = buildCurrentTxnEntity(overrideInvNo)
         val p = selectedParty ?: return
+        val bankSnap = printingBank
+        val signSnap = includeBankSign
+        val tplSnap = pdfTemplate
+        val fitSnap = fitSinglePage
+        val recTplSnap = if (editingTxn == null) recurringSourceTemplate else null
+        val previewOnSnap = txnSettings.enableInvoicePreview
         val nonImpacting = type in listOf("Quotation", "Proforma Invoice", "Sale Order", "Purchase Order")
         val balDelta = if (nonImpacting) 0.0 else AccountingEngine.partyBalanceDelta(txnToSave)
         val updatedParty = if (nonImpacting) null else p.copy(bal = p.bal + balDelta, lastDate = billDate.ifBlank { today })
-        if (editingTxn == null && recurringSourceTemplate != null) {
-            onRecurringGenerated?.invoke(recurringSourceTemplate, txnToSave.date)
+        val afterSaveConfirmed: (TxnEntity) -> Unit = { savedTxn ->
+            if (recTplSnap != null) {
+                onRecurringGenerated?.invoke(recTplSnap, savedTxn.date)
+            }
+            if (afterShareMode == null && previewOnSnap && savedTxn.type in INVOICE_VOUCHER_TYPES) {
+                NativeExportUtils.shareOrPrintInvoice(context, firm, savedTxn, p, bankSnap, signSnap, tplSnap, fitSnap)
+            }
+            if (afterShareMode == "A4") {
+                NativeExportUtils.generateInvoicePdf(context, firm, savedTxn, signSnap, p.shipAddr, tplSnap, bankSnap, fitSnap, p)
+            } else if (afterShareMode == "80mm") {
+                NativeExportUtils.generateThermalReceiptPdf(context, firm, savedTxn, bankSnap, p)
+            }
         }
-        onSave(txnToSave, updatedParty, emptyList())
-        if (afterShareMode == null && txnSettings.enableInvoicePreview && txnToSave.type in INVOICE_VOUCHER_TYPES) {
-            NativeExportUtils.shareOrPrintInvoice(context, firm, txnToSave, p, printingBank, includeBankSign, pdfTemplate, fitSinglePage)
+        if (onSaveWithCallback != null) {
+            onSaveWithCallback(txnToSave, updatedParty, emptyList(), afterSaveConfirmed)
+        } else {
+            onSave(txnToSave, updatedParty, emptyList())
+            afterSaveConfirmed(txnToSave)
         }
-        if (afterShareMode == "A4") {
-            NativeExportUtils.generateInvoicePdf(context, firm, txnToSave, includeBankSign, p.shipAddr, pdfTemplate, printingBank, fitSinglePage, p)
-        } else if (afterShareMode == "80mm") {
-            NativeExportUtils.generateThermalReceiptPdf(context, firm, txnToSave, printingBank, p)
+    }
+
+    fun checkCreditGuardAndCommit(afterShareMode: String? = null, overrideInvNo: String? = null) {
+        val guardMode = BillingPackPrefs.getCreditGuardMode(context)
+        val maxOd = BillingPackPrefs.getMaxOverdueDays(context)
+        val pGuard = selectedParty
+        if (pGuard != null && type == "Sale" && balDue > 0.005) {
+            val prevDueOnParty = if (editingTxn != null && editingTxn.type == "Sale" && editingTxn.partyId == pGuard.id) {
+                editingTxn.balDue.coerceAtLeast(0.0)
+            } else {
+                0.0
+            }
+            val effectiveBal = pGuard.bal - prevDueOnParty
+            val txnsForAging = if (editingTxn != null) txns.filterNot { it.id == editingTxn.id } else txns
+            val oldestOdDays = if (maxOd > 0 && effectiveBal > 0.005) {
+                AccountingEngine.computePendingBills(pGuard.id, true, txnsForAging, today).maxOfOrNull { it.ageDays } ?: 0L
+            } else 0L
+            val res = CreditGuardLogic.evaluate(
+                mode = guardMode,
+                voucherType = type,
+                currentPartyBalance = effectiveBal,
+                newBillDueAmount = balDue,
+                partyCreditLimit = pGuard.creditLimit,
+                oldestOverdueDays = oldestOdDays,
+                maxOverdueDays = maxOd,
+                hasOwnerPin = savedAppPin.isNotBlank()
+            )
+            if (res.action != CreditGuardAction.ALLOW) {
+                pendingCreditGuard = res
+                pendingCreditShareMode = afterShareMode
+                return
+            }
         }
+        commitSave(afterShareMode, overrideInvNo)
     }
 
     fun triggerSave(afterShareMode: String? = null) {
@@ -605,30 +659,7 @@ fun InvoiceEntrySheet(
             showSeqWarnConfirm = true
             return
         }
-        val guardMode = BillingPackPrefs.getCreditGuardMode(context)
-        val maxOd = BillingPackPrefs.getMaxOverdueDays(context)
-        val pGuard = selectedParty
-        if (pGuard != null && type == "Sale" && balDue > 0.005) {
-            val oldestOdDays = if (maxOd > 0 && pGuard.bal > 0.005) {
-                AccountingEngine.computePendingBills(pGuard.id, true, txns, today).maxOfOrNull { it.ageDays } ?: 0L
-            } else 0L
-            val res = CreditGuardLogic.evaluate(
-                mode = guardMode,
-                voucherType = type,
-                currentPartyBalance = pGuard.bal,
-                newBillDueAmount = balDue,
-                partyCreditLimit = pGuard.creditLimit,
-                oldestOverdueDays = oldestOdDays,
-                maxOverdueDays = maxOd,
-                hasOwnerPin = savedAppPin.isNotBlank()
-            )
-            if (res.action != CreditGuardAction.ALLOW) {
-                pendingCreditGuard = res
-                pendingCreditShareMode = afterShareMode
-                return
-            }
-        }
-        commitSave(afterShareMode)
+        checkCreditGuardAndCommit(afterShareMode)
     }
 
     // FULL-SCREEN "Add Items to Sale" route inside InvoiceEntrySheet!
@@ -1542,7 +1573,7 @@ fun InvoiceEntrySheet(
                                         Text("TCS (+₹ %.2f)".format(tcsAmtVal), fontSize = 13.sp, color = TextDark)
                                         OutlinedTextField(value = tcsPctText, onValueChange = { if (!isViewMode) tcsPctText = cleanNumericTyping(tcsPctText, it) }, readOnly = isViewMode, singleLine = true, placeholder = { Text("%", fontSize = 12.sp) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.width(105.dp))
                                     }
-                                    Text("On bill value (incl. GST & bill discount)", fontSize = 10.sp, color = TextMuted)
+                                    Text("On bill value (incl. GST, charges & bill discount)", fontSize = 10.sp, color = TextMuted)
                                 }
                             }
                             if ((taxCfg.tdsEnabled && tcsTdsEligibleType && !isViewMode) || tdsAmtVal > 0.0) {
@@ -1551,7 +1582,7 @@ fun InvoiceEntrySheet(
                                         Text("TDS (-₹ %.2f)".format(tdsAmtVal), fontSize = 13.sp, color = WarningOrange)
                                         OutlinedTextField(value = tdsPctText, onValueChange = { if (!isViewMode) tdsPctText = cleanNumericTyping(tdsPctText, it) }, readOnly = isViewMode, singleLine = true, placeholder = { Text("%", fontSize = 12.sp) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.width(105.dp))
                                     }
-                                    Text("On bill value (incl. GST & bill discount)", fontSize = 10.sp, color = TextMuted)
+                                    Text("On bill value (incl. GST, charges & bill discount)", fontSize = 10.sp, color = TextMuted)
                                 }
                             }
                             if ((txnSettings.additionalChargesEnabled && !isViewMode && showChargesSection) || extraCharge != 0.0 || itemizedCharges.isNotEmpty()) {
@@ -2186,7 +2217,7 @@ fun InvoiceEntrySheet(
                         val mode = pendingDupShareMode
                         showDupInvConfirm = false
                         pendingDupShareMode = null
-                        commitSave(mode)
+                        checkCreditGuardAndCommit(mode)
                     }
                 ) { Text("Save Anyway") }
             },
@@ -2213,7 +2244,20 @@ fun InvoiceEntrySheet(
                                 val mode = pendingSeqShareMode
                                 showSeqWarnConfirm = false
                                 pendingSeqShareMode = null
-                                commitSave(mode)
+                                val sugDup = AccountingEngine.findDuplicateInvoice(
+                                    txns = txns,
+                                    type = type,
+                                    billNo = sug.trim(),
+                                    partyId = selectedParty?.id ?: 0L,
+                                    partyName = selectedParty?.name.orEmpty(),
+                                    excludeTxnId = editingTxn?.id
+                                )
+                                if (sugDup != null) {
+                                    pendingDupShareMode = mode
+                                    showDupInvConfirm = true
+                                } else {
+                                    checkCreditGuardAndCommit(mode, overrideInvNo = sug)
+                                }
                             }
                         ) { Text("Use #$sug") }
                     }
@@ -2222,7 +2266,7 @@ fun InvoiceEntrySheet(
                             val mode = pendingSeqShareMode
                             showSeqWarnConfirm = false
                             pendingSeqShareMode = null
-                            commitSave(mode)
+                            checkCreditGuardAndCommit(mode)
                         }
                     ) { Text("Save Anyway") }
                 }

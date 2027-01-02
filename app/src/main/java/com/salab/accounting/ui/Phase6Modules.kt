@@ -373,7 +373,7 @@ fun TransactionDetailEditSheet(
         val pid = AppPrefs.getPrintingBankId(context, firm.id)
         banks.find { it.id == pid }
     }
-    val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+    val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
     // Preserve hidden internal tags (including BILL_ALLOC and manufacturing tags) when editing a voucher
     fun rebuildNoteWithPreservedTags(

@@ -320,7 +320,7 @@ fun AddEditPartyDialog(
                             Toast.makeText(context, "Valid 15-char GSTIN dalein ya field khali chhodein", Toast.LENGTH_LONG).show()
                             return@Button
                         }
-                        val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                         val partyId = existing?.id ?: AccountingEngine.nextId()
                         AppPrefs.setPartyMeta(
                             context,

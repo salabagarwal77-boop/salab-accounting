@@ -64,6 +64,7 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 import kotlinx.coroutines.CoroutineScope
+import androidx.room.withTransaction
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -249,6 +250,7 @@ internal fun MainScreenOverlays(
                 st.editingInvoiceTxn = null
                 st.prefillInvoiceTxn = null
                 st.activeRecurringTemplate = null
+                st.activeBeatOrderToConvert = null
                 st.startInvoiceInViewMode = false
                 st.initialPartyForVoucher = null
             },
@@ -313,9 +315,15 @@ internal fun MainScreenOverlays(
                 }
             },
             onConvertTxn = { target, destType ->
-                val convDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-                if (AppPrefs.isDateLocked(context, activeFirm.id, convDate)) {
-                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, activeFirm.id)}).", Toast.LENGTH_LONG).show()
+                val convDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                val targetIsLocked = target.type !in AccountingEngine.NON_POSTING_TYPES &&
+                    AppPrefs.isDateLocked(context, activeFirm.id, target.date)
+                if (AppPrefs.isDateLocked(context, activeFirm.id, convDate) || targetIsLocked) {
+                    Toast.makeText(
+                        context,
+                        "Date locked (<= ${AppPrefs.getFirmLockDate(context, activeFirm.id)}). Conversion blocked.",
+                        Toast.LENGTH_LONG
+                    ).show()
                     return@InvoiceEntrySheet
                 }
                 scope.launch(Dispatchers.IO) {
@@ -349,7 +357,8 @@ internal fun MainScreenOverlays(
                     }
                 }
             },
-            onSave = { txn, _, _ ->
+            onSave = { _, _, _ -> },
+            onSaveWithCallback = { txn, _, _, onSaved ->
                 if (AppPrefs.isDateLocked(context, txn.firmId, txn.date) || (prevEdit != null && AppPrefs.isDateLocked(context, prevEdit.firmId, prevEdit.date))) {
                     Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, txn.firmId)}). Utilities → Date / FY Lock check karein.", Toast.LENGTH_LONG).show()
                     return@InvoiceEntrySheet
@@ -361,45 +370,70 @@ internal fun MainScreenOverlays(
                             AccountingEngine.safeParseBillLines(txn.itemsJson).forEach { if (it.itemId > 0L) add(it.itemId) }
                         }
                         val opRates = AppPrefs.captureMissingOpeningPurchRates(context, dao.getItemsForFirm(txn.firmId), affIds)
-                        if (prevEdit != null) {
-                            AccountingEngine.replaceTransaction(db, prevEdit, txn, opRates)
+                        val beatToMark = if (prevEdit == null) st.activeBeatOrderToConvert else null
+                        val persistedTxn = if (prevEdit != null) {
+                            val rep = AccountingEngine.replaceTransaction(db, prevEdit, txn, opRates)
                             val diffNote = buildString {
                                 if (prevEdit.date != txn.date) append("Date ${prevEdit.date}→${txn.date} ")
                                 if (prevEdit.partyName != txn.partyName) append("Party ${prevEdit.partyName}→${txn.partyName} ")
                                 if (isEmpty()) append("Date: ${txn.date}")
                             }.trim()
-                            AppPrefs.recordAuditLog(context, txn.firmId, "EDIT", txn.type, txn.no, txn.partyName, prevEdit.total, txn.total, diffNote)
+                            AppPrefs.recordAuditLog(context, txn.firmId, "EDIT", rep.type, rep.no, rep.partyName, prevEdit.total, rep.total, diffNote)
+                            rep
                         } else {
                             AccountingEngine.saveNewTransaction(db, txn, opRates)
                         }
-                        if (prevEdit == null && txn.type == "Sale" && itemCfgMain.updateSalePriceFromTxn) {
-                            AccountingEngine.safeParseBillLines(txn.itemsJson).forEach { line ->
+                        if (prevEdit == null && persistedTxn.type == "Sale" && itemCfgMain.updateSalePriceFromTxn) {
+                            AccountingEngine.safeParseBillLines(persistedTxn.itemsJson).forEach { line ->
                                 val isPrimaryUnit = line.baseQty <= 0.0 || kotlin.math.abs(line.baseQty - line.qty) < 0.001
                                 if (isPrimaryUnit && line.itemId != 0L && line.rate > 0.0) {
                                     dao.getItemById(line.itemId)?.let { curItem ->
-                                        if (!line.variantName.isNullOrBlank()) {
-                                            val updVars = parseVariants(curItem.variantsJson).map { v ->
-                                                if (v.name.equals(line.variantName, true)) {
-                                                    if (itemCfgMain.wholesalePriceEnabled && v.wholeRate > 0.0) v.copy(wholeRate = line.rate) else v.copy(rate = line.rate)
-                                                } else v
+                                        val activeVKeys = line.variantQtys?.filterValues { it > 0.0 }?.keys.orEmpty()
+                                        val singleTargetVar = when {
+                                            line.variantName.isNotBlank() -> line.variantName.trim()
+                                            activeVKeys.size == 1 -> activeVKeys.first().trim()
+                                            else -> ""
+                                        }
+                                        val hasMultiVars = activeVKeys.size > 1
+                                        when {
+                                            singleTargetVar.isNotEmpty() -> {
+                                                val updVars = parseVariants(curItem.variantsJson).map { v ->
+                                                    if (v.name.equals(singleTargetVar, true)) {
+                                                        if (itemCfgMain.wholesalePriceEnabled && v.wholeRate > 0.0) v.copy(wholeRate = line.rate) else v.copy(rate = line.rate)
+                                                    } else v
+                                                }
+                                                dao.insertItem(curItem.copy(variantsJson = variantsToJson(updVars)))
                                             }
-                                            dao.insertItem(curItem.copy(variantsJson = variantsToJson(updVars)))
-                                        } else {
-                                            val upd = if (itemCfgMain.wholesalePriceEnabled && curItem.wholeRate > 0.0) curItem.copy(wholeRate = line.rate) else curItem.copy(saleRate = line.rate)
-                                            dao.insertItem(upd)
+                                            hasMultiVars -> {
+                                                // Do not overwrite base item rate from a blended multi-size line.
+                                            }
+                                            else -> {
+                                                val upd = if (itemCfgMain.wholesalePriceEnabled && curItem.wholeRate > 0.0) curItem.copy(wholeRate = line.rate) else curItem.copy(saleRate = line.rate)
+                                                dao.insertItem(upd)
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
+                        if (beatToMark != null) {
+                            dao.insertBeatOrder(beatToMark.copy(status = "Converted"))
+                        }
                         withContext(Dispatchers.Main) {
                             st.invoiceSheetType = null
                             st.editingInvoiceTxn = null
+                            st.prefillInvoiceTxn = null
+                            st.activeRecurringTemplate = null
+                            st.activeBeatOrderToConvert = null
                             st.startInvoiceInViewMode = false
                             st.initialPartyForVoucher = null
                             if (st.viewingParty == null) st.selectedTab = "txns"
-                            st.justSavedTxn = txn
-                            Toast.makeText(context, "${txn.type} #${txn.no} Saved!", Toast.LENGTH_SHORT).show()
+                            st.justSavedTxn = persistedTxn
+                            if (beatToMark != null && beatToMark.collectedAmt > 0.005) {
+                                st.pendingBeatReceiptOrder = beatToMark
+                            }
+                            Toast.makeText(context, "${persistedTxn.type} #${persistedTxn.no} Saved!", Toast.LENGTH_SHORT).show()
+                            onSaved(persistedTxn)
                         }
                     } catch (e: Exception) {
                         withContext(Dispatchers.Main) {
@@ -582,7 +616,7 @@ internal fun MainScreenOverlays(
                 }
             },
             onSave = { updatedItem, renamedVariantMap ->
-                val dt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                val dt = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                 val orig = st.editingItem
                 val fid = st.activeFirmId ?: return@ItemEditorScreen
                 scope.launch(Dispatchers.IO) {
@@ -1106,8 +1140,10 @@ internal fun MainScreenOverlays(
             lockDelete = lockDelOv,
             onSaveProject = { dao.insertProjectSite(it) },
             onDeleteProject = { site ->
-                dao.deleteProjectEntriesByProject(site.id)
-                dao.deleteProjectSite(site)
+                db.withTransaction {
+                    dao.deleteProjectEntriesByProject(site.id)
+                    dao.deleteProjectSite(site)
+                }
             },
             onSaveEntry = { dao.insertProjectEntry(it) },
             onDeleteEntry = { dao.deleteProjectEntry(it) },
@@ -1159,6 +1195,17 @@ internal fun MainScreenOverlays(
                 st.initialPartyForVoucher = party
                 st.prefillInvoiceTxn = draftOrder
                 st.activeRecurringTemplate = null
+                st.activeBeatOrderToConvert = null
+                st.invoiceSheetType = "Sale Order"
+            },
+            onOpenBeatOrderAsSaleOrder = { bo, draftOrder, party ->
+                st.showRouteBeatSheet = false
+                st.editingInvoiceTxn = null
+                st.startInvoiceInViewMode = false
+                st.initialPartyForVoucher = party
+                st.prefillInvoiceTxn = draftOrder
+                st.activeRecurringTemplate = null
+                st.activeBeatOrderToConvert = bo
                 st.invoiceSheetType = "Sale Order"
             },
             onBack = { st.showRouteBeatSheet = false }
@@ -1264,6 +1311,13 @@ internal fun MainScreenOverlays(
             items = items,
             banks = banks,
             nextBillNo = fullPosNo,
+            godowns = godowns,
+            txns = txns,
+            savedAppPin = st.savedPin,
+            verifyOwnerPin = if (st.savedPin.isNotBlank()) ({ candidate ->
+                val v = AppPrefs.verifyPinWithLockout(context, candidate, st.savedPin)
+                v.ok to v.remainingLockoutSeconds
+            }) else null,
             onBack = { st.showQuickPos = false },
             onSavePosTxn = { txn ->
                 if (AppPrefs.isDateLocked(context, txn.firmId, txn.date)) {
@@ -1310,6 +1364,90 @@ internal fun MainScreenOverlays(
             onBack = { st.showBankAccounts = false; st.openAddBankOnStart = false },
             onEditNormalTxn = { t -> st.returnToMoneySheet = "bank"; st.showBankAccounts = false; st.editingTxn = t }
         )
+    }
+
+
+    st.pendingBeatReceiptOrder?.let { bo ->
+        if (activeFirm != null) {
+            val boParty = parties.find { it.id == bo.partyId } ?: parties.find { it.name.equals(bo.partyName, true) }
+            val needsBank = bo.payMode.equals("Bank / UPI", true)
+            var pickedBank by remember(bo.id, banks) { mutableStateOf(banks.firstOrNull()) }
+            val todayIso = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+            AlertDialog(
+                onDismissRequest = { st.pendingBeatReceiptOrder = null },
+                title = { Text("Record Beat Collection Receipt?", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Beat Order #${bo.orderNo} (${bo.partyName}) me ₹${"%.2f".format(Locale.US, bo.collectedAmt)} collection (${bo.payMode}) darj hai. Kya Payment-In receipt abhi create karein?",
+                            fontSize = 13.sp,
+                            color = TextDark
+                        )
+                        if (needsBank && banks.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                banks.forEach { b ->
+                                    FilterChip(
+                                        selected = pickedBank?.id == b.id,
+                                        onClick = { pickedBank = b },
+                                        label = { Text(b.name, fontSize = 11.sp) }
+                                    )
+                                }
+                            }
+                        } else if (needsBank) {
+                            Text("Bank account added nahi hai — receipt Unassigned Bank/UPI me save hogi.", fontSize = 11.sp, color = WarningOrange)
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val rcptDate = bo.orderDate.ifBlank { todayIso }
+                            if (AppPrefs.isDateLocked(context, activeFirm.id, rcptDate)) {
+                                Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, activeFirm.id)}). Receipt blocked.", Toast.LENGTH_LONG).show()
+                                return@Button
+                            }
+                            st.pendingBeatReceiptOrder = null
+                            scope.launch(Dispatchers.IO) {
+                                try {
+                                    val pfx = AppPrefs.getFirmPrefixes(context, activeFirm.id).prefixFor("Payment-In").trim()
+                                    val fyStart = AccountingEngine.fyStartDateFromLabel(AppPrefs.getFirmActiveFy(context, activeFirm.id))
+                                    val rcptNo = AccountingEngine.nextVoucherNumber(dao.getTxnsForFirm(activeFirm.id), "Payment-In", activeFirm.invStart, pfx, fyStart)
+                                    val txn = TxnEntity(
+                                        id = AccountingEngine.nextId(),
+                                        firmId = activeFirm.id,
+                                        type = "Payment-In",
+                                        no = if (pfx.isNotBlank()) "$pfx$rcptNo" else rcptNo,
+                                        date = rcptDate,
+                                        partyId = boParty?.id ?: 0L,
+                                        partyName = boParty?.name ?: bo.partyName,
+                                        total = bo.collectedAmt,
+                                        paidAmt = bo.collectedAmt,
+                                        balDue = 0.0,
+                                        payMode = if (needsBank) "Bank / UPI" else "Cash",
+                                        bankName = if (needsBank) pickedBank?.name.orEmpty() else "",
+                                        note = "Beat Order #${bo.orderNo} collection ${bo.salesmanName}".trim()
+                                    )
+                                    AccountingEngine.saveNewTransaction(db, txn)
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(context, "Payment-In Receipt saved!", Toast.LENGTH_SHORT).show()
+                                    }
+                                } catch (e: Exception) {
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(context, "Receipt save failed: ${e.message ?: "error"}", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                        }
+                    ) { Text("Create Receipt") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { st.pendingBeatReceiptOrder = null }) { Text("Skip") }
+                }
+            )
+        }
     }
 
 }

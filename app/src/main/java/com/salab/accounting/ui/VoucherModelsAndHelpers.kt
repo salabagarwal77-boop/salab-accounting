@@ -259,8 +259,8 @@ fun formatDisplayDateSlash(iso: String): String {
 
 fun formatDisplayDateShort(iso: String): String {
     return try {
-        val inp = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-        val out = SimpleDateFormat("dd MMM, yy", Locale.getDefault())
+        val inp = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val out = SimpleDateFormat("dd MMM, yy", Locale.US)
         val d = inp.parse(iso)
         if (d != null) out.format(d) else iso
     } catch (_: Exception) { iso }
@@ -269,7 +269,7 @@ fun formatDisplayDateShort(iso: String): String {
 fun showAndroidDatePicker(context: Context, currentIso: String, onPicked: (String) -> Unit) {
     val cal = Calendar.getInstance()
     try {
-        val d = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).parse(currentIso)
+        val d = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(currentIso)
         if (d != null) cal.time = d
     } catch (_: Exception) {}
     DatePickerDialog(

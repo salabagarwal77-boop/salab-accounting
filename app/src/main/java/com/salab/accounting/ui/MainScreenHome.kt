@@ -103,8 +103,8 @@ internal fun MainScreenHome(
         val hideCostMain = staffPerms.effectiveHidePurchaseCost(st.activeRole)
         val hideProfitMain = staffPerms.effectiveHideProfit(st.activeRole)
         val curSymMain = remember(st.showSettingsHub, st.showFeatureHub, st.featureRefreshTick) { AppPrefs.currencySymbol(context) }
-        val curMonth = remember { SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date()) }
-        val todayDateStr = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) }
+        val curMonth = remember { SimpleDateFormat("yyyy-MM", Locale.US).format(Date()) }
+        val todayDateStr = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
         val monthSale = txns.filter { it.type == "Sale" && it.date.startsWith(curMonth) }.sumOf { it.total }
         val todaySale = txns.filter { it.type == "Sale" && it.date == todayDateStr }.sumOf { it.total }
         val allSale = txns.filter { it.type == "Sale" }.sumOf { it.total }

@@ -45,6 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
+import androidx.room.withTransaction
 
 
 // ---------- SHARED BALANCE HELPERS ----------
@@ -943,10 +944,17 @@ fun BankAccountsSheet(
                                     }
                                     return@launch
                                 }
+                                db.withTransaction {
+                                    if (delLinked) {
+                                        linkedToDelete.forEach {
+                                            AccountingEngine.deleteTransaction(db, it)
+                                        }
+                                    }
+                                    dao.deleteBank(target)
+                                }
                                 if (delLinked) {
                                     val gsonTrash = Gson()
                                     linkedToDelete.forEach {
-                                        AccountingEngine.deleteTransaction(db, it)
                                         AppPrefs.addTrashEntry(
                                             context,
                                             TrashEntry(
@@ -967,7 +975,6 @@ fun BankAccountsSheet(
                                         )
                                     }
                                 }
-                                dao.deleteBank(target)
                                 AppPrefs.recordAuditLog(
                                     context, firm.id, "DELETE", "Bank Account", target.ac, target.name,
                                     target.opening, 0.0, "IFSC: ${target.ifsc.ifBlank { "-" }} • LinkedDel: ${linkedToDelete.size}"
@@ -1536,7 +1543,7 @@ fun CashAdjustDialog(
     onSave: (TxnEntity) -> Unit
 ) {
     val context = LocalContext.current
-    val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+    val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     var isAdd by remember(existing?.id) {
         mutableStateOf(
             if (existing == null) true
@@ -1631,7 +1638,7 @@ fun BankAdjustDialog(
     onSave: (TxnEntity) -> Unit
 ) {
     val context = LocalContext.current
-    val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+    val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     var selectedBank by remember(existing?.id) {
         mutableStateOf(
             existing?.let { ex -> banks.find { it.name.equals(ex.bankName, ignoreCase = true) } } ?: initialBank
@@ -1749,7 +1756,7 @@ fun BankTransferDialog(
     onSave: (TxnEntity) -> Unit
 ) {
     val context = LocalContext.current
-    val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+    val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     val initLink = existing?.let { AccountingEngine.parseBankTransferLink(it) }
     val initMode = when {
         initLink != null && initLink.first.equals("Cash", ignoreCase = true) -> "cash_to_bank"

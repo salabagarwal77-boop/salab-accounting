@@ -477,7 +477,7 @@ object AppPrefs {
         val mode = getAutoBackupMode(context)
         val ts = getLastBackupTs(context)
         val lastStr = if (ts > 0L) {
-            SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(ts))
+            SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date(ts))
         } else ""
         return when (mode) {
             "daily" -> if (lastStr.isNotBlank()) "Auto: Daily • $lastStr" else "Auto: Daily enabled"

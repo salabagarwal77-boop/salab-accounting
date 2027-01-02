@@ -51,6 +51,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
+import android.provider.OpenableColumns
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,6 +70,33 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
             initialSavedPin = AppPrefs.getPin(context),
             initialActiveFirmId = AppPrefs.getActiveFirmId(context).takeIf { it != 0L }
         )
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, st.savedPin) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    if (st.savedPin.isNotBlank() && st.isUnlocked) {
+                        st.lastBackgroundAtMs = System.currentTimeMillis()
+                    }
+                }
+                Lifecycle.Event.ON_START -> {
+                    val stoppedAt = st.lastBackgroundAtMs
+                    if (st.savedPin.isNotBlank() && stoppedAt > 0L) {
+                        val elapsed = System.currentTimeMillis() - stoppedAt
+                        st.lastBackgroundAtMs = 0L
+                        // 30s grace avoids instant re-lock during brief camera/file-picker/share intents
+                        if (elapsed >= 30_000L) {
+                            st.isUnlocked = false
+                            st.activeRole = AccessRole.OWNER
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     if (!st.isUnlocked && st.savedPin.isNotBlank()) {
@@ -192,8 +223,23 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         AccountingEngine.computeRawMaterialCostRates(items, txns, productions, openingPurchRates, boms)
     }
 
-    // Automatic Ind AS 2 Moving Weighted Average catch-up for existing items & saved BOM formulas
-    LaunchedEffect(st.activeFirmId, items.isNotEmpty(), txns.size, productions.size) {
+    val costSyncSignature = remember(st.activeFirmId, items.size, txns, productions) {
+        var h = 17L
+        txns.forEach { t ->
+            if (t.type in AccountingEngine.COST_AFFECTING_TXN_TYPES) {
+                h = h * 31L + t.id
+                h = h * 31L + kotlin.math.round(t.total * 100.0).toLong()
+                h = h * 31L + t.date.hashCode().toLong()
+            }
+        }
+        productions.forEach { p ->
+            h = h * 31L + p.id
+            h = h * 31L + kotlin.math.round(p.totalCost * 100.0).toLong()
+            h = h * 31L + kotlin.math.round(p.qtyProduced * 100.0).toLong()
+        }
+        Triple(st.activeFirmId ?: 0L, items.size, h)
+    }
+    LaunchedEffect(costSyncSignature) {
         val fid = st.activeFirmId ?: return@LaunchedEffect
         if (items.isEmpty() || (txns.isEmpty() && productions.isEmpty())) return@LaunchedEffect
         withContext(Dispatchers.IO) {
@@ -341,6 +387,7 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
                 st.editingInvoiceTxn = null
                 st.prefillInvoiceTxn = null
                 st.activeRecurringTemplate = null
+                st.activeBeatOrderToConvert = null
                 st.startInvoiceInViewMode = false
                 st.initialPartyForVoucher = null
             }
@@ -376,8 +423,30 @@ fun MainScreen(db: AppDatabase, onThemeChanged: (String) -> Unit = {}) {
         if (uri != null) {
             scope.launch {
                 try {
+                    val maxBackupBytes = 50L * 1024L * 1024L
+                    val reportedSize = try {
+                        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) c.getLong(0) else -1L
+                        } ?: -1L
+                    } catch (_: Exception) { -1L }
+                    if (reportedSize > maxBackupBytes) {
+                        Toast.makeText(context, "Backup file bahut badi hai (>50 MB).", Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
                     val rawText = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                        context.contentResolver.openInputStream(uri)?.use { ins ->
+                            val buf = java.io.ByteArrayOutputStream()
+                            val chunk = ByteArray(16 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val r = ins.read(chunk)
+                                if (r <= 0) break
+                                total += r
+                                if (total > maxBackupBytes) throw IllegalStateException("Backup file 50 MB se badi hai.")
+                                buf.write(chunk, 0, r)
+                            }
+                            String(buf.toByteArray(), Charsets.UTF_8)
+                        } ?: ""
                     }
                     if (BackupCrypto.isEncryptedBackup(rawText)) {
                         st.pendingEncryptedRestoreJson = rawText
