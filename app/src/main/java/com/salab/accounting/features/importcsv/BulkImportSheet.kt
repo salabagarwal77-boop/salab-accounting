@@ -172,14 +172,15 @@ fun BulkImportSheet(
                                     shipAddr = r.shipAddr.ifBlank { prev.shipAddr },
                                     state = r.state.ifBlank { prev.state },
                                     groupName = r.groupName.ifBlank { prev.groupName },
-                                    bal = if (r.openingBalance != 0.0) r.openingBalance else prev.bal,
-                                    creditLimit = if (r.creditLimit > 0.0) r.creditLimit else prev.creditLimit
+                                    bal = prev.bal,
+                                    creditLimit = if (r.creditLimitProvided) r.creditLimit else prev.creditLimit
                                 )
                             )
                         }
                     }
                     withContext(Dispatchers.IO) { onImportParties(entities) }
-                    Toast.makeText(context, "${entities.size} parties import ho gayi!", Toast.LENGTH_LONG).show()
+                    val balNote = if (partyPreview.rowsToUpdate.isNotEmpty()) " (existing live balances safe rakhe gaye)" else ""
+                    Toast.makeText(context, "${entities.size} parties import ho gayi$balNote!", Toast.LENGTH_LONG).show()
                 } else if (mode == "items" && itemPreview != null) {
                     val entities = ArrayList<ItemEntity>(totalToWrite)
                     itemPreview.rowsToAdd.forEach { r ->
@@ -209,24 +210,25 @@ fun BulkImportSheet(
                         if (prev != null) {
                             entities.add(
                                 prev.copy(
-                                    type = r.type,
+                                    type = if (r.typeProvided) r.type else prev.type,
                                     code = r.code.ifBlank { prev.code },
                                     hsn = r.hsn.ifBlank { prev.hsn },
-                                    gst = if (r.gstPct > 0.0) r.gstPct else prev.gst,
-                                    unit = r.unit.ifBlank { prev.unit },
+                                    gst = if (r.gstProvided) r.gstPct else prev.gst,
+                                    unit = if (r.unitProvided) r.unit else prev.unit,
                                     secUnit = r.secUnit.ifBlank { prev.secUnit },
                                     conv = if (r.conv > 0.0) r.conv else prev.conv,
                                     saleRate = if (r.saleRate > 0.0) r.saleRate else prev.saleRate,
                                     wholeRate = if (r.wholeRate > 0.0) r.wholeRate else prev.wholeRate,
                                     purchRate = if (r.purchRate > 0.0) r.purchRate else prev.purchRate,
-                                    stock = if (r.openingStock != 0.0) r.openingStock else prev.stock,
+                                    stock = prev.stock,
                                     minStock = if (r.minStock > 0.0) r.minStock else prev.minStock
                                 )
                             )
                         }
                     }
                     withContext(Dispatchers.IO) { onImportItems(entities) }
-                    Toast.makeText(context, "${entities.size} items import ho gaye!", Toast.LENGTH_LONG).show()
+                    val stkNote = if (itemPreview.rowsToUpdate.isNotEmpty()) " (existing live stock safe rakha gaya)" else ""
+                    Toast.makeText(context, "${entities.size} items import ho gaye$stkNote!", Toast.LENGTH_LONG).show()
                 }
                 rawCsvText = ""
                 sourceLabel = ""

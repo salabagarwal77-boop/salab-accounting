@@ -18,7 +18,9 @@ data class ParsedPartyImportRow(
     val state: String = "09-Uttar Pradesh",
     val groupName: String = "General",
     val openingBalance: Double = 0.0, // Positive = Receivable (To Get / Dr), Negative = Payable (To Give / Cr)
-    val creditLimit: Double = 0.0
+    val creditLimit: Double = 0.0,
+    val balanceProvided: Boolean = false,
+    val creditLimitProvided: Boolean = false
 )
 
 data class ParsedItemImportRow(
@@ -35,7 +37,10 @@ data class ParsedItemImportRow(
     val wholeRate: Double = 0.0,
     val purchRate: Double = 0.0,
     val openingStock: Double = 0.0,
-    val minStock: Double = 0.0
+    val minStock: Double = 0.0,
+    val gstProvided: Boolean = false,
+    val unitProvided: Boolean = false,
+    val typeProvided: Boolean = false
 )
 
 data class CsvImportPreview<T>(
@@ -153,6 +158,36 @@ object CsvImportEngine {
         return -1
     }
 
+    private val GST_STATES = listOf(
+        "01-Jammu & Kashmir", "02-Himachal Pradesh", "03-Punjab", "04-Chandigarh",
+        "05-Uttarakhand", "06-Haryana", "07-Delhi", "08-Rajasthan",
+        "09-Uttar Pradesh", "10-Bihar", "11-Sikkim", "12-Arunachal Pradesh",
+        "13-Nagaland", "14-Manipur", "15-Mizoram", "16-Tripura",
+        "17-Meghalaya", "18-Assam", "19-West Bengal", "20-Jharkhand",
+        "21-Odisha", "22-Chhattisgarh", "23-Madhya Pradesh", "24-Gujarat",
+        "26-Dadra & Nagar Haveli", "27-Maharashtra", "29-Karnataka", "30-Goa",
+        "31-Lakshadweep", "32-Kerala", "33-Tamil Nadu", "34-Puducherry",
+        "35-Andaman & Nicobar", "36-Telangana", "37-Andhra Pradesh", "38-Ladakh",
+        "96-Foreign Country", "97-Other Territory"
+    )
+
+    fun normalizeGstState(rawState: String, fallback: String = "09-Uttar Pradesh"): String {
+        val clean = rawState.trim()
+        val fb = fallback.trim().ifBlank { "09-Uttar Pradesh" }
+        val normalizedFb = GST_STATES.firstOrNull {
+            it.equals(fb, true) || it.substringAfter("-", it).equals(fb, true)
+        } ?: GST_STATES.firstOrNull {
+            fb.length >= 2 && fb.take(2).all { c -> c.isDigit() } && it.startsWith("${fb.take(2)}-")
+        } ?: fb
+        if (clean.isBlank()) return normalizedFb
+        GST_STATES.firstOrNull { it.equals(clean, true) }?.let { return it }
+        GST_STATES.firstOrNull { it.substringAfter("-", it).equals(clean, true) }?.let { return it }
+        if (clean.length >= 2 && clean.take(2).all { it.isDigit() }) {
+            GST_STATES.firstOrNull { it.startsWith("${clean.take(2)}-") }?.let { return it }
+        }
+        return clean
+    }
+
     private fun parseCleanDouble(raw: String): Double {
         val cleaned = raw.trim()
             .replace("₹", "")
@@ -229,19 +264,32 @@ object CsvImportEngine {
                 bal = abs(bal)
             }
             val rawLim = cell(row, cLimit)
-            val lim = parseCleanDouble(rawLim).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) }
+            val limProvided = cLimit >= 0 && rawLim.isNotBlank()
+            val limParsed = parseCleanDouble(rawLim)
+            if (limProvided && (limParsed.isNaN() || limParsed < 0.0)) {
+                errors.add("Row $lineNo ($name): Invalid Credit Limit '$rawLim'.")
+                continue
+            }
+            val lim = if (limProvided) limParsed else 0.0
+            val gstinNorm = cell(row, cGstin).uppercase(Locale.US).filter { it.isLetterOrDigit() }
+            val stateRaw = cell(row, cState).ifBlank {
+                if (gstinNorm.length >= 2 && gstinNorm.take(2).all { it.isDigit() }) gstinNorm.take(2) else ""
+            }
+            val balProvided = cBal >= 0 && rawBal.isNotBlank()
 
             val parsed = ParsedPartyImportRow(
                 rowNumber = lineNo,
                 name = name,
                 phone = cell(row, cPhone),
-                gstin = cell(row, cGstin).uppercase(Locale.US),
+                gstin = gstinNorm,
                 addr = cell(row, cAddr),
                 shipAddr = cell(row, cShip),
-                state = cell(row, cState).ifBlank { defaultState },
+                state = normalizeGstState(stateRaw, defaultState),
                 groupName = cell(row, cGroup).ifBlank { "General" },
                 openingBalance = bal,
-                creditLimit = lim
+                creditLimit = lim,
+                balanceProvided = balProvided,
+                creditLimitProvided = limProvided
             )
             if (key in existingPartyNamesLower) {
                 if (duplicateMode == CsvImportDuplicateMode.UPDATE) toUpdate.add(parsed) else skipped++
@@ -289,6 +337,7 @@ object CsvImportEngine {
         val errors = mutableListOf<String>()
         var skipped = 0
         val seenNames = HashSet<String>()
+        val seenCodes = HashSet<String>()
 
         for (rIdx in 1 until grid.size) {
             val row = grid[rIdx]
@@ -298,28 +347,76 @@ object CsvImportEngine {
                 errors.add("Row $lineNo: Item Name khali hai (skipped).")
                 continue
             }
+            val codeVal = cell(row, cCode)
             val key = name.lowercase(Locale.US)
+            val codeKey = codeVal.lowercase(Locale.US)
             if (key in seenNames) {
                 skipped++
                 continue
             }
-            seenNames.add(key)
+            if (codeKey.isNotEmpty() && codeKey in seenCodes) {
+                errors.add("Row $lineNo ($name): Duplicate barcode/code '$codeVal' within CSV (skipped).")
+                continue
+            }
 
             val rawSale = cell(row, cSale)
             val saleRate = parseCleanDouble(rawSale)
-            if (saleRate.isNaN()) {
+            if (saleRate.isNaN() || saleRate < 0.0) {
                 errors.add("Row $lineNo ($name): Invalid Sale Rate '$rawSale'.")
                 continue
             }
-            val gstPct = parseCleanDouble(cell(row, cGst)).let { if (it.isNaN()) 0.0 else it.coerceIn(0.0, 100.0) }
-            val wholeRate = parseCleanDouble(cell(row, cWhole)).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) }
-            val purchRate = parseCleanDouble(cell(row, cPurch)).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) }
-            val openStock = parseCleanDouble(cell(row, cStock)).let { if (it.isNaN()) 0.0 else it }
-            val minStock = parseCleanDouble(cell(row, cMin)).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) }
-            val conv = parseCleanDouble(cell(row, cConv)).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) }
+            val rawGst = cell(row, cGst)
+            val gstProvided = cGst >= 0 && rawGst.isNotBlank()
+            val gstParsed = parseCleanDouble(rawGst)
+            if (gstProvided && (gstParsed.isNaN() || gstParsed !in 0.0..100.0)) {
+                errors.add("Row $lineNo ($name): Invalid GST% '$rawGst' (0-100).")
+                continue
+            }
+            val rawWhole = cell(row, cWhole)
+            val wholeParsed = parseCleanDouble(rawWhole)
+            if (cWhole >= 0 && rawWhole.isNotBlank() && (wholeParsed.isNaN() || wholeParsed < 0.0)) {
+                errors.add("Row $lineNo ($name): Invalid Wholesale Rate '$rawWhole'.")
+                continue
+            }
+            val rawPurch = cell(row, cPurch)
+            val purchParsed = parseCleanDouble(rawPurch)
+            if (cPurch >= 0 && rawPurch.isNotBlank() && (purchParsed.isNaN() || purchParsed < 0.0)) {
+                errors.add("Row $lineNo ($name): Invalid Purchase Rate '$rawPurch'.")
+                continue
+            }
+            val rawStock = cell(row, cStock)
+            val stockParsed = parseCleanDouble(rawStock)
+            if (cStock >= 0 && rawStock.isNotBlank() && stockParsed.isNaN()) {
+                errors.add("Row $lineNo ($name): Invalid Opening Stock '$rawStock'.")
+                continue
+            }
+            val rawMin = cell(row, cMin)
+            val minParsed = parseCleanDouble(rawMin)
+            if (cMin >= 0 && rawMin.isNotBlank() && (minParsed.isNaN() || minParsed < 0.0)) {
+                errors.add("Row $lineNo ($name): Invalid Min Stock '$rawMin'.")
+                continue
+            }
+            val rawConv = cell(row, cConv)
+            val convParsed = parseCleanDouble(rawConv)
+            if (cConv >= 0 && rawConv.isNotBlank() && (convParsed.isNaN() || convParsed < 0.0)) {
+                errors.add("Row $lineNo ($name): Invalid Conversion '$rawConv'.")
+                continue
+            }
+
+            seenNames.add(key)
+            if (codeKey.isNotEmpty()) seenCodes.add(codeKey)
+
             val rawType = cell(row, cType)
+            val typeProvided = cType >= 0 && rawType.isNotBlank()
             val itemType = if (rawType.equals("Service", true) || rawType.equals("Services", true)) "Service" else "Goods"
-            val codeVal = cell(row, cCode)
+            val rawUnit = cell(row, cUnit)
+            val unitProvided = cUnit >= 0 && rawUnit.isNotBlank()
+            val gstPct = if (gstProvided) gstParsed else 0.0
+            val wholeRate = if (wholeParsed.isNaN()) 0.0 else wholeParsed
+            val purchRate = if (purchParsed.isNaN()) 0.0 else purchParsed
+            val openStock = if (stockParsed.isNaN()) 0.0 else stockParsed
+            val minStock = if (minParsed.isNaN()) 0.0 else minParsed
+            val conv = if (convParsed.isNaN()) 0.0 else convParsed
 
             val parsed = ParsedItemImportRow(
                 rowNumber = lineNo,
@@ -328,14 +425,17 @@ object CsvImportEngine {
                 code = codeVal,
                 hsn = cell(row, cHsn),
                 gstPct = gstPct,
-                unit = cell(row, cUnit).ifBlank { "Pcs" },
+                unit = rawUnit.ifBlank { "Pcs" },
                 secUnit = cell(row, cSecUnit),
                 conv = conv,
-                saleRate = saleRate.coerceAtLeast(0.0),
+                saleRate = saleRate,
                 wholeRate = wholeRate,
                 purchRate = purchRate,
                 openingStock = if (itemType == "Service") 0.0 else openStock,
-                minStock = if (itemType == "Service") 0.0 else minStock
+                minStock = if (itemType == "Service") 0.0 else minStock,
+                gstProvided = gstProvided,
+                unitProvided = unitProvided,
+                typeProvided = typeProvided
             )
             val isDup = key in existingItemNamesLower ||
                 (codeVal.isNotBlank() && codeVal.lowercase(Locale.US) in existingItemCodesLower)
