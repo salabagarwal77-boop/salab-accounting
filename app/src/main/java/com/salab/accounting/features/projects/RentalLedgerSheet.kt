@@ -340,6 +340,14 @@ fun RentalLedgerSheet(
             todayIso = today,
             canDelete = !lockDelete && editingRental != null,
             onSave = { entity ->
+                val effDt = entity.returnDate.ifBlank { entity.issueDate }
+                val prevDt = editingRental?.issueDate.orEmpty()
+                if ((effDt.isNotBlank() && AppPrefs.isDateLocked(context, firm.id, effDt)) ||
+                    (prevDt.isNotBlank() && AppPrefs.isDateLocked(context, firm.id, prevDt))
+                ) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Save blocked.", Toast.LENGTH_LONG).show()
+                    return@RentalEditorDialog
+                }
                 showEditor = false
                 editingRental = null
                 scope.launch {
@@ -348,6 +356,13 @@ fun RentalLedgerSheet(
                 }
             },
             onDelete = { entity ->
+                val effDt = entity.returnDate.ifBlank { entity.issueDate }
+                if ((effDt.isNotBlank() && AppPrefs.isDateLocked(context, firm.id, effDt)) ||
+                    (entity.issueDate.isNotBlank() && AppPrefs.isDateLocked(context, firm.id, entity.issueDate))
+                ) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Delete blocked.", Toast.LENGTH_LONG).show()
+                    return@RentalEditorDialog
+                }
                 showEditor = false
                 editingRental = null
                 scope.launch {
@@ -365,6 +380,11 @@ fun RentalLedgerSheet(
             todayIso = today,
             curSym = curSym,
             onConfirm = { upd ->
+                val retDt = upd.returnDate.ifBlank { today }
+                if (AppPrefs.isDateLocked(context, firm.id, retDt)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Return blocked.", Toast.LENGTH_LONG).show()
+                    return@MarkRentalReturnDialog
+                }
                 returningRental = null
                 scope.launch {
                     withContext(Dispatchers.IO) { onSaveRental(upd) }

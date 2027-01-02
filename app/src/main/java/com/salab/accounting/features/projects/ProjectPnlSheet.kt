@@ -427,6 +427,13 @@ fun ProjectPnlSheet(
                 }
             },
             onDelete = { entity ->
+                val hasLockedEntry = entries.any {
+                    it.projectId == entity.id && it.entryDate.isNotBlank() && AppPrefs.isDateLocked(context, firm.id, it.entryDate)
+                }
+                if (hasLockedEntry || (entity.startDate.isNotBlank() && AppPrefs.isDateLocked(context, firm.id, entity.startDate))) {
+                    Toast.makeText(context, "Project / entries locked date (<= ${AppPrefs.getFirmLockDate(context, firm.id)}) me hain. Delete blocked.", Toast.LENGTH_LONG).show()
+                    return@ProjectEditorDialog
+                }
                 showProjectDialog = false
                 editingProject = null
                 if (selectedProjectId == entity.id) selectedProjectId = null
@@ -448,6 +455,13 @@ fun ProjectPnlSheet(
             todayIso = today,
             canDelete = !lockDelete && editingEntry != null,
             onSave = { entity ->
+                val prevDt = editingEntry?.entryDate.orEmpty()
+                if ((entity.entryDate.isNotBlank() && AppPrefs.isDateLocked(context, firm.id, entity.entryDate)) ||
+                    (prevDt.isNotBlank() && AppPrefs.isDateLocked(context, firm.id, prevDt))
+                ) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Save blocked.", Toast.LENGTH_LONG).show()
+                    return@ProjectEntryDialog
+                }
                 showEntryDialog = false
                 editingEntry = null
                 scope.launch {
@@ -456,6 +470,10 @@ fun ProjectPnlSheet(
                 }
             },
             onDelete = { entity ->
+                if (entity.entryDate.isNotBlank() && AppPrefs.isDateLocked(context, firm.id, entity.entryDate)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firm.id)}). Delete blocked.", Toast.LENGTH_LONG).show()
+                    return@ProjectEntryDialog
+                }
                 showEntryDialog = false
                 editingEntry = null
                 scope.launch {
