@@ -20,7 +20,8 @@ data class PosCartItem(
     val gstPct: Double = 0.0,
     val unitRate: Double,
     val qty: Double = 1.0,
-    val discountPct: Double = 0.0
+    val discountPct: Double = 0.0,
+    val mrp: Double = 0.0
 )
 
 data class PosLineCalc(
@@ -41,7 +42,9 @@ data class PosBillSummary(
     val grandTotal: Double,
     val paidAmt: Double,
     val balanceDue: Double,
-    val changeReturn: Double
+    val changeReturn: Double,
+    val appliedSplitCash: Double = 0.0,
+    val appliedSplitUpi: Double = 0.0
 )
 
 object QuickPosLogic {
@@ -73,7 +76,9 @@ object QuickPosLogic {
         gstPct: Double,
         discountPct: Double,
         isInclusiveGst: Boolean,
-        gstActive: Boolean
+        gstActive: Boolean,
+        mrpUnit: Double = 0.0,
+        taxOnMrp: Boolean = false
     ): PosLineCalc {
         val safeQty = if (qty.isFinite() && qty > 0.0) qty else 0.0
         val safeRate = if (rate.isFinite() && rate > 0.0) rate else 0.0
@@ -87,6 +92,12 @@ object QuickPosLogic {
         return if (safeGst <= 0.0) {
             val tot = round2(afterDisc)
             PosLineCalc(taxable = tot, tax = 0.0, discountAmt = discAmt, total = tot)
+        } else if (taxOnMrp && mrpUnit.isFinite() && mrpUnit > 0.0) {
+            val tot = round2(afterDisc)
+            val mrpTotal = mrpUnit * safeQty
+            val tax = round2(mrpTotal - mrpTotal / (1.0 + safeGst / 100.0))
+            val taxable = round2((tot - tax).coerceAtLeast(0.0))
+            PosLineCalc(taxable = taxable, tax = tax, discountAmt = discAmt, total = tot)
         } else if (isInclusiveGst) {
             val tot = round2(afterDisc)
             val taxable = round2(tot / (1.0 + safeGst / 100.0))
@@ -109,7 +120,8 @@ object QuickPosLogic {
         payMode: PosPayMode,
         cashTendered: Double = 0.0,
         splitCash: Double = 0.0,
-        splitUpi: Double = 0.0
+        splitUpi: Double = 0.0,
+        taxOnMrp: Boolean = false
     ): PosBillSummary {
         var linesTotal = 0.0
         var grossTaxable = 0.0
@@ -117,7 +129,7 @@ object QuickPosLogic {
         var totalQty = 0.0
 
         cart.forEach { ci ->
-            val calc = computeLineAmounts(ci.qty, ci.unitRate, ci.gstPct, ci.discountPct, isInclusiveGst, gstActive)
+            val calc = computeLineAmounts(ci.qty, ci.unitRate, ci.gstPct, ci.discountPct, isInclusiveGst, gstActive, ci.mrp, taxOnMrp)
             linesTotal += calc.total
             grossTaxable += calc.taxable
             grossTax += calc.tax
@@ -134,6 +146,8 @@ object QuickPosLogic {
 
         val paid: Double
         val change: Double
+        var appliedCash = 0.0
+        var appliedUpi = 0.0
         when (payMode) {
             PosPayMode.CASH -> {
                 paid = grand
@@ -145,10 +159,14 @@ object QuickPosLogic {
                 change = 0.0
             }
             PosPayMode.SPLIT -> {
-                val c = if (splitCash.isFinite() && splitCash > 0.0) splitCash else 0.0
-                val u = if (splitUpi.isFinite() && splitUpi > 0.0) splitUpi else 0.0
-                paid = round2((c + u).coerceAtMost(grand))
-                change = if (c + u > grand) round2((c + u) - grand) else 0.0
+                val c = if (splitCash.isFinite() && splitCash > 0.0) round2(splitCash) else 0.0
+                val u = if (splitUpi.isFinite() && splitUpi > 0.0) round2(splitUpi) else 0.0
+                val tendered = round2(c + u)
+                paid = round2(tendered.coerceAtMost(grand))
+                change = if (tendered > grand) round2(tendered - grand) else 0.0
+                // Return overpayment from cash drawer first; if UPI alone exceeds grand, clamp UPI too.
+                appliedUpi = round2(u.coerceAtMost(paid))
+                appliedCash = round2((paid - appliedUpi).coerceAtLeast(0.0))
             }
             PosPayMode.CREDIT -> {
                 paid = 0.0
@@ -168,7 +186,9 @@ object QuickPosLogic {
             grandTotal = grand,
             paidAmt = paid,
             balanceDue = balDue,
-            changeReturn = change
+            changeReturn = change,
+            appliedSplitCash = appliedCash,
+            appliedSplitUpi = appliedUpi
         )
     }
 

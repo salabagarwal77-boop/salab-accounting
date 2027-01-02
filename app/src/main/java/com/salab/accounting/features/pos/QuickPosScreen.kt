@@ -66,6 +66,12 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.salab.accounting.data.GodownEntity
+import com.salab.accounting.features.billingpack.BillingPackPrefs
+import com.salab.accounting.features.billingpack.CreditGuardAction
+import com.salab.accounting.features.billingpack.CreditGuardLogic
+import com.salab.accounting.features.billingpack.CreditGuardResult
+import com.salab.accounting.features.billingpack.CreditLimitGuardDialog
 
 object PosPrefs {
     private const val PREF_NAME = "salab_quick_pos_prefs"
@@ -99,11 +105,16 @@ fun QuickPosScreen(
     banks: List<BankEntity>,
     nextBillNo: String,
     onBack: () -> Unit,
-    onSavePosTxn: suspend (TxnEntity) -> Boolean
+    onSavePosTxn: suspend (TxnEntity) -> Boolean,
+    godowns: List<GodownEntity> = emptyList(),
+    txns: List<TxnEntity> = emptyList(),
+    savedAppPin: String = "",
+    verifyOwnerPin: ((String) -> Pair<Boolean, Long>)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val taxCfg = remember { AppPrefs.getTaxGstSettings(context) }
+    val itemCfg = remember { AppPrefs.getItemSettings(context) }
     val gstActive = taxCfg.gstEnabled && !taxCfg.compositeScheme
     val curSym = remember { AppPrefs.currencySymbol(context) }
     val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
@@ -126,6 +137,9 @@ fun QuickPosScreen(
     var splitCashText by remember { mutableStateOf("") }
     var splitUpiText by remember { mutableStateOf("") }
     var selectedBank by remember(banks) { mutableStateOf(printingBank) }
+    var selectedGodown by remember(godowns) { mutableStateOf(godowns.firstOrNull()?.name.orEmpty()) }
+    var pendingCreditGuard by remember { mutableStateOf<CreditGuardResult?>(null) }
+    var pendingCreditAfterMode by remember { mutableStateOf<String?>(null) }
 
     var showCartSheet by remember { mutableStateOf(false) }
     var showPartyDialog by remember { mutableStateOf(false) }
@@ -154,9 +168,9 @@ fun QuickPosScreen(
         }
     }
 
-    val rawLinesSum = remember(cart, isInclusiveGst, gstActive) {
+    val rawLinesSum = remember(cart, isInclusiveGst, gstActive, itemCfg.calculateTaxOnMrp) {
         cart.sumOf { ci ->
-            QuickPosLogic.computeLineAmounts(ci.qty, ci.unitRate, ci.gstPct, ci.discountPct, isInclusiveGst, gstActive).total
+            QuickPosLogic.computeLineAmounts(ci.qty, ci.unitRate, ci.gstPct, ci.discountPct, isInclusiveGst, gstActive, ci.mrp, itemCfg.calculateTaxOnMrp).total
         }
     }
     val effectiveBillDisc = remember(customDiscText, billDiscPct, rawLinesSum) {
@@ -164,7 +178,7 @@ fun QuickPosScreen(
         if (custom != null && custom >= 0.0) custom else rawLinesSum * (billDiscPct / 100.0)
     }
 
-    val summary = remember(cart, isInclusiveGst, gstActive, effectiveBillDisc, payMode, cashTenderText, splitCashText, splitUpiText) {
+    val summary = remember(cart, isInclusiveGst, gstActive, effectiveBillDisc, payMode, cashTenderText, splitCashText, splitUpiText, itemCfg.calculateTaxOnMrp) {
         QuickPosLogic.computeCartSummary(
             cart = cart,
             isInclusiveGst = isInclusiveGst,
@@ -174,13 +188,16 @@ fun QuickPosScreen(
             payMode = payMode,
             cashTendered = cashTenderText.toDoubleOrNull() ?: 0.0,
             splitCash = splitCashText.toDoubleOrNull() ?: 0.0,
-            splitUpi = splitUpiText.toDoubleOrNull() ?: 0.0
+            splitUpi = splitUpiText.toDoubleOrNull() ?: 0.0,
+            taxOnMrp = itemCfg.calculateTaxOnMrp
         )
     }
 
     fun addItemQuick(itm: ItemEntity, variantName: String = "", customRate: Double? = null, qty: Double = 1.0) {
         val rate = customRate ?: QuickPosLogic.resolveDefaultRate(0.0, 0.0, itm.saleRate, itm.wholeRate)
         val safeQty = if (qty.isFinite() && qty > 0.0) qty else 1.0
+        val iMeta = AppPrefs.getItemMeta(context, itm.id)
+        val itemDisc = if (itemCfg.itemWiseDiscount && iMeta.discOnSalePct > 0.0) iMeta.discOnSalePct.coerceIn(0.0, 100.0) else 0.0
         val key = QuickPosLogic.makeCartKey(itm.id, variantName)
         cart = QuickPosLogic.addOrIncrementItem(
             cart,
@@ -193,14 +210,16 @@ fun QuickPosScreen(
                 hsn = itm.hsn,
                 gstPct = itm.gst,
                 unitRate = rate.coerceAtLeast(0.0),
-                qty = safeQty
+                qty = safeQty,
+                discountPct = itemDisc,
+                mrp = iMeta.mrp.coerceAtLeast(0.0)
             )
         )
     }
 
     fun buildTxnEntity(): TxnEntity {
         val billLines = cart.map { ci ->
-            val calc = QuickPosLogic.computeLineAmounts(ci.qty, ci.unitRate, ci.gstPct, ci.discountPct, isInclusiveGst, gstActive)
+            val calc = QuickPosLogic.computeLineAmounts(ci.qty, ci.unitRate, ci.gstPct, ci.discountPct, isInclusiveGst, gstActive, ci.mrp, itemCfg.calculateTaxOnMrp)
             val fullName = if (ci.variantName.isNotBlank()) "${ci.name} (${ci.variantName})" else ci.name
             BillLine(
                 itemId = ci.itemId,
@@ -219,18 +238,19 @@ fun QuickPosScreen(
                 baseQty = ci.qty
             )
         }
-        val bankNameToSave = if (payMode == PosPayMode.UPI || (payMode == PosPayMode.SPLIT && (splitUpiText.toDoubleOrNull() ?: 0.0) > 0.005)) {
+        val splitCashVal = if (payMode == PosPayMode.SPLIT) summary.appliedSplitCash else 0.0
+        val splitUpiVal = if (payMode == PosPayMode.SPLIT) summary.appliedSplitUpi else 0.0
+        val bankNameToSave = if (payMode == PosPayMode.UPI || (payMode == PosPayMode.SPLIT && splitUpiVal > 0.005)) {
             selectedBank?.name.orEmpty()
         } else ""
         val effParty = selectedParty
-        val splitCashVal = if (payMode == PosPayMode.SPLIT) (splitCashText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0
-        val splitUpiVal = if (payMode == PosPayMode.SPLIT) (splitUpiText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0
         val metaNote = encodeTxnNote(
             TxnMeta(
                 userNote = "Quick POS",
                 stateOfSupply = effParty?.state?.ifBlank { firm.state } ?: firm.state,
                 billDiscPct = if (summary.linesTotal > 0.0) summary.billDiscAmt / summary.linesTotal * 100.0 else 0.0,
                 billDiscAmt = summary.billDiscAmt,
+                godownName = selectedGodown,
                 splitCashAmt = splitCashVal,
                 splitBankAmt = splitUpiVal,
                 splitBankName = if (payMode == PosPayMode.SPLIT && splitUpiVal > 0.005) bankNameToSave else ""
@@ -266,19 +286,7 @@ fun QuickPosScreen(
         )
     }
 
-    fun checkout(afterMode: String) {
-        if (cart.isEmpty()) {
-            Toast.makeText(context, "Pehle item add karein", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (payMode == PosPayMode.CREDIT && selectedParty == null) {
-            Toast.makeText(context, "Udhar bill ke liye Party select karein", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if ((payMode == PosPayMode.UPI || (payMode == PosPayMode.SPLIT && (splitUpiText.toDoubleOrNull() ?: 0.0) > 0.005)) && selectedBank == null && banks.isNotEmpty()) {
-            Toast.makeText(context, "Bank / UPI account select karein", Toast.LENGTH_SHORT).show()
-            return
-        }
+    fun commitPosCheckout(afterMode: String) {
         val txn = buildTxnEntity()
         val pSnap = selectedParty
         val bSnap = selectedBank ?: printingBank
@@ -318,6 +326,53 @@ fun QuickPosScreen(
                 }
             }
         }
+    }
+
+    fun checkout(afterMode: String) {
+        if (cart.isEmpty()) {
+            Toast.makeText(context, "Pehle item add karein", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (payMode == PosPayMode.CREDIT && selectedParty == null) {
+            Toast.makeText(context, "Udhar bill ke liye Party select karein", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (payMode == PosPayMode.SPLIT && selectedParty == null && summary.balanceDue > 0.005) {
+            Toast.makeText(
+                context,
+                "Split me $curSym${"%.2f".format(Locale.US, summary.balanceDue)} baki hai — Party select karein ya poora amount dalein",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        if ((payMode == PosPayMode.UPI || (payMode == PosPayMode.SPLIT && summary.appliedSplitUpi > 0.005)) && selectedBank == null && banks.isNotEmpty()) {
+            Toast.makeText(context, "Bank / UPI account select karein", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pGuard = selectedParty
+        if (pGuard != null && summary.balanceDue > 0.005) {
+            val guardMode = BillingPackPrefs.getCreditGuardMode(context)
+            val maxOd = BillingPackPrefs.getMaxOverdueDays(context)
+            val oldestOdDays = if (maxOd > 0 && pGuard.bal > 0.005) {
+                AccountingEngine.computePendingBills(pGuard.id, true, txns, today).maxOfOrNull { it.ageDays } ?: 0L
+            } else 0L
+            val gRes = CreditGuardLogic.evaluate(
+                mode = guardMode,
+                voucherType = "Sale",
+                currentPartyBalance = pGuard.bal,
+                newBillDueAmount = summary.balanceDue,
+                partyCreditLimit = pGuard.creditLimit,
+                oldestOverdueDays = oldestOdDays,
+                maxOverdueDays = maxOd,
+                hasOwnerPin = savedAppPin.isNotBlank()
+            )
+            if (gRes.action != CreditGuardAction.ALLOW) {
+                pendingCreditGuard = gRes
+                pendingCreditAfterMode = afterMode
+                return
+            }
+        }
+        commitPosCheckout(afterMode)
     }
 
     val primaryTone = MaterialTheme.colorScheme.primary
@@ -679,6 +734,7 @@ fun QuickPosScreen(
                             isInclusiveGst = isInclusiveGst,
                             gstActive = gstActive,
                             primaryTone = primaryTone,
+                            taxOnMrp = itemCfg.calculateTaxOnMrp,
                             onQtyChanged = { nextQty ->
                                 cart = QuickPosLogic.updateItemQty(cart, ci.cartKey, nextQty)
                             },
@@ -810,8 +866,38 @@ fun QuickPosScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    when {
+                        summary.changeReturn > 0.005 -> Text(
+                            "Change Return: $curSym ${"%.2f".format(Locale.US, summary.changeReturn)} (Posted: Cash $curSym${"%.2f".format(Locale.US, summary.appliedSplitCash)} + UPI $curSym${"%.2f".format(Locale.US, summary.appliedSplitUpi)})",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SuccessGreen
+                        )
+                        summary.balanceDue > 0.005 -> Text(
+                            "Balance Due: $curSym ${"%.2f".format(Locale.US, summary.balanceDue)}${if (selectedParty == null) " — Party select karein" else ""}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = WarningOrange
+                        )
+                    }
                 }
 
+                if (godowns.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Godown:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextMuted)
+                        godowns.forEach { g ->
+                            FilterChip(
+                                selected = selectedGodown.equals(g.name, true),
+                                onClick = { selectedGodown = g.name },
+                                label = { Text(g.name, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                }
                 if ((payMode == PosPayMode.UPI || payMode == PosPayMode.SPLIT) && banks.isNotEmpty()) {
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         banks.forEach { b ->
@@ -882,6 +968,22 @@ fun QuickPosScreen(
         )
     }
 
+    pendingCreditGuard?.let { gRes ->
+        CreditLimitGuardDialog(
+            result = gRes,
+            verifyOwnerPin = verifyOwnerPin,
+            onOverrideApproved = {
+                val mode = pendingCreditAfterMode ?: "save"
+                pendingCreditGuard = null
+                pendingCreditAfterMode = null
+                commitPosCheckout(mode)
+            },
+            onDismiss = {
+                pendingCreditGuard = null
+                pendingCreditAfterMode = null
+            }
+        )
+    }
     if (showPrinterDialog) {
         BluetoothPrinterPickerDialog(
             firmName = firm.name,
@@ -900,7 +1002,8 @@ private fun PosCartLineEditor(
     primaryTone: Color,
     onQtyChanged: (Double) -> Unit,
     onRateChanged: (Double) -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    taxOnMrp: Boolean = false
 ) {
     var qtyDraft by remember(item.cartKey) { mutableStateOf(fmtItemNum(item.qty)) }
     var rateDraft by remember(item.cartKey) { mutableStateOf(if (item.unitRate > 0.0) fmtItemNum(item.unitRate) else "") }
@@ -920,7 +1023,7 @@ private fun PosCartLineEditor(
         }
     }
 
-    val lc = QuickPosLogic.computeLineAmounts(item.qty, item.unitRate, item.gstPct, item.discountPct, isInclusiveGst, gstActive)
+    val lc = QuickPosLogic.computeLineAmounts(item.qty, item.unitRate, item.gstPct, item.discountPct, isInclusiveGst, gstActive, item.mrp, taxOnMrp)
 
     Surface(
         color = SurfaceTonal,
