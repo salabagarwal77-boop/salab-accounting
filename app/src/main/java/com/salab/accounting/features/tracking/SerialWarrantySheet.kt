@@ -37,6 +37,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.salab.accounting.ui.AppPrefs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -243,6 +244,14 @@ fun SerialWarrantySheet(
             todayIso = today,
             canDelete = !lockDelete && editingSerial != null,
             onSave = { entity ->
+                val effDt = entity.saleDate.ifBlank { entity.purchaseDate }
+                val prevDt = editingSerial?.let { it.saleDate.ifBlank { it.purchaseDate } }.orEmpty()
+                if ((effDt.isNotBlank() && AppPrefs.isDateLocked(context, firmId, effDt)) ||
+                    (prevDt.isNotBlank() && AppPrefs.isDateLocked(context, firmId, prevDt))
+                ) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Save blocked.", Toast.LENGTH_LONG).show()
+                    return@SerialEditorDialog
+                }
                 showEditor = false
                 editingSerial = null
                 scope.launch {
@@ -251,6 +260,11 @@ fun SerialWarrantySheet(
                 }
             },
             onDelete = { entity ->
+                val effDt = entity.saleDate.ifBlank { entity.purchaseDate }
+                if (effDt.isNotBlank() && AppPrefs.isDateLocked(context, firmId, effDt)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Delete blocked.", Toast.LENGTH_LONG).show()
+                    return@SerialEditorDialog
+                }
                 showEditor = false
                 editingSerial = null
                 scope.launch {

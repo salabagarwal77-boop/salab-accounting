@@ -191,6 +191,13 @@ fun MfgYieldSheet(
             todayIso = today,
             canDelete = !lockDelete && editingLog != null,
             onSave = { entity ->
+                val prevDt = editingLog?.batchDate.orEmpty()
+                if ((entity.batchDate.isNotBlank() && AppPrefs.isDateLocked(context, firmId, entity.batchDate)) ||
+                    (prevDt.isNotBlank() && AppPrefs.isDateLocked(context, firmId, prevDt))
+                ) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Save blocked.", Toast.LENGTH_LONG).show()
+                    return@MfgYieldEditorDialog
+                }
                 showEditor = false
                 editingLog = null
                 scope.launch {
@@ -199,6 +206,10 @@ fun MfgYieldSheet(
                 }
             },
             onDelete = { entity ->
+                if (entity.batchDate.isNotBlank() && AppPrefs.isDateLocked(context, firmId, entity.batchDate)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Delete blocked.", Toast.LENGTH_LONG).show()
+                    return@MfgYieldEditorDialog
+                }
                 showEditor = false
                 editingLog = null
                 scope.launch {

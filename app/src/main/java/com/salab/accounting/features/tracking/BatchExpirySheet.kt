@@ -289,6 +289,13 @@ fun BatchExpirySheet(
             todayIso = today,
             canDelete = !lockDelete && editingBatch != null,
             onSave = { entity ->
+                val prevDt = editingBatch?.mfgDate.orEmpty()
+                if ((entity.mfgDate.isNotBlank() && AppPrefs.isDateLocked(context, firmId, entity.mfgDate)) ||
+                    (prevDt.isNotBlank() && AppPrefs.isDateLocked(context, firmId, prevDt))
+                ) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Save blocked.", Toast.LENGTH_LONG).show()
+                    return@BatchEditorDialog
+                }
                 showEditor = false
                 editingBatch = null
                 scope.launch {
@@ -297,6 +304,10 @@ fun BatchExpirySheet(
                 }
             },
             onDelete = { entity ->
+                if (entity.mfgDate.isNotBlank() && AppPrefs.isDateLocked(context, firmId, entity.mfgDate)) {
+                    Toast.makeText(context, "Date locked (<= ${AppPrefs.getFirmLockDate(context, firmId)}). Delete blocked.", Toast.LENGTH_LONG).show()
+                    return@BatchEditorDialog
+                }
                 showEditor = false
                 editingBatch = null
                 scope.launch {
