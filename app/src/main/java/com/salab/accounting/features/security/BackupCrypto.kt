@@ -64,9 +64,17 @@ object BackupCrypto {
         return null
     }
 
+    private val HEADER_FORMAT_RE = Regex("\"format\"\\s*:\\s*\"$FORMAT_TAG\"")
+    private val HEADER_CT_RE = Regex("\"ct\"\\s*:\\s*\"")
+
     fun isEncryptedBackup(rawText: String): Boolean {
-        val trimmed = rawText.trim()
+        val trimmed = rawText.trimStart()
         if (!trimmed.startsWith("{")) return false
+        val head = trimmed.take(1024)
+        if (HEADER_FORMAT_RE.containsMatchIn(head) && (HEADER_CT_RE.containsMatchIn(head) || trimmed.contains("\"ct\":"))) {
+            return true
+        }
+        if (trimmed.length > 512 * 1024) return false
         return try {
             val map: Map<String, Any?> = gson.fromJson(trimmed, mapType) ?: return false
             map["format"] == FORMAT_TAG
