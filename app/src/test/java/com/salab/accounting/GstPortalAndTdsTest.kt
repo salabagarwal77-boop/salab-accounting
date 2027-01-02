@@ -181,4 +181,41 @@ class GstPortalAndTdsTest {
         assertEquals(0, sum.serviceSacCount)
         assertEquals(0.0, sum.serviceSacTaxable, 0.01)
     }
+
+    @Test
+    fun gstr1DocIssue_sortsNumericallyAndSeparatesPrefixesEvenWhenTxnsDescending() {
+        val txns = listOf(
+            // Simulates Room DAO order: ORDER BY date DESC, id DESC
+            GstTxnInput(id = 404L, type = "Sale", no = "OE-2", date = "2026-12-20", partyId = 2L, total = 500.0),
+            GstTxnInput(id = 403L, type = "Sale", no = "INV-10", date = "2026-12-18", partyId = 2L, total = 1000.0),
+            GstTxnInput(id = 402L, type = "Sale", no = "INV-2", date = "2026-12-12", partyId = 2L, total = 1000.0),
+            GstTxnInput(id = 401L, type = "Sale", no = "INV-1", date = "2026-12-01", partyId = 2L, total = 1000.0),
+            GstTxnInput(id = 405L, type = "Sale", no = "INV-1", date = "2026-12-01", partyId = 2L, total = 1000.0),
+            GstTxnInput(id = 406L, type = "Sale Return", no = "CN-12", date = "2026-12-22", partyId = 2L, total = 200.0),
+            GstTxnInput(id = 407L, type = "Sale Return", no = "CN-3", date = "2026-12-05", partyId = 2L, total = 200.0)
+        )
+        val g1 = gson.fromJson(GstPortalJsonEngine.buildGstr1PortalJson(firm, parties, items, txns, "2026-12-31"), JsonObject::class.java)
+        val docDet = g1.getAsJsonObject("doc_issue").getAsJsonArray("doc_det")
+        assertEquals(2, docDet.size())
+
+        val saleSeries = docDet[0].asJsonObject.getAsJsonArray("docs")
+        assertEquals(2, saleSeries.size())
+        // "inv-" sorts before "oe-"
+        val invRow = saleSeries[0].asJsonObject
+        assertEquals("INV-1", invRow.get("from").asString)
+        assertEquals("INV-10", invRow.get("to").asString)
+        assertEquals(3, invRow.get("totnum").asInt)
+        assertEquals(3, invRow.get("net_issue").asInt)
+
+        val oeRow = saleSeries[1].asJsonObject
+        assertEquals("OE-2", oeRow.get("from").asString)
+        assertEquals("OE-2", oeRow.get("to").asString)
+        assertEquals(1, oeRow.get("totnum").asInt)
+
+        val cnSeries = docDet[1].asJsonObject.getAsJsonArray("docs")
+        assertEquals(1, cnSeries.size())
+        assertEquals("CN-3", cnSeries[0].asJsonObject.get("from").asString)
+        assertEquals("CN-12", cnSeries[0].asJsonObject.get("to").asString)
+        assertEquals(2, cnSeries[0].asJsonObject.get("totnum").asInt)
+    }
 }
